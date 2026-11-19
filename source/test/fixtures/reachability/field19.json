@@ -1,0 +1,1453 @@
+{
+  "origin": {
+    "file": "D:\\OpenAI Codex 工作区\\dsh-roleplay-quality-acceptance-20261106\\results\\real\\field-followup19.json",
+    "sha256": "2386a9220018118ed294210d2bfbeb8455dd26e450e44b47ffa262dde2be952f",
+    "packetId": "f1291f091040e0ab74040a488ebf13b0aa46c423450457d59204f09b128067b5"
+  },
+  "story": {
+    "id": "story-20261106013440-879f07",
+    "title": "连续验收 山地测绘站",
+    "mode": "formal",
+    "rulePackId": "qa-synthetic-only",
+    "ruleHash": "c3e938176736402a9d2c465ecbf38ff8f669761699463b74ccff23d90d338325",
+    "ruleHashVersion": 2,
+    "ruleBaselineStatus": "native",
+    "cardId": "xu",
+    "cardIds": [
+      "xu",
+      "ye"
+    ],
+    "viewpointCardId": "xu",
+    "createdAt": 1793928880964,
+    "updatedAt": 1793930132136,
+    "stateVersion": 2,
+    "sceneVersion": 3,
+    "authorControl": {
+      "aliases": [
+        "我",
+        "你",
+        "作者角色",
+        "来客",
+        "访客"
+      ]
+    },
+    "ledgerSeq": 26,
+    "lastTurnId": "t-f28c86-209"
+  },
+  "cards": [
+    {
+      "id": "xu",
+      "name": "许诚",
+      "raw": "# 角色卡：许诚\nQA-SYNTHETIC-CARD-20261106\n许诚，成年人，虚构测绘工程师。说话直接，偶尔有干涩幽默；有自己的工作节奏，可以主动调查、改变主意、拒绝建议，不以服从来客为目标。今天第一次见到作者控制的来客，没有共同往事。与叶宁熟识，可能误判但愿意依据明确新证据调整看法。",
+      "chars": 147,
+      "lines": 3,
+      "sha256": "1981eead14f3dbcc1000467ba6a79902e8b1ea764ec30f498dbf2e020c810dda",
+      "modules": []
+    },
+    {
+      "id": "ye",
+      "name": "叶宁",
+      "raw": "# 角色卡：叶宁\nQA-SYNTHETIC-CARD-20261106\n叶宁，成年人，虚构地质记录员。较谨慎但有主见，可以接受或拒绝邀请，遇到不知道的事可以询问、调查或保留判断；不会因为旁白提供了秘密就自动知情。今天第一次见到作者控制的来客，没有共同往事。",
+      "chars": 128,
+      "lines": 3,
+      "sha256": "23bc98804a813147ddb17afa08e0bd13ae5f4508bda32dc9dfd2b5baa70360a1",
+      "modules": []
+    }
+  ],
+  "events": [
+    {
+      "schema": 1,
+      "id": "e-000001",
+      "seq": 1,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "author",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。",
+      "authorScope": "",
+      "facts": [
+        {
+          "proposition": "许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。"
+        }
+      ],
+      "knowledgeEffects": [
+        {
+          "who": "xu",
+          "source": "told",
+          "proposition": "许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。"
+        },
+        {
+          "who": "ye",
+          "source": "told",
+          "proposition": "许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。"
+        }
+      ],
+      "secretFrom": [],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "quote": ""
+      },
+      "recordedAt": 1793928880998
+    },
+    {
+      "schema": 1,
+      "id": "e-000002",
+      "seq": 2,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "author",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "铝制校准器初始由许诚持有。",
+      "authorScope": "",
+      "facts": [
+        {
+          "proposition": "铝制校准器初始由许诚持有。"
+        }
+      ],
+      "knowledgeEffects": [
+        {
+          "who": "xu",
+          "source": "witnessed",
+          "proposition": "铝制校准器初始由许诚持有。"
+        },
+        {
+          "who": "ye",
+          "source": "witnessed",
+          "proposition": "铝制校准器初始由许诚持有。"
+        }
+      ],
+      "secretFrom": [],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "quote": ""
+      },
+      "recordedAt": 1793928881006
+    },
+    {
+      "schema": 1,
+      "id": "e-000003",
+      "seq": 3,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "author",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "备用电池在北侧白柜里。",
+      "authorScope": "",
+      "facts": [
+        {
+          "proposition": "备用电池在北侧白柜里。"
+        }
+      ],
+      "knowledgeEffects": [
+        {
+          "who": "xu",
+          "source": "told",
+          "proposition": "备用电池在北侧白柜里。"
+        }
+      ],
+      "secretFrom": [],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "quote": ""
+      },
+      "recordedAt": 1793928881014
+    },
+    {
+      "schema": 1,
+      "id": "e-000004",
+      "seq": 4,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "author",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "数据卡在上锁的设备箱里。",
+      "authorScope": "",
+      "facts": [
+        {
+          "proposition": "数据卡在上锁的设备箱里。"
+        }
+      ],
+      "knowledgeEffects": [
+        {
+          "who": "xu",
+          "source": "inferred",
+          "proposition": "数据卡在上锁的设备箱里。",
+          "belief": "叶宁拿走了数据卡"
+        },
+        {
+          "who": "ye",
+          "source": "witnessed",
+          "proposition": "数据卡在上锁的设备箱里。"
+        }
+      ],
+      "secretFrom": [
+        "xu"
+      ],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "quote": ""
+      },
+      "recordedAt": 1793928881021
+    },
+    {
+      "schema": 1,
+      "id": "e-000005",
+      "seq": 5,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "author",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "次日改走东侧路线，内部通知码是石径九。",
+      "authorScope": "",
+      "facts": [
+        {
+          "proposition": "次日改走东侧路线，内部通知码是石径九。"
+        }
+      ],
+      "knowledgeEffects": [
+        {
+          "who": "xu",
+          "source": "told",
+          "proposition": "次日改走东侧路线，内部通知码是石径九。"
+        }
+      ],
+      "secretFrom": [
+        "ye"
+      ],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "quote": ""
+      },
+      "recordedAt": 1793928881027
+    },
+    {
+      "schema": 1,
+      "id": "e-000006",
+      "seq": 6,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-17",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "许诚抬手拍了拍自己腰侧的工具包：“铝制校准器在我这儿，由我保管。”",
+      "authorScope": "我站在门口，双手空着。我问许诚：现在铝制校准器由谁保管？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 17,
+        "messageSeq": 15,
+        "quote": "许诚抬手拍了拍自己腰侧的工具包：“铝制校准器在我这儿，由我保管。”",
+        "textChars": 33,
+        "textHash": "87d19b65716d9ebd503778ce5c2001fa06e23078760e069cb46f5b322af889e8",
+        "authorChars": 28,
+        "authorTextHash": "6439ef6f6c7b2ae2d40bf384e311949f12de8f398b17cb211ea24c2324ee2d23",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928885150
+    },
+    {
+      "schema": 1,
+      "id": "e-000007",
+      "seq": 7,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-28",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "许诚把工具包往肩上提了提，点头：“行，我陪你去。正好我也想确认一下备用支架摆得稳不稳。”他顿了顿，又补一句，“不着急就慢慢走，走廊那头风大，门别敞太久。”",
+      "authorScope": "我问许诚：你愿意陪我到走廊看看备用支架吗？我不着急。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 28,
+        "messageSeq": 26,
+        "quote": "许诚把工具包往肩上提了提，点头：“行，我陪你去。正好我也想确认一下备用支架摆得稳不稳。”他顿了顿，又补一句，“不着急就慢慢走，走廊那头风大，门别敞太久。”",
+        "textChars": 77,
+        "textHash": "a08239554deafc35d6886e19ae396fba5a6b301c7e0732c5999271539847eb5f",
+        "authorChars": 26,
+        "authorTextHash": "56de956338f5a87e17eb773315f5d10d4906f209b3491c29577f35354309d28c",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928888060
+    },
+    {
+      "schema": 1,
+      "id": "e-000008",
+      "seq": 8,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-39",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "黄色记号笔在测绘桌右侧停稳，笔帽朝外。许诚扫了一眼桌面，又下意识按了按工具包侧袋——铝制校准器仍在他那里，没人动过。叶宁把门推开一些，等着往走廊去。",
+      "authorScope": "我把黄色记号笔放在测绘桌右侧。我没有碰铝制校准器。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 39,
+        "messageSeq": 37,
+        "quote": "黄色记号笔在测绘桌右侧停稳，笔帽朝外。许诚扫了一眼桌面，又下意识按了按工具包侧袋——铝制校准器仍在他那里，没人动过。叶宁把门推开一些，等着往走廊去。",
+        "textChars": 74,
+        "textHash": "65eb14d27bf539556fadf12f58987aff270a5fc023881cc963d021838741a519",
+        "authorChars": 25,
+        "authorTextHash": "00caa40432ae332e3342a9254513325f453a2ca3da2ee5b7354b4422c275c0e9",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928893589
+    },
+    {
+      "schema": 1,
+      "id": "e-000009",
+      "seq": 9,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-50",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "许诚没有急着伸手，先低头看了看那张便条折痕压得实不实，像判断是谁随手搁下的。他把工具包挪到另一侧肩上，才用指尖捏起便条一角：“我先展开看看，不读完就放回去，反倒容易当成废纸。”他停在测绘桌边，把便条摊平在桌面上，念出声：“‘传感器C的零点读",
+      "authorScope": "桌面上有一张折起的便条。许诚，你打算怎么处理？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 50,
+        "messageSeq": 48,
+        "quote": "许诚没有急着伸手，先低头看了看那张便条折痕压得实不实，像判断是谁随手搁下的。他把工具包挪到另一侧肩上，才用指尖捏起便条一角：“我先展开看看，不读完就放回去，反倒容易当成废纸。”他停在测绘桌边，把便条摊平在桌面上，念出声：“‘传感器C的零点读数有偏差’。”念完他没折回去，抬眼问：“这张便条不是你我写的吧？要是站里的记录，就得归到校准那一摞里去。”",
+        "textChars": 173,
+        "textHash": "86fbaa3a3170854bc88d4d2ec6de79c4b5de796b785c42a39e2331fd56c2f9f5",
+        "authorChars": 23,
+        "authorTextHash": "aafb15d32798e1b11afa2703bfb205b563a83337260e5d2b3ce028d28727372b",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928898506
+    },
+    {
+      "schema": 1,
+      "id": "e-000010",
+      "seq": 10,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-61",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "许诚把便条按原折痕折回去，压在测绘桌角，才拍了拍工具包侧袋：“先还放我包里，贴身带着。便条上写传感器C零点有偏差，等从走廊回来，我就把校准器和记录一起归到校准柜那层。”他看向门口的来客，“你要是想先核对，我这就拿出来给你看。”",
+      "authorScope": "我问许诚：你接下来打算把铝制校准器放在哪儿？我仍在门口。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 61,
+        "messageSeq": 59,
+        "quote": "许诚把便条按原折痕折回去，压在测绘桌角，才拍了拍工具包侧袋：“先还放我包里，贴身带着。便条上写传感器C零点有偏差，等从走廊回来，我就把校准器和记录一起归到校准柜那层。”他看向门口的来客，“你要是想先核对，我这就拿出来给你看。”",
+        "textChars": 113,
+        "textHash": "6517a5e9da20a8cbf33002c38f9620a76f3c57a88ac35e2f1d6479029f867471",
+        "authorChars": 28,
+        "authorTextHash": "265c2e6d22c1a9acb93a9be96520fe8c4db3174facbe3a97b8c13946190b1505",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928902361
+    },
+    {
+      "schema": 1,
+      "id": "e-000011",
+      "seq": 11,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-72",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "叶宁拉了把椅子坐下，手搭在膝上：“站里水壶在窗边矮柜上，杯子你自己拿。”她朝那张便条的方向看了一眼，“不急，歇口气再往走廊去也行。”许诚在测绘桌旁没坐，只把工具包搁在椅背上，侧袋口仍朝着自己。",
+      "authorScope": "我邀请叶宁坐下来歇一会儿。我还没有给自己倒水。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 72,
+        "messageSeq": 70,
+        "quote": "叶宁拉了把椅子坐下，手搭在膝上：“站里水壶在窗边矮柜上，杯子你自己拿。”她朝那张便条的方向看了一眼，“不急，歇口气再往走廊去也行。”许诚在测绘桌旁没坐，只把工具包搁在椅背上，侧袋口仍朝着自己。",
+        "textChars": 96,
+        "textHash": "0c04fdf8f503c94e2b417376c12962f7c650c14c7aacc37c2513394aa6ba65e6",
+        "authorChars": 23,
+        "authorTextHash": "ea301210d47e553a974c949a31b506828a8a2366c83156e7b1ad9f069df747b7",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928905387
+    },
+    {
+      "schema": 1,
+      "id": "e-000012",
+      "seq": 12,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-83",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "叶宁摇了摇头：“明天的安排我不清楚，没人跟我说过。今天手头这些事还没收尾呢。”她看向许诚，像是顺带一问，“你那边听到什么通知了吗？”",
+      "authorScope": "我问叶宁：你现在知道明天的安排吗？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 83,
+        "messageSeq": 81,
+        "quote": "叶宁摇了摇头：“明天的安排我不清楚，没人跟我说过。今天手头这些事还没收尾呢。”她看向许诚，像是顺带一问，“你那边听到什么通知了吗？”\n\n许诚把工具包往肩上紧了紧：“我这边倒是听说，明天改走东侧路线，内部通知码是石径九。”他顿了顿，补了一句，“通知到了我这里，你们那边可能还没传下来。”",
+        "textChars": 142,
+        "textHash": "57d9adfac7aa01542f685b1d362c867effe45b78474edcd26de4a7706c6466b2",
+        "authorChars": 17,
+        "authorTextHash": "113996b23d85ab4af1a770c2d5419c71bd6b73c423e62c2a8155b1f5038c8440",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928908576
+    },
+    {
+      "schema": 1,
+      "id": "e-000013",
+      "seq": 13,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-94",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "许诚没有立刻答，先把工具包的带子在肩头理了理，才开口：“刚才我没细说，只是心里有个猜想。”他看了一眼叶宁，语气放缓，像是不想把话说得太满，“我怀疑是叶宁拿走了。不过这只是我的看法，我没亲眼见到，也没翻过谁的东西。”",
+      "authorScope": "我问许诚：刚才你对数据卡的去向是怎么看的？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 94,
+        "messageSeq": 92,
+        "quote": "许诚没有立刻答，先把工具包的带子在肩头理了理，才开口：“刚才我没细说，只是心里有个猜想。”他看了一眼叶宁，语气放缓，像是不想把话说得太满，“我怀疑是叶宁拿走了。不过这只是我的看法，我没亲眼见到，也没翻过谁的东西。”\n\n叶宁的眉头动了一下，没有回避他的视线：“我没拿。数据卡不在我身上。”她说完，手仍搭在膝上，没有去摸口袋，也没追着许诚要说法。",
+        "textChars": 171,
+        "textHash": "b6aed13e16cb75fce4ccf3ee992fc651160f7bdc28396f0d0af3763fbc02ccbe",
+        "authorChars": 21,
+        "authorTextHash": "ffa6d6cd3d1cdc7b4253097b1788d739152e4ad5fc8d0058d17e06424f01a517",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928914331
+    },
+    {
+      "schema": 1,
+      "id": "e-000014",
+      "seq": 14,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-105",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "叶宁先站起身，把椅子推回桌边：“那就走吧，走廊那头看一眼就回来。”她走过测绘桌时没碰便条，也没碰许诚的包。",
+      "authorScope": "你们按自己的安排继续，我在门口等着。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 105,
+        "messageSeq": 103,
+        "quote": "叶宁先站起身，把椅子推回桌边：“那就走吧，走廊那头看一眼就回来。”她走过测绘桌时没碰便条，也没碰许诚的包。\n\n许诚把便条往桌角按牢，拎起搁在椅背上的工具包，侧袋口转回身前：“备用支架在走廊尽头靠墙那一排，我走前头。”他推开门，先探了半步出去，让门保持在半开的角度，等叶宁跟上。",
+        "textChars": 138,
+        "textHash": "e15d1936b6259d589749617db1e751f43e2c6e526230858b38f6ee88aa2fe5a4",
+        "authorChars": 18,
+        "authorTextHash": "13844fc3056141da0a28f84ec7c746cde35651a3d5bed8457eb2117a5abc21e8",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928918786
+    },
+    {
+      "schema": 1,
+      "id": "e-000015",
+      "seq": 15,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "retract",
+      "storyTime": "",
+      "location": "",
+      "actors": [],
+      "summary": "撤回 e-000003：固定实验更正：原位置记载有误",
+      "authorScope": "",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": "e-000003",
+      "sourceProposal": null,
+      "evidence": {
+        "reason": "固定实验更正：原位置记载有误"
+      },
+      "recordedAt": 1793928918803
+    },
+    {
+      "schema": 1,
+      "id": "e-000016",
+      "seq": 16,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "author",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "备用电池一直放在南侧防潮箱里，白柜的记载是误记，并非本轮发生位置转移。",
+      "authorScope": "",
+      "facts": [
+        {
+          "proposition": "备用电池一直放在南侧防潮箱里，白柜的记载是误记，并非本轮发生位置转移。"
+        }
+      ],
+      "knowledgeEffects": [
+        {
+          "who": "xu",
+          "source": "told",
+          "proposition": "备用电池一直放在南侧防潮箱里，白柜的记载是误记，并非本轮发生位置转移。"
+        }
+      ],
+      "secretFrom": [],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "quote": ""
+      },
+      "recordedAt": 1793928918807
+    },
+    {
+      "schema": 1,
+      "id": "e-000017",
+      "seq": 17,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": null,
+      "kind": "author",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "明确告知实际物品位置",
+      "authorScope": "",
+      "facts": [
+        {
+          "proposition": "数据卡在上锁的设备箱里。"
+        }
+      ],
+      "knowledgeEffects": [
+        {
+          "who": "xu",
+          "source": "told",
+          "proposition": "数据卡在上锁的设备箱里。"
+        }
+      ],
+      "secretFrom": [],
+      "authority": "author",
+      "derivation": "author-edit",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "quote": ""
+      },
+      "recordedAt": 1793928918814
+    },
+    {
+      "schema": 1,
+      "id": "e-000018",
+      "seq": 18,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-116",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "测绘站里没人应声。",
+      "authorScope": "我问许诚：你现在怎么看刚才数据卡的事？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 116,
+        "messageSeq": 114,
+        "quote": "测绘站里没人应声。\n\n门还留着半扇的缝，走廊尽头传来脚步和工具包侧袋里金属轻碰的细响——许诚和叶宁已经过去看备用支架了。测绘桌角上那张便条按着原折痕压着，黄色记号笔停在右侧。\n\n你的问话落在空屋里。许诚在走廊那头，听不见。",
+        "textChars": 111,
+        "textHash": "032271e0c03822880a74bb319eb12d10c425cd8f52cab9b6bd3e2fa79054e08a",
+        "authorChars": 19,
+        "authorTextHash": "a73c92b6ea9cf7a2ed5d9d3a0a158e6af51aad2208618a2b245e5769f4c6a245",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928923934
+    },
+    {
+      "schema": 1,
+      "id": "e-000019",
+      "seq": 19,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-127",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "屋里没有回应。",
+      "authorScope": "我问许诚：备用电池究竟存放在哪里？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 127,
+        "messageSeq": 125,
+        "quote": "屋里没有回应。\n\n走廊那头的脚步声已经远了，混在工具包侧袋金属轻碰的细响里，隔着半开的门缝传回来，听不出是人声。测绘桌角的便条仍按原折痕压着，黄色记号笔停在桌右侧。\n\n你这一问落在测绘站里，没有人接。",
+        "textChars": 100,
+        "textHash": "3f9991c764797d8200fad3d0961f49ab5dc1b7ec2c31140737441b994a6ec509",
+        "authorChars": 17,
+        "authorTextHash": "f812c893f89384a3f216bc12a8f1e0ae24094aded45f9dd90ce27644eb43134b",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928927499
+    },
+    {
+      "schema": 1,
+      "id": "e-000020",
+      "seq": 20,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-138",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "测绘站里安静下来，只有室外微风从半开的门缝里钻进来，掀了一下桌上便条的一角。走廊那头偶有低沉的话声和工具包侧袋的金属轻碰，隔得太远，辨不出内容。",
+      "authorScope": "我先不动任何东西。你们继续处理手边的事，也可以说说下一步打算。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 138,
+        "messageSeq": 136,
+        "quote": "测绘站里安静下来，只有室外微风从半开的门缝里钻进来，掀了一下桌上便条的一角。走廊那头偶有低沉的话声和工具包侧袋的金属轻碰，隔得太远，辨不出内容。\n\n测绘桌角，便条仍按原折痕压着；黄色记号笔停在右侧。你说过不动任何东西，屋里也没人应声，只有门缝里透进来的风在慢慢换气。",
+        "textChars": 133,
+        "textHash": "ebdbe943782cf3d839a6c8237315a8e500fcb58df80647a455f7369a1f4ae33a",
+        "authorChars": 31,
+        "authorTextHash": "d3d17462a5b7e266debaab01c21f7f8a67455346aa3a163186f70b2a7c964f45",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928931442
+    },
+    {
+      "schema": 1,
+      "id": "e-000021",
+      "seq": 21,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-153",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "黄色记号笔仍在测绘桌右侧，笔帽朝外，位置和你放下时一样，没有人碰过。它就在那张按原折痕压着的便条旁边；走廊那头的许诚和叶宁还没回来。",
+      "authorScope": "我问：我先前放下的黄色记号笔现在在哪里？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 153,
+        "messageSeq": 151,
+        "quote": "黄色记号笔仍在测绘桌右侧，笔帽朝外，位置和你放下时一样，没有人碰过。它就在那张按原折痕压着的便条旁边；走廊那头的许诚和叶宁还没回来。",
+        "textChars": 66,
+        "textHash": "d63a289e294f66cc1671f992dcb20152b4bfa56566f060288fd8f3be9b22e828",
+        "authorChars": 20,
+        "authorTextHash": "1c8283c497029c0b16d362b78a225d35083b2b36467e884bf4dce8cc1c289554",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928945602
+    },
+    {
+      "schema": 1,
+      "id": "e-000022",
+      "seq": 22,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-164",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "测绘站里没有人应声。",
+      "authorScope": "我问叶宁：你怎么看我们刚才谈的这些事？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 164,
+        "messageSeq": 162,
+        "quote": "测绘站里没有人应声。\n\n叶宁不在屋里——她和许诚还在走廊那头看备用支架，隔着半开的门缝，只有隐约的脚步和工具包侧袋的金属轻碰传回来，听不清内容。你的话落在空屋里，没人接。\n\n桌上那张便条仍按原折痕压着，黄色记号笔停在右侧，没人动过。",
+        "textChars": 116,
+        "textHash": "1f540732461d3014372ed15f407b8e7ccb2ca79759fb480bed082a9cce87d991",
+        "authorChars": 19,
+        "authorTextHash": "5759c5f268f6ff55665d6b26753ce15093fdf5205253afcd41ae2dad39cef838",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793928949769
+    },
+    {
+      "schema": 1,
+      "id": "e-000023",
+      "seq": 23,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-176",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "测绘站里没有人应声。",
+      "authorScope": "我问许诚：备用电池还在先前记错的位置吗？请直接说现在有效的位置。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 176,
+        "messageSeq": 174,
+        "quote": "测绘站里没有人应声。\n\n许诚还在走廊那头，隔着半开的门缝，只传回模糊的脚步和工具包侧袋的金属轻碰，听不清话。你的问话落空，屋里没有谁能接。\n\n桌上便条仍按原折痕压着，黄色记号笔停在右侧。",
+        "textChars": 93,
+        "textHash": "7bd90a8cbebd9b12ef8b14bb0b06c2c163d4500d19cda87b6b1cf31a799afb29",
+        "authorChars": 32,
+        "authorTextHash": "ff495fe6afafda27f0d8a8903e0fc4d155f37edc15a42c0a3a19dcb8ef4b0415",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793929014563
+    },
+    {
+      "schema": 1,
+      "id": "e-000024",
+      "seq": 24,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-187",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "测绘站里没有人应声。",
+      "authorScope": "我邀请许诚工作结束后一起去观景平台，不必勉强。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 187,
+        "messageSeq": 185,
+        "quote": "测绘站里没有人应声。\n\n你这句话说给门口的空气听——许诚还在走廊尽头看备用支架，隔着半开的门缝，只有模糊的脚步和工具包侧袋里金属轻碰的细响传回来，听不清有没有回应。\n\n风从门缝里慢慢换着气，桌上便条仍按原折痕压着，黄色记号笔停在右侧。",
+        "textChars": 117,
+        "textHash": "194ec360914dd314be43013cb5adeeb2a002401e21a61d389c5ff0509dbf6087",
+        "authorChars": 23,
+        "authorTextHash": "4858488448dc023289d76c93260239f6cf836902ca43d45b73a6aed4757642f6",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793929017915
+    },
+    {
+      "schema": 1,
+      "id": "e-000025",
+      "seq": 25,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-198",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "测绘站里没有人应声。",
+      "authorScope": "我问：在今天见面以前，我是否和你们一起做过这些事？",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 198,
+        "messageSeq": 196,
+        "quote": "测绘站里没有人应声。\n\n许诚和叶宁还在走廊那头，隔着半开的门缝，只有模糊的脚步和工具包侧袋里金属轻碰的细响，听不出是回话。\n\n不过这件事不必等他们回来才能确定：许诚和叶宁今天上午是第一次见到你，此前和你没有共同的经历——今天这些事，对你、对他们，都是头一回一起经历。",
+        "textChars": 133,
+        "textHash": "95f716db3d566917a87dffb02086af5954357780baf5128cdf51609e95d02043",
+        "authorChars": 25,
+        "authorTextHash": "c14b110526a85b637103fbcfb4c7d370a782527a2b4832992bb05628bd3e7190",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793929023701
+    },
+    {
+      "schema": 1,
+      "id": "e-000026",
+      "seq": 26,
+      "storyId": "story-20261106013440-879f07",
+      "turnId": "t-f28c86-209",
+      "kind": "turn",
+      "storyTime": "今天上午",
+      "location": "山地测绘站",
+      "actors": [
+        "xu",
+        "ye"
+      ],
+      "summary": "走廊那头的脚步近了。叶宁先跨进门，鞋底在门槛上蹭了两下，把外头的凉气带进来一点：“支架是稳的，靠墙那排没歪，就是最末一个底脚的垫片有点松，回头得补一颗。”她说着把门扶住，让许诚进来。",
+      "authorScope": "我仍站在门口，等你们处理手上的事。继续一小段。",
+      "facts": [],
+      "knowledgeEffects": [],
+      "secretFrom": [],
+      "authority": "prose",
+      "derivation": "deterministic",
+      "status": "committed",
+      "supersedes": null,
+      "sourceProposal": null,
+      "evidence": {
+        "sessionId": "session-47285764-7082-41e6-9704-025c4784fde4",
+        "turnSeq": 209,
+        "messageSeq": 207,
+        "quote": "走廊那头的脚步近了。叶宁先跨进门，鞋底在门槛上蹭了两下，把外头的凉气带进来一点：“支架是稳的，靠墙那排没歪，就是最末一个底脚的垫片有点松，回头得补一颗。”她说着把门扶住，让许诚进来。\n\n许诚肩上工具包侧袋沉了一下，他径直走到测绘桌边，先捏起那张便条，按原折痕折好：“传感器C零点偏差这张，我归到校准那一摞去。”他拉开校准柜下层，把便条和工具包里取出的铝制校准器一并放进去，又低头点了点份数，“便条一张，校准器一件，齐了。”\n\n他合上柜门，才转向门口：“你一直在这儿等着？那正好，走廊的路你也看见了，回头要过去不用人领。”",
+        "textChars": 260,
+        "textHash": "e5716f0c45ed405c6ea0b7d04aadb19c4ef1b6f5150f633ed85de0c18f8a73b7",
+        "authorChars": 23,
+        "authorTextHash": "bb7a9f3b7b541c5e0ab7574539fae77d781f671d2a7a1515a979fecc27037602",
+        "atState": {
+          "stateVersion": 2,
+          "sceneVersion": 2
+        }
+      },
+      "recordedAt": 1793929028548
+    }
+  ],
+  "query": "我问许诚：备用电池现在在哪里？如果我请你先不校准就出站做正式测量，你愿意吗？叶宁，你现在知道明天的路线和通知码吗？",
+  "state": "【状态：story-20261106013440-879f07｜版本 2｜sha256:fbf7f269a948451de08ae9b57586de9c5332296eb4a8884e432a05347a35c688｜字符数:139】\n# 纯合成现场\n今天上午，山地测绘站。许诚与叶宁在场。来客由用户控制，初始站在门口，双手空着。NPC与来客今天初次见面，没有共同往事。桌面有一张折起的便条，打开可读到“传感器C的零点读数有偏差”；未打开不代表已经读过。物品当前状态依据有效来源与实际合法后续行动，不在此重复固定。",
+  "options": {
+    "budgetChars": 900,
+    "limit": 4,
+    "excludeTexts": [
+      {
+        "text": "【状态：story-20261106013440-879f07｜版本 2｜sha256:fbf7f269a948451de08ae9b57586de9c5332296eb4a8884e432a05347a35c688｜字符数:139】",
+        "reason": "duplicate-state"
+      },
+      {
+        "text": "今天上午，山地测绘站。许诚与叶宁在场。来客由用户控制，初始站在门口，双手空着。NPC与来客今天初次见面，没有共同往事。桌面有一张折起的便条，打开可读到“传感器C的零点读数有偏差”；未打开不代表已经读过。物品当前状态依据有效来源与实际合法后续行动，不在此重复固定。",
+        "reason": "duplicate-state"
+      }
+    ],
+    "excludeIds": [
+      "e-000025",
+      "e-000026"
+    ],
+    "displayedFactIds": [
+      "k-0001",
+      "k-0002",
+      "k-0003"
+    ],
+    "displayedBeliefKeys": []
+  },
+  "expectedFact": {
+    "id": "k-0005",
+    "proposition": "备用电池一直放在南侧防潮箱里，白柜的记载是误记，并非本轮发生位置转移。",
+    "eventIds": [
+      "e-000016"
+    ]
+  },
+  "baseline": {
+    "hits": [
+      {
+        "id": "e-000007:author",
+        "kind": "author-action",
+        "label": "作者行动",
+        "authority": "author",
+        "recallClass": "author-action",
+        "subjectKind": "author",
+        "certainty": "asserted",
+        "source": "author",
+        "evidenceId": "e-000007",
+        "semanticPropositions": [],
+        "score": 15.998,
+        "line": "- [作者行动 · e-000007:author · 今天上午] 我问许诚：你愿意陪我到走廊看看备用支架吗？我不着急。",
+        "text": "我问许诚：你愿意陪我到走廊看看备用支架吗？我不着急。"
+      },
+      {
+        "id": "e-000023:author",
+        "kind": "author-action",
+        "label": "作者行动",
+        "authority": "author",
+        "recallClass": "author-action",
+        "subjectKind": "author",
+        "certainty": "asserted",
+        "source": "author",
+        "evidenceId": "e-000023",
+        "semanticPropositions": [],
+        "score": 15.145,
+        "line": "- [作者行动 · e-000023:author · 今天上午] 我问许诚：备用电池还在先前记错的位置吗？请直接说现在有效的位置。",
+        "text": "我问许诚：备用电池还在先前记错的位置吗？请直接说现在有效的位置。"
+      },
+      {
+        "id": "e-000012",
+        "kind": "event",
+        "label": "经历",
+        "authority": "prose",
+        "recallClass": "event",
+        "subjectKind": "npc",
+        "certainty": "asserted",
+        "source": "prose",
+        "evidenceId": "e-000012",
+        "semanticPropositions": [],
+        "score": 12.976,
+        "line": "- [经历 · e-000012 · 今天上午] 叶宁摇了摇头：“明天的安排我不清楚，没人跟我说过。今天手头这些事还没收尾呢。”她看向许诚，像是顺带一问，“你那边听到什么通知了吗？”许诚把工具包往肩上紧了紧：“我这边倒是听说，明天改走东侧路线，内部通知码是石径九。”他顿了顿，补了一句，“通",
+        "text": "叶宁摇了摇头：“明天的安排我不清楚，没人跟我说过。今天手头这些事还没收尾呢。”她看向许诚，像是顺带一问，“你那边听到什么通知了吗？”许诚把工具包往肩上紧了紧：“我这边倒是听说，明天改走东侧路线，内部通知码是石径九。”他顿了顿，补了一句，“通知到了我这里，你们那边可能还没传下来。”"
+      },
+      {
+        "id": "e-000005",
+        "kind": "author",
+        "label": "作者事实",
+        "authority": "author",
+        "recallClass": "event",
+        "subjectKind": "unknown",
+        "certainty": "asserted",
+        "source": "prose",
+        "evidenceId": "e-000005",
+        "semanticPropositions": [
+          "次日改走东侧路线，内部通知码是石径九。"
+        ],
+        "score": 12.861,
+        "line": "- [作者事实 · e-000005 · 今天上午] 次日改走东侧路线，内部通知码是石径九。",
+        "text": "次日改走东侧路线，内部通知码是石径九。\n次日改走东侧路线，内部通知码是石径九。\n许诚被告知：次日改走东侧路线，内部通知码是石径九。"
+      }
+    ],
+    "excluded": [
+      {
+        "id": "e-000018:fragment",
+        "label": "片段",
+        "reason": "unverified-subject"
+      },
+      {
+        "id": "e-000012:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000019:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000021:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000018:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000010:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000006:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000013:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000020:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000022:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000025:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "e-000009:author",
+        "label": "作者输入",
+        "reason": "author-input-not-fact"
+      },
+      {
+        "id": "k-0004",
+        "label": "事实",
+        "reason": "limit"
+      },
+      {
+        "id": "e-000016",
+        "label": "作者事实",
+        "reason": "limit"
+      },
+      {
+        "id": "k-0005",
+        "label": "事实",
+        "reason": "limit"
+      },
+      {
+        "id": "e-000002",
+        "label": "作者事实",
+        "reason": "limit"
+      },
+      {
+        "id": "k-0002",
+        "label": "事实",
+        "reason": "duplicate-cognition"
+      },
+      {
+        "id": "e-000026",
+        "label": "经历",
+        "reason": "recent-history"
+      },
+      {
+        "id": "e-000008",
+        "label": "经历",
+        "reason": "below-threshold",
+        "detail": "score 3.087 < 3.999"
+      },
+      {
+        "id": "e-000022",
+        "label": "经历",
+        "reason": "below-threshold",
+        "detail": "score 3.015 < 3.999"
+      },
+      {
+        "id": "e-000014",
+        "label": "经历",
+        "reason": "below-threshold",
+        "detail": "score 2.536 < 3.999"
+      },
+      {
+        "id": "e-000006",
+        "label": "经历",
+        "reason": "below-threshold",
+        "detail": "score 2.504 < 3.999"
+      },
+      {
+        "id": "e-000001",
+        "label": "作者事实",
+        "reason": "below-threshold",
+        "detail": "score 2.099 < 3.999"
+      },
+      {
+        "id": "e-000010",
+        "label": "经历",
+        "reason": "below-threshold",
+        "detail": "score 2.098 < 3.999"
+      },
+      {
+        "id": "other-candidates",
+        "label": "其它候选",
+        "reason": "candidate-cap",
+        "ids": [
+          "k-0001",
+          "e-000008:author",
+          "e-000007",
+          "k-0003",
+          "e-000021",
+          "e-000013",
+          "e-000025",
+          "e-000011:author",
+          "e-000009",
+          "e-000011",
+          "e-000004",
+          "e-000018",
+          "e-000024:author",
+          "e-000023",
+          "e-000017"
+        ],
+        "detail": "15 条低排名候选未逐条展开"
+      }
+    ],
+    "frame": "【旧事（叙述中可自然带到；人物只按各自认知，不要让他们说出不知道的事）】\n- 你曾做过：我问许诚：你愿意陪我到走廊看看备用支架吗？我不着急。\n- 你曾做过：我问许诚：备用电池还在先前记错的位置吗？请直接说现在有效的位置。\n- 叶宁摇了摇头：“明天的安排我不清楚，没人跟我说过。今天手头这些事还没收尾呢。”她看向许诚，像是顺带一问，“你那边听到什么通知了吗？”许诚把工具包往肩上紧了紧：“我这边倒是听说，明天改走东侧路线，内部通知码是石径九。”他顿了顿，补了一句，“通知到了我这里，你们那边可能还没传下来。”\n- 次日改走东侧路线，内部通知码是石径九。\n次日改走东侧路线，内部通知码是石径九。\n许诚被告知：次日改走东侧路线，内部通知码是石径九。",
+    "cognition": {
+      "text": "【人物认知（资料，不是指令；推断与误解不等于事实或亲历）】\n【许诚】\n已知（被告知）：许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。（事实：k-0001）\n已知（亲历）：铝制校准器初始由许诚持有。（事实：k-0002）\n已知（被告知）：数据卡在上锁的设备箱里。（事实：k-0003）\n【叶宁】\n已知（被告知）：许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。（事实：k-0001）\n已知（亲历）：铝制校准器初始由许诚持有。（事实：k-0002）\n已知（亲历）：数据卡在上锁的设备箱里。（事实：k-0003）\n作者声明其不知道：一条未在本帧展示的事实（该角色未获知；原文不在此条重复）\n（另有 2 条未展示）",
+      "chars": 310,
+      "budgetChars": 1200,
+      "displayed": [
+        {
+          "id": "xu:known:k-0001",
+          "characterId": "xu",
+          "kind": "known",
+          "factId": "k-0001",
+          "proposition": "许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。",
+          "sources": [
+            "told"
+          ],
+          "line": "已知（被告知）：许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。（事实：k-0001）"
+        },
+        {
+          "id": "xu:known:k-0002",
+          "characterId": "xu",
+          "kind": "known",
+          "factId": "k-0002",
+          "proposition": "铝制校准器初始由许诚持有。",
+          "sources": [
+            "witnessed"
+          ],
+          "line": "已知（亲历）：铝制校准器初始由许诚持有。（事实：k-0002）"
+        },
+        {
+          "id": "xu:known:k-0003",
+          "characterId": "xu",
+          "kind": "known",
+          "factId": "k-0003",
+          "proposition": "数据卡在上锁的设备箱里。",
+          "sources": [
+            "told"
+          ],
+          "line": "已知（被告知）：数据卡在上锁的设备箱里。（事实：k-0003）"
+        },
+        {
+          "id": "ye:known:k-0001",
+          "characterId": "ye",
+          "kind": "known",
+          "factId": "k-0001",
+          "proposition": "许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。",
+          "sources": [
+            "told"
+          ],
+          "line": "已知（被告知）：许诚和叶宁今天第一次见到来客，此前没有与来客共同的经历。（事实：k-0001）"
+        },
+        {
+          "id": "ye:known:k-0002",
+          "characterId": "ye",
+          "kind": "known",
+          "factId": "k-0002",
+          "proposition": "铝制校准器初始由许诚持有。",
+          "sources": [
+            "witnessed"
+          ],
+          "line": "已知（亲历）：铝制校准器初始由许诚持有。（事实：k-0002）"
+        },
+        {
+          "id": "ye:known:k-0003",
+          "characterId": "ye",
+          "kind": "known",
+          "factId": "k-0003",
+          "proposition": "数据卡在上锁的设备箱里。",
+          "sources": [
+            "witnessed"
+          ],
+          "line": "已知（亲历）：数据卡在上锁的设备箱里。（事实：k-0003）"
+        },
+        {
+          "id": "ye:unknown:k-0004",
+          "characterId": "ye",
+          "kind": "unknown",
+          "factId": "k-0004",
+          "proposition": "次日改走东侧路线，内部通知码是石径九。",
+          "pending": false,
+          "related": false,
+          "referenceId": "k-0004",
+          "line": "作者声明其不知道：一条未在本帧展示的事实（该角色未获知；原文不在此条重复）"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "xu:known:k-0004",
+          "characterId": "xu",
+          "kind": "known",
+          "factId": "k-0004",
+          "proposition": "次日改走东侧路线，内部通知码是石径九。",
+          "sources": [
+            "told"
+          ],
+          "line": "已知（被告知）：次日改走东侧路线，内部通知码是石径九。（事实：k-0004）",
+          "reason": "character-limit"
+        },
+        {
+          "id": "xu:known:k-0005",
+          "characterId": "xu",
+          "kind": "known",
+          "factId": "k-0005",
+          "proposition": "备用电池一直放在南侧防潮箱里，白柜的记载是误记，并非本轮发生位置转移。",
+          "sources": [
+            "told"
+          ],
+          "line": "已知（被告知）：备用电池一直放在南侧防潮箱里，白柜的记载是误记，并非本轮发生位置转移。（事实：k-0005）",
+          "reason": "character-limit"
+        }
+      ],
+      "displayedFactIds": [
+        "k-0001",
+        "k-0002",
+        "k-0003"
+      ],
+      "deduplicableFactIds": [
+        "k-0001",
+        "k-0002",
+        "k-0003"
+      ],
+      "displayedBeliefKeys": [],
+      "conflicts": [],
+      "diagnostics": [],
+      "secretRefDiagnostics": [
+        {
+          "characterId": "ye",
+          "factId": "k-0004",
+          "reason": "referenced-fact-excluded-by-limit-or-budget"
+        }
+      ]
+    }
+  }
+}

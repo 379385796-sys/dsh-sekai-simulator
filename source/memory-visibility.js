@@ -1,0 +1,385 @@
+/**
+ * SEKAI M6-C · 共享记忆秘密可见性契约（纯函数，无 I/O、无账本写入）。
+ *
+ * 架构前提（必须随能力一起交接）：
+ *   当前是**单一叙述者**模型。记忆帧只有一份，注入给同一个叙述者上下文，
+ *   不存在「每个 NPC 各自的物理模型 / 各自的上下文」。因此本模块实现的是
+ *   **上下文约束**：让共享帧不再把 secretFrom 事实无条件当作全体角色可自然
+ *   带到旧事；它不是、也不能被称为不同 NPC 之间的物理隔离。
+ *   不引入独立 NPC Agent，不引入多模型架构。
+ *
+ * 五层区分（本模块只消费既有派生结果，不新建事实）：
+ *   1. 世界客观事实        knowledge.facts[].proposition（author truth）
+ *   2. 特定角色已知的事实  fact.knownBy（witnessed / told）
+ *   3. 特定角色错误信念    knowledge.beliefs（subjective，永不升级为事实）
+ *   4. 明确不知情的秘密    fact.secretFrom
+ *   5. 叙述者连续性历史    ledger / knowledge / memory index 保持原样；
+ *                          仅在「注入帧」这一层做限知标注或按视角隐去。
+ *
+ * 不变量：不改原始账本、不全局删除历史、不把 belief/heard 升级为事实。
+ */
+import { linkTextToFact } from './evidence-link.js'
+
+export const MEMORY_VISIBILITY_VERSION = 'secret-scope/2'
+
+const norm = text => String(text ?? '').replace(/\s+/g, '').toLowerCase()
+const unique = list => [...new Set((Array.isArray(list) ? list : []).filter(item => item !== null && item !== undefined && item !== '').map(String))]
+
+/**
+ * 解析本轮共享记忆帧的受众：叙事视角卡 + 在场角色。
+ * viewpointCardId 是**叙事视角**（M6-B 已明确它不等于玩家控制权），
+ * 这里只用它判断「本帧从谁的视角被阅读」，不用于判定玩家或授权。
+ *
+ * determinate=false 时（视角无法可靠确定）→ 调用方必须 fail-closed，
+ * 不得凭空声称所有角色知情。
+ */
+export function resolveMemoryAudience({ story = null, scene = null, cast = [] } = {}) {
+  const cards = Array.isArray(cast) ? cast.filter(card => card && card.id !== undefined) : []
+  const byId = new Map(cards.map(card => [String(card.id), card]))
+  const byName = new Map(cards.map(card => [String(card.name ?? '').trim(), card]).filter(([name]) => name !== ''))
+  const presentRaw = Array.isArray(scene?.present) ? scene.present : []
+  const resolved = []
+  const unresolvedNames = []
+  for (const raw of presentRaw) {
+    const key = String(raw ?? '').trim()
+    if (key === '') continue
+    const card = byId.get(key) ?? byName.get(key)
+    if (card) resolved.push(String(card.id))
+    else unresolvedNames.push(key)
+  }
+  const rawViewpoint = story?.viewpointCardId
+  const viewpointCardId = rawViewpoint !== null && rawViewpoint !== undefined && byId.has(String(rawViewpoint))
+    ? String(rawViewpoint)
+    : null
+  const presentCardIds = unique([...resolved, viewpointCardId])
+  // scene 完全不可得时无法确认在场名单；即使视角卡有效也必须 fail-closed（D7）。
+  const sceneUnavailable = scene === null || scene === undefined
+  const determinate = !sceneUnavailable && cards.length > 0 && Boolean(viewpointCardId)
+  return {
+    determinate,
+    viewpointCardId,
+    presentCardIds,
+    unresolvedNames,
+    castIds: cards.map(card => String(card.id)),
+    reason: determinate
+      ? 'viewpoint-resolved'
+      : (sceneUnavailable ? 'scene-unavailable'
+        : (cards.length === 0 ? 'cast-unavailable' : 'viewpoint-unresolved')),
+  }
+}
+
+/**
+ * 由已派生的 knowledge 给记忆文档附加秘密可见性元数据（纯派生，不改账本）。
+ * 命中条件：文档正文 / 命题中包含某个带 secretFrom 的事实命题。
+ * belief / heard 也标注，但保留其 visibilityKind；它们本来就不是世界事实，
+ * 在受限视角下同样不外显，避免「借主观信念/转述原话把秘密带进共享帧」。
+ */
+export function attachSecretVisibility(docs, knowledge) {
+  const facts = Array.isArray(knowledge?.facts) ? knowledge.facts : []
+  const retracted = Array.isArray(knowledge?.retractedFacts) ? knowledge.retractedFacts : []
+  const secrets = facts.filter(fact =>
+    fact && Array.isArray(fact.secretFrom) && fact.secretFrom.length > 0 &&
+    String(fact.proposition ?? '').trim() !== '' && norm(fact.proposition).length >= 3)
+  if (secrets.length === 0 && retracted.length === 0) return docs
+  const knownStableIds = new Set([
+    ...facts.map(fact => fact?.stableId),
+    ...retracted.map(fact => fact?.stableId),
+  ].filter(Boolean))
+  // R2：记录每个 watch 词项被多少条受限事实共用，用于标记弱关联证据。
+  const watchCounts = new Map()
+  for (const fact of secrets) {
+    for (const watch of (Array.isArray(fact.watch) ? fact.watch : [])) {
+      const key = norm(watch)
+      if (key.length >= 2) watchCounts.set(key, (watchCounts.get(key) ?? 0) + 1)
+    }
+  }
+  for (const doc of docs) {
+    if (!doc) continue
+    const haystack = [
+      doc.text, doc.proposition, ...(Array.isArray(doc.semanticPropositions) ? doc.semanticPropositions : []),
+    ].filter(Boolean).join('\n')
+    const auditStableIds = Array.isArray(doc.auditStableIds) ? doc.auditStableIds.map(String) : []
+    const auditFactIds = Array.isArray(doc.auditFactIds) ? doc.auditFactIds.map(String) : []
+    // 输出审计已判定为“猜测/转述”的引语，在记忆帧里保留为主观表述而不是越权披露。
+    // 只按稳定 ID 关联；没有审计证据的文档仍按命题/watch 文本关联。
+    const hedgedStableIds = new Set((Array.isArray(doc.auditRefs) ? doc.auditRefs : [])
+      .filter(ref => ref && ref.code === 'knowledge-boundary-hedged-claim' && ref.stableId)
+      .map(ref => String(ref.stableId)))
+    const undetermined = []
+    const bindings = []
+    // 只诊断“仅凭宽泛 watch 才能关联”的情况：正文含完整命题时仍是强证据，不加歧义标记。
+    const ambiguityOf = fact => {
+      const link = linkTextToFact(haystack, fact)
+      if (link.status !== 'bound' || link.basis !== 'watch') return null
+      const key = norm(link.term)
+      if (key.length <= 2) return { term: link.term, reason: 'watch-term-too-broad' }
+      if ((watchCounts.get(key) ?? 0) > 1) return { term: link.term, reason: 'watch-shared-by-multiple-facts' }
+      return null
+    }
+    const bind = (fact, basis, term, isRetracted) => {
+      const key = `${fact.stableId ?? fact.id}|${isRetracted ? 'retracted' : 'active'}`
+      if (bindings.some(item => item.key === key)) return
+      const binding = {
+        key,
+        factId: fact.id,
+        stableId: fact.stableId ?? null,
+        proposition: fact.proposition,
+        secretFrom: unique(fact.secretFrom ?? []),
+        knownBy: unique((Array.isArray(fact.knownBy) ? fact.knownBy : [])
+          .filter(entry => entry && ['witnessed', 'told'].includes(entry.source))
+          .map(entry => entry.cardId)),
+        basis,
+        term,
+        retracted: isRetracted,
+        subjective: !isRetracted && fact.stableId ? hedgedStableIds.has(String(fact.stableId)) : false,
+      }
+      if (!isRetracted) {
+        const ambiguity = ambiguityOf(fact)
+        if (ambiguity) Object.assign(binding, { ambiguous: true, ambiguity: ambiguity.reason, ambiguousTerm: ambiguity.term })
+      }
+      bindings.push(binding)
+    }
+    for (const fact of secrets) {
+      // 1) 账本里已有明确来源的说话人审计：整段文档继承该事实的权限约束。
+      //    只接受带稳定 ID 的审计；旧审计只有序号 ID，跨重建可能错配，不绑定。
+      if (fact.stableId && auditStableIds.includes(fact.stableId)) {
+        bind(fact, 'speaker-audit', 'stable-id', false)
+        continue
+      }
+      const link = linkTextToFact(haystack, fact)
+      if (link.status === 'bound') bind(fact, link.basis, link.term, false)
+      else if (link.status === 'undetermined') {
+        undetermined.push({ factId: fact.id, stableId: fact.stableId ?? null, term: link.term, reason: 'fragment-only-match' })
+      } else if (auditFactIds.includes(fact.id)) {
+        undetermined.push({ factId: fact.id, stableId: fact.stableId ?? null, reason: 'audit-fact-id-without-stable-id' })
+      }
+    }
+    for (const fact of retracted) {
+      if (fact.stableId && auditStableIds.includes(fact.stableId)) {
+        bind(fact, 'speaker-audit', 'stable-id', true)
+        continue
+      }
+      const link = linkTextToFact(haystack, fact)
+      if (link.status === 'bound') bind(fact, link.basis, link.term, true)
+      else if (link.status === 'undetermined') {
+        undetermined.push({ factId: fact.id, stableId: fact.stableId ?? null, term: link.term, reason: 'fragment-only-match', retracted: true })
+      }
+    }
+    // 账本审计引用了一个当前/撤回事实表里都找不到的稳定 ID：保留诊断，不猜绑定。
+    for (const stableId of auditStableIds) {
+      if (!knownStableIds.has(stableId)) undetermined.push({ factId: null, stableId, reason: 'audit-fact-unresolved' })
+    }
+    const active = bindings.filter(item => !item.retracted)
+    const withdrawn = bindings.filter(item => item.retracted)
+    if (active.length > 0) {
+      // 权限范围只从匹配到的当前事实取，不把证据关联本身当成新的事实声明。
+      doc.secretFrom = unique(active.flatMap(item => item.secretFrom))
+      doc.knownBy = unique(active.flatMap(item => item.knownBy))
+      doc.secretPropositions = unique(active.map(item => item.proposition))
+      if (!doc.visibilityKind) {
+        doc.visibilityKind = active.every(item => item.subjective)
+          ? 'subjective'
+          : doc.kind === 'belief' ? 'subjective'
+            : doc.kind === 'heard' ? 'reported' : 'asserted'
+      }
+    }
+    if (withdrawn.length > 0) {
+      const first = withdrawn[0]
+      // 只给"断言型/事件型"文档挂撤回生命周期；heard/belief 是人物自己的
+      // 记忆与信念，撤回事实不等于让人物遗忘，保留其原标签与连续性。
+      if (doc.kind !== 'belief' && doc.kind !== 'heard') {
+        doc.lifecycle = {
+          status: 'source-retracted',
+          factId: first.factId,
+          stableId: first.stableId,
+          proposition: first.proposition,
+          basis: first.basis,
+          term: first.term,
+          retractEventIds: unique(withdrawn.flatMap(item => retracted
+            .find(entry => (entry.stableId ?? entry.id) === (item.stableId ?? item.factId))?.evidence?.retractEventIds ?? [])),
+        }
+      }
+      // 防御性快照：即使调用方忽略 lifecycle，旧正文仍按撤回前的限知范围处理。
+      doc.secretFrom = unique([...(doc.secretFrom ?? []), ...withdrawn.flatMap(item => item.secretFrom)])
+      doc.knownBy = unique([...(doc.knownBy ?? []), ...withdrawn.flatMap(item => item.knownBy)])
+      doc.retractedPropositions = unique(withdrawn.map(item => item.proposition))
+    }
+    if (bindings.length > 0) doc.factBindings = bindings
+    if (undetermined.length > 0) doc.bindingUndetermined = undetermined
+  }
+  return docs
+}
+
+/**
+ * 判定单条记忆文档在本轮共享帧中的可见性。
+ *  - show   : 无秘密标记（普通作者事实 / 正文 / 玩家行动等），行为与 M6-B 完全一致。
+ *  - scope  : 有 secretFrom，仍保留给已知者与叙述者，但必须带显式限知契约；
+ *             **任何有 secretFrom 的文档都不得无条件 show**。
+ *  - redact : 视角角色本人被排除，或视角无法可靠确定 → 不把命题注入共享帧。
+ */
+export function classifyMemoryVisibility(doc, audience, cast = []) {
+  const excluded = Array.isArray(doc?.secretFrom) ? doc.secretFrom.map(String) : []
+  if (excluded.length === 0) return { verdict: 'show' }
+  const nameOf = id => {
+    const card = (Array.isArray(cast) ? cast : []).find(item => String(item?.id) === String(id))
+    return card?.name ? String(card.name) : String(id)
+  }
+  const kind = doc.visibilityKind ?? 'asserted'
+  // D7：视角无法可靠确定时，一律不外显含秘密的命题（fail-closed）。
+  if (!audience?.determinate) {
+    return { verdict: 'redact', reason: 'viewpoint-undetermined', excludedPresent: excluded, visibilityKind: kind }
+  }
+  // D4：角色自己的主观猜测是合法的角色认知，不是被授予的世界事实。
+  // 它必须保留但永远带 [主观信念] 标签；不因秘密过滤被悄悄删掉，
+  // 也不得借此把 secret 命题升级为 known fact。
+  if (kind === 'subjective') {
+    return { verdict: 'scope', reason: 'subjective-belief-not-fact', excludedPresent: [], entitledPresent: [], excludedNames: excluded.map(nameOf), entitledNames: [], unresolvedNames: [], visibilityKind: kind }
+  }
+  const present = unique(audience.presentCardIds)
+  const excludedPresent = excluded.filter(id => present.includes(id))
+  if (audience.viewpointCardId && excluded.includes(String(audience.viewpointCardId))) {
+    return { verdict: 'redact', reason: 'viewpoint-character-excluded', excludedPresent, visibilityKind: kind }
+  }
+  const known = unique(doc?.knownBy)
+  // 未知视角 C：既不在 knownBy，也不在 secretFrom，不等于已经知情。
+  // 视角人物没有知情证据时，不得把带 secretFrom 的命题注入本帧；
+  // 这不是新增事实，只是可见性裁决的 fail-closed。
+  if (audience.viewpointCardId && !known.includes(String(audience.viewpointCardId))) {
+    return {
+      verdict: 'redact',
+      reason: 'viewpoint-not-entitled',
+      excludedPresent,
+      entitledPresent: [],
+      excludedNames: excluded.map(nameOf),
+      entitledNames: [],
+      unresolvedNames: unique(audience.unresolvedNames),
+      visibilityKind: kind,
+    }
+  }
+  // R7：整段正文同时绑定多个受限事实时，并集 knownBy/secretFrom 不能代替逐条授权。
+  // 只有当前视角对每一条非主观绑定都满足可见性条件，才允许未裁剪的整段正文进入本帧；
+  // 任一绑定无权限即保守排除整段，不做逐句裁剪，也不删除历史事件本身。
+  // 【M6 最终独立审查扩展】reported（听闻）文档与 asserted 文档同受逐绑定裁决：
+  // 一段听闻原文可以同时携带多条受限事实的命题，若按并集授权，只知其一的视角
+  // 会借文档级 knownBy 并集看到其余秘密原文（独立探针 B1/B2 复现）。heard 文档
+  // 的撤回绑定只保留防御性快照约束，同样参与裁决，避免已撤回秘密经听闻原文外泄。
+  // subjective 文档维持既有设计：主观猜测不因“不是事实”被整段删除。
+  const factBindings = Array.isArray(doc?.factBindings) ? doc.factBindings.filter(item => item) : []
+  const activeBindings = factBindings.filter(item => !item.retracted)
+  const perBindingPool = kind === 'reported' ? factBindings : activeBindings
+  if ((kind === 'asserted' || kind === 'reported') && perBindingPool.length > 1) {
+    const viewpoint = String(audience.viewpointCardId ?? '')
+    const blocking = perBindingPool.find(binding => {
+      const bindingExcluded = Array.isArray(binding.secretFrom) ? binding.secretFrom.map(String) : []
+      if (bindingExcluded.includes(viewpoint)) return true
+      if (binding.subjective === true) return false
+      const bindingKnown = Array.isArray(binding.knownBy) ? binding.knownBy.map(String) : []
+      return !bindingKnown.includes(viewpoint)
+    })
+    if (blocking) {
+      const bindingExcluded = Array.isArray(blocking.secretFrom) ? blocking.secretFrom.map(String) : []
+      const reason = bindingExcluded.includes(viewpoint) ? 'viewpoint-character-excluded' : 'viewpoint-not-entitled-to-restricted-fact'
+      return {
+        verdict: 'redact',
+        reason,
+        factStableId: blocking.stableId ?? null,
+        factId: blocking.factId ?? null,
+        excludedPresent: (bindingExcluded.length > 0 ? bindingExcluded : excluded).filter(id => present.includes(id)),
+        entitledPresent: [],
+        excludedNames: (bindingExcluded.length > 0 ? bindingExcluded : excluded).map(nameOf),
+        entitledNames: [],
+        unresolvedNames: unique(audience.unresolvedNames),
+        visibilityKind: kind,
+      }
+    }
+  }
+  const entitledPresent = present.filter(id => known.includes(id))
+  return {
+    verdict: 'scope',
+    reason: excludedPresent.length > 0 ? 'mixed-knowledge-scene' : 'secret-not-unconditionally-shared',
+    excludedPresent,
+    entitledPresent,
+    excludedNames: excluded.map(nameOf),
+    entitledNames: entitledPresent.map(nameOf),
+    unresolvedNames: unique(audience.unresolvedNames),
+    visibilityKind: kind,
+  }
+}
+
+/**
+ * 帧头限知契约的保守兜底：不对全帧点名。
+ *
+ * M8-I：这条文案原本只在「本帧没有任何 scope 命中」时使用；现在也用于
+ * 「多条秘密的知情名单彼此不一致」的情况——那种情况下任何统一名单都会
+ * 自相矛盾，只能退回不点名。
+ */
+export const VISIBILITY_FALLBACK_NOTE = '未外显的限知旧事仅由叙述者保持连续性，不得让不知情人物凭空知悉或说出。'
+
+/**
+ * 名单不一致时的前置说明。它只声明「各有独立范围」，不列任何名字，
+ * 因此不会与逐条的权限数据冲突。
+ */
+export const VISIBILITY_MIXED_SCOPE_PREFIX = '本帧并存多条限知旧事，知情范围各不相同，不合并为统一名单，各条只对各自的知情者成立；'
+
+/**
+ * 把本帧多条 scope 判定合并成一条可安全写进帧头的契约。
+ *
+ * 为什么不能直接分别取并集（M8-H §4 / M8-I D1）：
+ *   秘密 A 知情 {伊莱, 凯铎}、不知情 {茉兰, 维拉}
+ *   秘密 B 知情 {茉兰, 凯铎}、不知情 {伊莱, 维拉}
+ *   并集后 → 「仅伊莱、凯铎、茉兰可知；茉兰、维拉、伊莱不知情」
+ *   同一个人同时被写成「可知」和「不知情」，叙述者无法判断谁可以开口。
+ *
+ * 判定规则（保守优先）：
+ *   - 所有 scope 命中的知情名单 / 不知情名单**完全一致** → 统一名单合法，沿用精确文案；
+ *   - 任一条不同 → `uniform:false`，调用方必须退回不点名的兜底，不得拼接名单。
+ *
+ * 纯函数，只读判定结果，不改任何事实、认知或权限数据。
+ */
+export function aggregateScopeVerdicts(verdicts = []) {
+  const list = (Array.isArray(verdicts) ? verdicts : []).filter(item => item && typeof item === 'object')
+  if (list.length === 0) return { uniform: false, verdict: null, count: 0 }
+  // 去重但保留首次出现顺序：名单一致时输出要与修复前逐字相同。
+  const ordered = key => [...new Set((Array.isArray(key) ? key : []).map(String))]
+  const signature = item => JSON.stringify([
+    ordered(item.entitledNames).sort(),
+    ordered(item.excludedNames).sort(),
+    ordered(item.unresolvedNames).sort(),
+  ])
+  const first = signature(list[0])
+  const uniform = list.every(item => signature(item) === first)
+  if (!uniform) return { uniform: false, verdict: null, count: list.length }
+  // 名单一致时并集等于任一单条，保留聚合形式以免调用方再分支。
+  return {
+    uniform: true,
+    count: list.length,
+    verdict: {
+      entitledNames: ordered(list.flatMap(item => item.entitledNames ?? [])),
+      excludedNames: ordered(list.flatMap(item => item.excludedNames ?? [])),
+      unresolvedNames: ordered(list.flatMap(item => item.unresolvedNames ?? [])),
+    },
+  }
+}
+
+/**
+ * 帧内限知契约文案。措辞是给叙述者的约束，不是给角色的新知识。
+ * 传入的是本帧所有 scope 命中聚合后的判定，因此只在帧头出现一次。
+ */
+export function visibilityScopeNote(verdict) {
+  const may = verdict.entitledNames?.length
+    ? `仅${verdict.entitledNames.join('、')}可知`
+    : '无在场人物被证实知情'
+  const no = verdict.excludedNames?.length
+    ? `${verdict.excludedNames.join('、')}不知情`
+    : '未列出的人物不知情'
+  const unresolved = verdict.unresolvedNames?.length
+    ? `；另有 ${verdict.unresolvedNames.length} 名未识别在场人物按不知情处理`
+    : ''
+  return `${may}；${no}，勿让其说出或据此行动；限知旧事是叙述者连续性信息，不是全体角色的共同记忆${unresolved}`
+}
+
+/** 供 index.js 组装的可直接传入 selectMemory 的上下文。 */
+export function memoryVisibilityContext({ story = null, scene = null, cast = [] } = {}) {
+  const audience = resolveMemoryAudience({ story, scene, cast })
+  return { version: MEMORY_VISIBILITY_VERSION, audience, cast }
+}

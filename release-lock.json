@@ -1,0 +1,13 @@
+{
+  "name": "@local/dsh-sekai-simulator",
+  "version": "1.0.0",
+  "build": "journey-native-one-click",
+  "sourceTreeSha256": "84ec505fa26d140540c25ac78284d6f3df98397d8adf1a6f0b7c21b95bc6398e",
+  "tarballSha256": "56c0c8fab94f996cdf0c429ece80fa74ec70168850990650b41a2039aed7badc",
+  "host": {
+    "desktop": "D:\\deepseek harness\\DeepSeek Harness.exe",
+    "desktopSha256": "96062a66a78baa8a4e8ddbf16f21057f9719043c37c8de8c05d04fa062d3029a",
+    "asarSha256": "5ec8acd9e72b93b6680c953c1be44a729fd3a5170e472e8025690a1713d20f69"
+  },
+  "ruleManifestSha256": "b13f5b1ba4cbde23a0e89f6840921ecab6ccafda716fb8a04dd4164e295f0ece"
+}

@@ -1,0 +1,229 @@
+/**
+ * 一次语义批次的完整流程：
+ *   选窗口 → 逐事件解析全文 → 组装提示 → 单次模型调用 → 形状校验 → 权限门禁 → 追加批次日志
+ *
+ * 任何一步失败都只让这一批"没发生"，不会退化成每轮调用，也不会放宽门禁。
+ * 失败记录同样落盘：窗口没被覆盖，下一轮会重新到期。
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { buildBatchRequest, normalizeResponse, extractJson, SEMANTIC_PROTOCOL } from './protocol.js'
+import { resolveEventText } from './resolve.js'
+import { gateCandidates, verifyBinding } from './gate.js'
+import { pendingTurns, planBatch, semanticConfig } from './scheduler.js'
+import { appendPass, batchIdFor, CALL_DIR, hashOf } from './pass.js'
+
+const activeIdsOf = (events) => {
+  const status = new Map(events.map(event => [event.id, event.status ?? 'committed']))
+  for (const event of events) if (event.kind === 'retract') status.set(event.supersedes, 'retracted')
+  return new Set(events.filter(event => event.kind !== 'retract' && status.get(event.id) === 'committed').map(event => event.id))
+}
+
+function knownLinesFrom(facts = [], cast = [], limit = 24) {
+  const lines = []
+  const nameOf = id => cast.find(card => card.id === id)?.name ?? id
+  for (const fact of facts) {
+    const known = (fact.knownBy ?? []).filter(entry => ['witnessed', 'told'].includes(entry.source)).map(entry => `${nameOf(entry.cardId)}已知`)
+    const unknown = (fact.secretFrom ?? []).map(id => `${nameOf(id)}不知道`)
+    const tags = [...known, ...unknown]
+    if (tags.length === 0) continue
+    lines.push(`${fact.proposition}（${tags.join('；')}）`)
+    if (lines.length >= limit) break
+  }
+  return lines
+}
+
+function presentNamesOf(event, cast) {
+  const present = event?.evidence?.communication?.request?.scene?.present
+  if (Array.isArray(present) && present.length > 0) return present
+  return (event.actors ?? []).map(id => cast.find(card => card.id === id)?.name ?? id)
+}
+
+/**
+ * @param {object} input
+ * @param {(req:{system:string,user:string,maxTokens:number})=>Promise<object>} input.call
+ */
+export async function runSemanticPass({
+  storyDir,
+  storyId,
+  events,
+  passes,
+  cast = [],
+  aliases = [],
+  facts = [],
+  query = '',
+  nativeEvents = [],
+  call,
+  config = semanticConfig(),
+  triggerKind = null,
+  triggerDetail = null,
+  windowOnly = false,
+  windowEvents = null,
+  revalidate = null,
+  now = Date.now(),
+  persist = true,
+  signal,
+}) {
+  signal?.throwIfAborted()
+  // 自动调度会冻结窗口（windowEvents）；手动/同步路径仍由 planBatch 现算。
+  const frozen = Array.isArray(windowEvents) && windowEvents.length > 0
+  const plan = frozen
+    ? { due: true, kind: triggerKind ?? 'window', reason: triggerDetail ?? 'frozen-window', window: windowEvents, pending: windowEvents.length }
+    : planBatch({ events, passes, config, query, facts, cast, allowTriggers: !windowOnly })
+  const forced = triggerKind !== null
+  if (!plan.due && !forced) return { status: 'skipped', reason: plan.reason, plan }
+  // Explicit manual replay can revisit covered turns, but only while they are active.
+  const windowTurns = frozen
+    ? windowEvents
+    : (triggerKind === 'manual' ? pendingTurns(events, []).slice(-config.every) : plan.window)
+  if (!windowTurns || windowTurns.length === 0) return { status: 'skipped', reason: 'empty-window', plan }
+
+  const castMap = new Map(cast.map(card => [card.id, card]))
+  const batch = new Map()
+  const excluded = []
+  for (const event of windowTurns) {
+    const resolved = resolveEventText(event, { nativeEvents })
+    if (resolved.tier === 'excerpt-only' || !resolved.verified) {
+      excluded.push({ eventId: event.id, seq: event.seq, tier: resolved.tier, reason: resolved.reason })
+      continue
+    }
+    const binding = verifyBinding(event)
+    if (!binding.ok) {
+      excluded.push({ eventId: event.id, seq: event.seq, tier: resolved.tier, reason: `binding-${binding.reason}` })
+      continue
+    }
+    batch.set(event.id, {
+      event,
+      resolved,
+      present: presentNamesOf(event, cast),
+      turnSeq: event.evidence?.communication?.request?.turn ?? null,
+      location: event.location ?? event.evidence?.communication?.request?.scene?.location ?? '',
+      time: event.evidence?.communication?.request?.scene?.time ?? '',
+    })
+  }
+  if (batch.size === 0) {
+    return { status: 'skipped', reason: 'no-verifiable-full-text', plan, excluded }
+  }
+
+  const ordered = [...batch.values()].sort((a, b) => a.event.seq - b.event.seq)
+  const fromSeq = ordered[0].event.seq
+  const toSeq = ordered.at(-1).event.seq
+  const trigger = { kind: triggerKind ?? plan.kind, detail: triggerDetail ?? plan.detail ?? plan.reason ?? null }
+  const batchId = batchIdFor({ storyId, fromSeq, toSeq, trigger: trigger.kind })
+  const request = buildBatchRequest({
+    storyId,
+    batchId,
+    trigger,
+    window: { fromSeq, toSeq },
+    cast,
+    aliases,
+    knownLines: knownLinesFrom(facts, cast),
+    nowSeq: toSeq,
+    events: ordered.map(item => ({
+      eventId: item.event.id,
+      seq: item.event.seq,
+      turnSeq: item.turnSeq,
+      present: item.present,
+      location: item.location,
+      time: item.time,
+      tier: item.resolved.tier,
+      text: item.resolved.text,
+    })),
+  })
+
+  const dir = join(storyDir, CALL_DIR, batchId)
+  if (persist) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'prompt.json'), JSON.stringify({ protocol: SEMANTIC_PROTOCOL, batchId, system: request.system, user: request.user, meta: request.meta }, null, 2), 'utf8')
+    writeFileSync(join(dir, 'batch.json'), JSON.stringify({
+      batchId, storyId, trigger, fromSeq, toSeq,
+      events: ordered.map(item => ({ eventId: item.event.id, seq: item.event.seq, turnSeq: item.turnSeq, tier: item.resolved.tier, chars: item.resolved.chars, textHash: item.resolved.textHash })),
+      excluded,
+    }, null, 2), 'utf8')
+  }
+
+  const startedAt = Date.now()
+  const result = await call({ system: request.system, user: request.user, maxTokens: config.maxTokens ?? 1600, signal })
+  signal?.throwIfAborted()
+  const finishedAt = Date.now()
+  const base = {
+    storyId,
+    batchId,
+    window: { fromSeq, toSeq, eventIds: ordered.map(item => item.event.id), turnSeqs: ordered.map(item => item.turnSeq) },
+    trigger,
+    excluded,
+    prompt: { hash: hashOf(request.user), chars: request.user.length, protocol: SEMANTIC_PROTOCOL },
+    model: { provider: result.provider ?? 'http', model: result.model ?? null, requested: config.requestedModel ?? config.model ?? null, reasoning: config.reasoningEffort ?? config.reasoning ?? null },
+    usage: result.usage ?? null,
+    timing: { startedAt, finishedAt, durationMs: finishedAt - startedAt, modelMs: result.durationMs ?? null },
+  }
+
+  if (persist) writeFileSync(join(dir, 'response.json'), JSON.stringify({ status: result.status, finish: result.finish, model: result.model, usage: result.usage, error: result.error, raw: result.raw ?? result.text }, null, 2), 'utf8')
+
+  if (!result.ok) {
+    const failed = appendPass(storyDir, {
+      ...base,
+      status: 'failed',
+      error: result.error ?? 'model-call-failed',
+      counts: { candidates: 0, accepted: 0, beliefs: 0, undecided: 0, rejected: 0 },
+      candidates: [], decisions: { accepted: [], beliefs: [], undecided: [], rejected: [] },
+    })
+    return { status: 'failed', reason: result.error ?? 'model-call-failed', pass: failed, plan, excluded }
+  }
+
+  // 模型返回后、写批次前，由调度器复核账本：撤回、漂移、窗口失效一律不落采纳。
+  // 复核失败仍会写一条 stale 记录（含 prompt 与用量），保证"花掉的调用"有据可查。
+  let revalidation = null
+  if (typeof revalidate === 'function') {
+    try { revalidation = await revalidate() } catch (error) { revalidation = { ok: false, reason: `revalidate-crashed:${String(error?.message ?? error)}` } }
+    signal?.throwIfAborted()
+    if (revalidation && revalidation.ok === false) {
+      const stale = appendPass(storyDir, {
+        ...base,
+        status: 'stale',
+        error: revalidation.reason,
+        revalidation,
+        finish: result.finish ?? null,
+        counts: { candidates: 0, accepted: 0, beliefs: 0, undecided: 0, rejected: 0 },
+        candidates: [], decisions: { accepted: [], beliefs: [], undecided: [], rejected: [] },
+      })
+      return { status: 'stale', reason: revalidation.reason, pass: stale, plan, excluded, revalidation }
+    }
+  }
+
+  const parsed = extractJson(result.text)
+  if (!parsed.ok) {
+    const failed = appendPass(storyDir, {
+      ...base,
+      status: 'failed',
+      error: parsed.reason,
+      counts: { candidates: 0, accepted: 0, beliefs: 0, undecided: 0, rejected: 0 },
+      candidates: [], decisions: { accepted: [], beliefs: [], undecided: [], rejected: [] },
+    })
+    return { status: 'failed', reason: parsed.reason, pass: failed, plan, excluded }
+  }
+  const normalized = normalizeResponse(parsed.value)
+  if (!normalized.ok) {
+    const failed = appendPass(storyDir, { ...base, status: 'failed', error: normalized.reason, counts: { candidates: 0, accepted: 0, beliefs: 0, undecided: 0, rejected: 0 }, candidates: [], decisions: { accepted: [], beliefs: [], undecided: [], rejected: [] } })
+    return { status: 'failed', reason: normalized.reason, pass: failed, plan, excluded }
+  }
+
+  const gated = gateCandidates({ candidates: normalized.candidates, batch, cast: castMap, aliases, activeIds: activeIdsOf(events) })
+  const pass = appendPass(storyDir, {
+    ...base,
+    status: 'ran',
+    finish: result.finish ?? null,
+    shapeProblems: normalized.problems,
+    notes: normalized.notes,
+    counts: {
+      candidates: normalized.candidates.length,
+      accepted: gated.accepted.length,
+      beliefs: gated.beliefs.length,
+      undecided: gated.undecided.length,
+      rejected: gated.rejected.length,
+    },
+    candidates: normalized.candidates,
+    decisions: gated,
+  })
+  return { status: 'ran', pass, plan, excluded, summary: pass.counts }
+}

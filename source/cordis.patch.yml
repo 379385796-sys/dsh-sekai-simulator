@@ -1,0 +1,50 @@
+# DSH Sekai Simulator 的 bundle 层。
+#
+# 两行声明：
+#  1. 宿主面插件 roleplay-lab：规则/卡片/故事/绑定 + /x-rp-lab 本地 HTTP。
+#  2. 专用 RP preset roleplay-lab：非 Complete Persona；session 面插件
+#     （@local/dsh-sekai-simulator/agent）只在这个 preset 的隔离树里挂载，
+#     因此推演规则不会进入普通 Agent 会话。
+#
+# preset id 使用 roleplay-lab（而不是 roleplay），避免与 dsh-roleplay
+# 等插件注册的 roleplay preset 冲突；工作台按此 id 创建会话。
+
+- insert:
+    - id: roleplay-lab
+      name: '@local/dsh-sekai-simulator'
+      config:
+        ruleIntegrity: production
+
+    - id: preset-roleplay-lab
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: roleplay-lab
+        name: DSH Sekai Simulator
+        description: 独立现场工作台；规则原文、合成角色卡与场景状态由插件加载，会话、模型与流式响应复用 DSH 原生能力。
+        order: 30
+        plugins:
+          - id: rp-lab-session
+            name: '@local/dsh-sekai-simulator/agent'
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                你是私人角色推演的叙事者。你会收到推演规则原文、角色卡资料与当前场景/状态事实；按这些资料与准则推进叙事，不要复述或改写规则原文。
+          # 长会话需要宿主 compaction 兜底；与 dsh-roleplay 的标准组合一致。
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
