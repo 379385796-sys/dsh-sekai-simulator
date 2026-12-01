@@ -1,0 +1,76 @@
+{
+  "name": "@local/dsh-sekai-simulator",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "description": "DSH 原生故事工作台：独立故事世界、多角色卡、事实账本、长期记忆与原生会话绑定的沉浸式角色推演（roleplay-lab 独立 preset）。",
+  "license": "MIT",
+  "main": "./source/index.js",
+  "icon": "./source/sekai-ui/cover.webp",
+  "exports": {
+    ".": "./source/index.js",
+    "./agent": "./source/agent.js",
+    "./client": "./source/client.js",
+    "./package.json": "./package.json",
+    "./locale/en.json": "./source/locale/en.json",
+    "./icon": "./source/sekai-ui/cover.webp",
+    "./assets/*": "./source/sekai-ui/*"
+  },
+  "files": [
+    "source/**/*.js",
+    "source/**/*.mjs",
+    "!source/test/**",
+    "source/**/*.json",
+    "source/**/*.txt",
+    "source/**/*.md",
+    "source/**/*.webp",
+    "source/cordis.patch.yml",
+    "production-rules/**",
+    "docs/**/*.md",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./source/cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "dsh-client-ui-session",
+        "dsh-client-ui-workspace",
+        "dsh-client-ui-layout",
+        "dsh-client-ui-conversation",
+        "dsh-client-ui-chat",
+        "dsh-client-ui-settings",
+        "dsh-client-ui-sidebar-right",
+        "dsh-client-ui-tool",
+        "dsh-client-locale",
+        "dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
+    "node": ">=24.9.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
+    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-home-paths": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "zod": "4.4.3"
+  }
+}
