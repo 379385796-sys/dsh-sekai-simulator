@@ -1,8 +1,43 @@
-# DSH Sekai Simulator v1.0
+# DSH Sekai Simulator
 
-本仓库保存私人恢复副本。包名为 @local/dsh-sekai-simulator，版本为 1.0.0，构建为 journey-native-one-click。发行锁记录正式构建的源码、安装包、生产规则和 DSH Desktop 0.2.2-rc.5 宿主指纹。锁定运行依赖 Zod 4.4.3 已包含于原安装包。
+私人角色推演插件（DSH 原生故事工作台）。包名 `@local/dsh-sekai-simulator`。
 
-- 用 PowerShell 执行 ./verify.ps1 检查源码、生产规则和安装包。
-- 已验证的宿主为 DSH Desktop 0.2.2-rc.5。先备份目标 Profile 和插件数据，再通过 DSH 插件管理器的「添加插件」选择本地 .tgz 并启用。若已有同名实例，先走宿主支持的替换流程。
-- 生产规则部署与校验工具为 source/deploy-production-rules.mjs。使用本仓库 production-rules 原字节和 manifest。部署前参照 source/README.md，确认规则来源及目标数据目录。已有相同规则可沿用。
-- 旧架构手册作为参考，实际构建和安装以 docs 内的 Quick Start 修订报告、发行锁与当前源码为准。宿主软件及额外插件需从其各自授权来源恢复，预期版本见修订报告。
+## 安装（1.0.1）
+
+- **GitHub 直接安装**：DSH Desktop → 设置 → 插件 → 输入仓库地址
+  `https://github.com/379385796-sys/dsh-sekai-simulator`
+- **本地 tgz**：插件管理器选择 `release/local-dsh-sekai-simulator-1.0.1.tgz`
+- **命令行**：`dsh plugin --profile <profile> add github:379385796-sys/dsh-sekai-simulator`
+  或 `dsh plugin --profile <profile> add <path>\local-dsh-sekai-simulator-1.0.1.tgz`
+
+安装后在会话中把 agent preset 切换为 **DSH Sekai Simulator**（`roleplay-lab`），并按 [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md) 部署一次生产规则。
+
+## 文档
+
+- [安装 / 升级 / 卸载 / 排障](docs/INSTALL.zh-CN.md)
+- [1.0.1 测试报告](docs/TEST-REPORT-1.0.1.md)
+- [1.0.0 → 1.0.1 差异记录](docs/CHANGES-1.0.1.md)
+- [插件自身架构与数据格式](source/README.md)
+
+## 校验与构建
+
+```powershell
+# 校验 1.0.0 恢复包（源码 / 生产规则 / 旧 tgz）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\verify.ps1
+
+# 包结构与运行时依赖检查
+node scripts/check-package.mjs --tarball .\release\local-dsh-sekai-simulator-1.0.1.tgz
+
+# 重新构建发行包（Windows）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
+```
+
+发行包 SHA-256：`3f53b7960e09ca50e1ae6475b82436ffc37c24578648daaf67a20772a880fba9`
+
+## 仓库说明
+
+本仓库同时保存 1.0.0 的恢复备份（`source/`、`production-rules/`、`release-lock.json`、`verify.ps1`、旧 tgz）与 1.0.1 的可安装包装（根 `package.json`、`scripts/`、`docs/`、`release/`）。`source/` 与生产规则在 1.0.1 中逐字节未改动，旧校验脚本仍可复验 1.0.0 基线。
+
+- 已验证宿主：DSH Desktop 0.2.2-rc.5。
+- 生产规则部署工具：`source/deploy-production-rules.mjs`（使用本仓库 `production-rules/` 原字节与 manifest）。
+- 宿主软件及额外插件需从其各自授权来源获取。

@@ -19,7 +19,6 @@
   "files": [
     "source/**/*.js",
     "source/**/*.mjs",
-    "!source/test/**",
     "source/**/*.json",
     "source/**/*.txt",
     "source/**/*.md",
@@ -28,7 +27,8 @@
     "production-rules/**",
     "docs/**/*.md",
     "README.md",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "!source/test/**"
   ],
   "dsh": {
     "bundle": {

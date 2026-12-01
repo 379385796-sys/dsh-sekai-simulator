@@ -1,0 +1,14 @@
+﻿{
+    "name":  "@local/dsh-sekai-simulator",
+    "version":  "1.0.1",
+    "build":  "installable-bundle-1.0.1",
+    "packageJsonSha256":  "835089c2868b821f8659e8fc2b62951a5292ef839323de7ae599136dc86ee58b",
+    "tarball":  "local-dsh-sekai-simulator-1.0.1.tgz",
+    "tarballBytes":  729635,
+    "tarballSha256":  "3f53b7960e09ca50e1ae6475b82436ffc37c24578648daaf67a20772a880fba9",
+    "ruleManifestSha256":  "b13f5b1ba4cbde23a0e89f6840921ecab6ccafda716fb8a04dd4164e295f0ece",
+    "host":  {
+                 "desktop":  "0.2.2-rc.5"
+             },
+    "builtAt":  "2026-12-01T21:32:56+08:00"
+}
