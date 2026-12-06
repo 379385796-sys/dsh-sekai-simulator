@@ -68,10 +68,10 @@ test('BETA2-D3 real adapters delete only synthetic native/story resources and al
   let forbiddenCalls = 0
   const sessions = new Set(['session-safe'])
   service.ctx = { get: name => name === 'workspaceRegistry' ? { deleteSession: async id => { sessions.delete(id); return { deleted: true } }, sessionKnown: async id => sessions.has(id) } : name === 'memory' || name === 'billionContext' ? { deleteSession: async () => { forbiddenCalls += 1 } } : undefined }
-  service.formerBindings = new Map([['session-safe', storyId], ['session-other', 'story-other']])
+  service.formerBindings = new Map([['session-other', 'story-other']])
   service.pendingBindings = new Map()
   service.nativeForks = { list: () => [] }
-  service.purgeArchivedStory = async () => { rmSync(service.storyDir(storyId), { recursive: true }); service.listBindings = () => [] }
+  service.purgeArchivedStoryLocked = async () => { rmSync(service.storyDir(storyId), { recursive: true }); service.listBindings = () => [] }
   assert.deepEqual(deletionCapabilities(service.ctx), { nativeDelete: true, storyDelete: true })
   const completed = await executeDeletion(service, prepareDeletion(service, { ...input(storyId), capabilities: deletionCapabilities(service.ctx) }).id, deletionHandlers(service))
   assert.equal(completed.status, 'completed')
@@ -79,7 +79,7 @@ test('BETA2-D3 real adapters delete only synthetic native/story resources and al
   assert.equal(forbiddenCalls, 0)
   assert.equal(readFileSync(external, 'utf8'), '{"keep":true}')
   assert.equal(readFileSync(source, 'utf8'), 'KEEP SOURCE')
-  assert.equal(service.formerBindings.get('session-safe'), storyId)
+  assert.equal(service.formerBindings.get('session-other'), 'story-other')
 })
 
 test('BETA2-D5 async false/throw/missing verifier and false success never complete; retries are idempotent', async t => {

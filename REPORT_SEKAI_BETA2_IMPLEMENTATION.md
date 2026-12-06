@@ -11,7 +11,13 @@
 
 本报告逐项回应外部审查。没有开展新的视觉设计或开放研究，没有调用付费模型、修改生产环境、删除真实数据、清理工作文件、进入 DSH 0.2.3 或 Push/Release。公共生产规则原文未变。
 
-## 2. 最终四项明确缺陷修复
+## 2. 最终删除事务阻断修复
+
+- **锁重入与全局顺序**：公开 `purgeArchivedStory()` 保留 `nativeForks → story → binding` 锁定；新增仅供已持锁事务调用的 `purgeArchivedStoryLocked()`，不再重入故事锁。完整删除、归档和恢复均采用同一顺序，官方 Fork 的注册表锁到绑定锁顺序一致。异常、失败及恢复竞争结束后锁可重新使用。
+- **部分删除重试**：已核验删除的原生会话不重复执行，仍待退休的确认绑定允许随故事清理安全收尾；未核验资源必须仍属确认范围，意外新增/改绑严格阻断。持久化 job 可在重启后继续，未核验资源不会被标为完成。
+- **真实锁测试**：新增 `deletion-locks.test.mjs` 使用实际 `RoleplayLabService`、Promise 排队锁与 `NativeForkRegistry`，覆盖完整删除调用链、Fork 并发、恢复竞争、失败释放、意外绑定、部分重试及重启恢复；6/6 通过，删除事务专项合计 13/13 通过。所有破坏性操作仅发生在合成临时目录，其他故事、用户源文件和外部插件模拟数据保持不变。
+
+## 3. 最终四项明确缺陷修复
 
 - **归档重试按钮**：`archiveRows.map(row => ...)` 内统一使用 `row.deletionJob`，不再引用不存在的 `story.deletionJob`；仅真实未完成任务显示重试。
 - **旧删除任务与并发**：`executeDeletion()` 在与 `restoreArchivedStory()` 相同的故事写锁内重新读取归档标记、当前绑定、预留会话、独立分支及任务模式。恢复、改绑、缺失或分支变化时在任何处理器之前拒绝；已核验退休会话可安全跳过，新增/意外绑定仍阻断，重试不重复删除已核验资源。
@@ -131,7 +137,7 @@
 
 最终使用 DSH 自带 Node 24 执行全部 `source/test/*.test.mjs`：
 
-- **744 项，736 通过，8 失败。**
+- **750 项，742 通过，8 失败。**
 - 上一候选为 741 项、733 通过、8 失败；原公开基线为 706 项、693 通过、13 失败。
 - 本次最终收尾新增资料 T10、分支 F10 与删除 D7/D8；同时扩充 T5/T8、F4 及删除 D1—D6 的实际装配、历史边界、恢复竞争和负向保护断言。27 项三组定向测试全部通过。
 - 恢复的历史用例不计入新增。8 个失败仍全部是历史外部夹具缺失：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`。没有伪造夹具，也没有删除或弱化断言美化统计。
@@ -144,8 +150,8 @@
 目录：`release-beta2/`
 
 - 文件：`local-dsh-sekai-simulator-1.0.1-beta.2.tgz`
-- 大小：**804,746 字节**。
-- SHA-256：`9844d435947c5aad53cf14f046da4c2dd2b4f673af09aa4b322c0fe92fec5f51`。
+- 大小：**805,077 字节**。
+- SHA-256：`394cf3ab0b0a72b9086ff0d8fd76beb7eb3244b194a66cb7acfe27da2b8168cd`。
 - 规则 manifest：`9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2`。
 - 最终源码 Commit：`8a20923`（`fix: invalidate stale deletion and verify material evidence`），取代上一候选 `c4c4fa8`。
 

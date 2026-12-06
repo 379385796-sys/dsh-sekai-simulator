@@ -2168,7 +2168,7 @@ export class RoleplayLabService extends Service {
   }
 
   async archiveStory(storyId, confirmedTitle) {
-    return this.withStoryWrite(storyId, () => this.withBindingWrite(async () => {
+    return this.nativeForks.withWrite(() => this.withStoryWrite(storyId, () => this.withBindingWrite(async () => {
       const story = this.storyMeta(storyId)
       if (!story || story.title !== confirmedTitle) throw new Error('故事已更改，请重新核对名称')
       const policy = await this.storyEditPolicy(storyId, true)
@@ -2180,11 +2180,11 @@ export class RoleplayLabService extends Service {
       this.archivedStories ??= new Set()
       this.archivedStories.add(storyId)
       return { archived: true, storyId }
-    }))
+    })))
   }
 
   async restoreArchivedStory(storyId) {
-    return this.withStoryWrite(storyId, () => this.withBindingWrite(() => {
+    return this.nativeForks.withWrite(() => this.withStoryWrite(storyId, () => this.withBindingWrite(() => {
       const path = join(this.storyDir(storyId), 'story.json')
       const story = readJson(path, null)
       if (!story?.deletedAt) throw new Error('找不到已归档的故事')
@@ -2198,12 +2198,17 @@ export class RoleplayLabService extends Service {
       writeJsonFile(path, { ...restored, updatedAt: Date.now() })
       this.archivedStories?.delete(storyId)
       return { restored: true, storyId }
-    }))
+    })))
   }
 
   purgeArchivedStory(storyId, confirmedTitle) {
-    // Native claim takes this lock before the binding lock, so use the same order.
-    return this.nativeForks.withWrite(() => this.withStoryWrite(storyId, () => this.withBindingWrite(async () => {
+    // Public entry: always acquire nativeForks -> story -> binding in this order.
+    return this.nativeForks.withWrite(() => this.withStoryWrite(storyId, () => this.withBindingWrite(() => this.purgeArchivedStoryLocked(storyId, confirmedTitle))))
+  }
+
+  /** Internal entry: caller already holds nativeForks, story and binding write locks. */
+  async purgeArchivedStoryLocked(storyId, confirmedTitle) {
+    {
       const dir = resolve(this.storyDir(storyId))
       const stories = dirname(dir)
       const checkedDirectory = path => lstatSync(path).isDirectory() && relative(path, realpathSync.native(path)) === ''
@@ -2268,7 +2273,7 @@ export class RoleplayLabService extends Service {
       this.archivedStories?.delete(storyId)
       this.memoryCache.delete(storyId)
       return { purged: true, storyId }
-    })))
+    }
   }
 
   /**

@@ -40,6 +40,7 @@ export function prepareDeletion(service, input = {}) {
     ...service.listBindings().filter(binding => binding.storyId === storyId).map(binding => binding.sessionId),
     ...(service.pendingBindings?.get?.(storyId) ? [service.pendingBindings.get(storyId)] : []),
   ])]
+  if (sessionIds.length > 1) throw new Error('故事存在多个对应原生会话，不能自动扩大删除范围；请先核对唯一归属。')
   const children = service.listStories(true).filter(story => story.branchOf === storyId).map(story => story.id)
   if (children.length) throw new Error('存在独立子分支，不能随父故事级联删除。')
   const capabilities = input.capabilities ?? {}
@@ -61,9 +62,13 @@ export function prepareDeletion(service, input = {}) {
 
 export async function executeDeletion(service, jobId, handlers = {}) {
   const previous = running.get(service)?.get(jobId) ?? Promise.resolve()
-  const locked = () => typeof service.withStoryWrite === 'function'
-    ? service.withStoryWrite(String(read(service.dataDir).find(item => item.id === jobId)?.storyId ?? ''), () => executeLocked(service, jobId, handlers))
-    : executeLocked(service, jobId, handlers)
+  const storyId = String(read(service.dataDir).find(item => item.id === jobId)?.storyId ?? '')
+  const locked = () => {
+    const story = () => typeof service.withStoryWrite === 'function'
+      ? service.withStoryWrite(storyId, () => typeof service.withBindingWrite === 'function' ? service.withBindingWrite(() => executeLocked(service, jobId, handlers)) : executeLocked(service, jobId, handlers))
+      : executeLocked(service, jobId, handlers)
+    return typeof service.nativeForks?.withWrite === 'function' ? service.nativeForks.withWrite(story) : story()
+  }
   const current = previous.catch(() => {}).then(locked)
   const jobsForService = running.get(service) ?? new Map()
   jobsForService.set(jobId, current)
@@ -82,9 +87,13 @@ async function executeLocked(service, jobId, handlers) {
   if (job.mode !== 'story-and-native') throw new Error('删除任务模式无效。')
   const story = readJsonSafe(join(service.storyDir(job.storyId), 'story.json'))
   if (!story?.deletedAt || job.confirmedTitle !== story.title) throw new Error('故事已恢复、缺失或变化，旧删除任务已失效；未执行任何删除。')
-  const currentBindings = service.listBindings().filter(binding => binding.storyId === job.storyId).map(binding => binding.sessionId).sort()
-  const expectedLive = job.resources.filter(resource => resource.kind === 'native-session' && resource.done !== true).map(resource => resource.id).sort()
-  if (JSON.stringify(currentBindings) !== JSON.stringify(expectedLive) || currentBindings.some(id => !job.sessionIds.includes(id))) throw new Error('当前原生会话绑定已变化，旧删除任务已失效；未执行任何删除。')
+  const live = typeof service.listBindings === 'function' ? service.listBindings() : []
+  const currentBindings = live.filter(binding => binding.storyId === job.storyId).map(binding => binding.sessionId)
+  if (currentBindings.some(id => !job.sessionIds.includes(id))) throw new Error('当前原生会话绑定超出确认范围，旧删除任务已失效；未执行任何删除。')
+  const waiting = job.resources.filter(resource => resource.kind === 'native-session' && resource.done !== true).map(resource => resource.id)
+  if (waiting.some(id => !currentBindings.includes(id))) throw new Error('尚未核验的原生会话绑定已变化，旧删除任务已失效。')
+  const pendingStory = job.resources.some(resource => resource.kind === 'sekai-story' && resource.done !== true)
+  if (!pendingStory && currentBindings.length) throw new Error('故事已核验删除但仍存在活跃绑定，任务状态无效。')
   if (service.pendingBindings?.has?.(job.storyId) && !job.sessionIds.includes(service.pendingBindings.get(job.storyId))) throw new Error('预留会话不属于已确认删除范围。')
   if (service.listStories(true).some(story => story.branchOf === job.storyId)) throw new Error('故事已有独立分支，旧删除任务已失效。')
   job.attempts += 1

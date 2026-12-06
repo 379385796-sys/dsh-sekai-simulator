@@ -15,7 +15,8 @@ export function deletionHandlers(service) {
       if (result?.deleted !== true) throw new Error('原生会话删除未确认。')
     },
     storyDelete: async (resource, job) => {
-      await service.purgeArchivedStory(job.storyId, job.confirmedTitle)
+      if (typeof service.purgeArchivedStoryLocked !== 'function') throw new Error('缺少持锁故事清理实现，未继续。')
+      await service.purgeArchivedStoryLocked(job.storyId, job.confirmedTitle)
     },
     verify: async (resource, job) => {
       if (resource.kind === 'native-session') {
