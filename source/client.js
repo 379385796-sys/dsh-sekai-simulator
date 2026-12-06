@@ -3041,13 +3041,13 @@ window.__ModuleLoader__.load({
             : '仅清除 SEKAI 故事文件、账本和快照，原生聊天和全部外置原始资料保留。'
           if (!(await confirmAction((full ? '删除 SEKAI 资料及原生对话「' : '仅删除 SEKAI 资料「') + story.title + '」？', description, '继续'))) return
           if (!(await confirmAction('最后确认：' + (full ? '删除 SEKAI 资料及原生对话' : '仅删除 SEKAI 资料'), '此操作不可恢复：' + story.title, full ? '删除故事及原生对话' : '仅删除 SEKAI 资料'))) return
-          if (!full && !story.deletionJob) {
+          if (!full && !row.deletionJob) {
             await api('/stories/' + encodeURIComponent(story.id) + '/archive/purge', jsonWrite('POST', { title: story.title }))
             setArchiveRows(rows => rows.filter(row => row.id !== story.id))
             setArchiveNotice('已仅删除「' + story.title + '」的 SEKAI 资料；原生聊天与外部记忆保留。')
             return
           }
-          const prepared = story.deletionJob ?? await api('/deletion-jobs', jsonWrite('POST', { storyId: story.id, confirmedTitle: story.title, mode: 'story-and-native', confirm: true }))
+          const prepared = row.deletionJob ?? await api('/deletion-jobs', jsonWrite('POST', { storyId: story.id, confirmedTitle: story.title, mode: 'story-and-native', confirm: true }))
           if (prepared.status === 'blocked-capabilities') {
             setArchiveNotice('删除未开始：宿主原生会话删除能力不可用，未删除任何内容。可改用“仅删 SEKAI 资料”。')
             setError('缺失能力：' + prepared.missing.map(item => item.capability).join('、'))
@@ -3670,7 +3670,7 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'rplab-btn', disabled: cannotNavigate, onClick: () => purgeArchived(row, false),
                     'aria-label': '仅删除 SEKAI 资料：' + row.title }, '仅删 SEKAI 资料'),
                   h('button', { type: 'button', className: 'rplab-btn sekai-purge', disabled: cannotNavigate, onClick: () => purgeArchived(row, true),
-                    'aria-label': '删除 SEKAI 资料及原生对话：' + row.title }, story.deletionJob ? '重试删除故事及对话' : '删除故事及原生对话')))))
+                    'aria-label': '删除 SEKAI 资料及原生对话：' + row.title }, row.deletionJob ? '重试删除故事及对话' : '删除故事及原生对话')))))
               : h('p', { className: 'rplab-muted' }, '还没有已归档的故事。')),
           h(OfficialForkPanel, { sessionId: props.target?.sessionId ?? null, disabled: cannotNavigate, onError: setError, onNotice: setArchiveNotice }),
           h('div', { className: 'sekai-unified-grid', hidden: workspaceView !== 'stories' },

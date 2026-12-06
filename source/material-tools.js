@@ -32,7 +32,7 @@ export function appendReceipt(dir, storyId, receipt) {
 export function materialProjection(receipts = [], { coreCardIds = [], nativeSession = null, turn = null } = {}) {
   const core = new Set(coreCardIds)
   const seen = new Set()
-  const current = nativeHistoryMaterials(nativeSession, turn)
+  const current = nativeHistoryMaterials(nativeSession, turn, receipts)
   const kept = []
   let omitted = 0
   for (const receipt of receipts) {
@@ -57,9 +57,11 @@ export function materialProjection(receipts = [], { coreCardIds = [], nativeSess
   }
 }
 
-export function nativeHistoryMaterials(nativeSession, turn = null) {
+export function nativeHistoryMaterials(nativeSession, turn = null, expectedReceipts = []) {
   const ids = new Set()
   if (!nativeSession) return ids
+  const expected = new Map(expectedReceipts.filter(item => typeof item?.text === 'string' && item.text.length > 0).map(item => [`${item.documentId}:${item.sha256}`, item.text]))
+  if (!expected.size) return ids
   try {
     if (typeof nativeSession.deriveMessages !== 'function') return ids
     const messages = nativeSession.deriveMessages()
@@ -67,9 +69,13 @@ export function nativeHistoryMaterials(nativeSession, turn = null) {
     for (const message of messages) {
       if (message?.role !== 'tool') continue
       const payload = typeof message.content === 'string' ? message.content : Array.isArray(message.content) ? message.content.map(block => typeof block?.text === 'string' ? block.text : '').join('\n') : ''
-      for (const match of payload.matchAll(/"documentId"\s*:\s*"([^"]+)"[\s\S]*?"sha256"\s*:\s*"([^"]+)"/g)) ids.add(`${match[1]}:${match[2]}`)
+      for (const [id, body] of expected) {
+        let result
+        try { result = JSON.parse(payload) } catch { continue }
+        if (`${result?.documentId}:${result?.sha256}` === id && result.text === body) ids.add(id)
+      }
     }
-  } catch { /* unknown history is never evidence that a document is already present */ }
+  } catch { /* absent, invalid or mismatched text never proves outbound presence */ }
   return ids
 }
 

@@ -191,12 +191,15 @@ test('BETA2-F10 snapshot dynamic identities are retained while later dynamic ide
   const before = { documentId: 'dynamic-before', sha256: 'a', adopted: true, evidence: { lastSeq: 4 } }
   const after = { documentId: 'dynamic-after', sha256: 'b', adopted: true, evidence: { lastSeq: 9 } }
   writeFileSync(join(snapshot, 'story.json'), JSON.stringify({ id: 'story-parent', mode: 'pure', cardIds: ['card-a'], stateVersion: 2, sceneVersion: 3 }))
-  writeFileSync(join(snapshot, 'material-receipts.json'), JSON.stringify({ receipts: [before] }))
+  writeFileSync(join(snapshot, 'material-receipts.json'), JSON.stringify({ receipts: [{ ...before, kind: 'character' }, { documentId: 'body-before', kind: 'body', associatedCharacterId: 'card-a', adopted: true, evidence: { lastSeq: 4 }, text: 'BODY BEFORE' }] }))
   writeFileSync(join(h.parentDir, 'dynamic-cards.json'), JSON.stringify({ cards: [{ id: 'card-a', sha256: 'a', raw: 'A' }, { id: 'card-b', sha256: 'b', raw: 'B' }] }))
-  writeFileSync(join(h.parentDir, 'material-receipts.json'), JSON.stringify({ receipts: [before, after] }))
+  writeFileSync(join(h.parentDir, 'material-receipts.json'), JSON.stringify({ receipts: [{ ...before, kind: 'character' }, after, { documentId: 'body-after', kind: 'body', associatedCharacterId: 'card-a', adopted: true, evidence: { lastSeq: 9 }, text: 'BODY AFTER' }] }))
   const result = await restoreOfficialFork(h.service, { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child })
   const childDir = h.service.storyDir(result.storyId)
   assert.deepEqual(JSON.parse(readFileSync(join(childDir, 'story.json'), 'utf8')).cardIds, ['card-a'])
+  const receipts = JSON.parse(readFileSync(join(childDir, 'material-receipts.json'), 'utf8')).receipts
+  assert.equal(receipts.some(receipt => receipt.documentId === 'body-after'), false)
+  assert.equal(receipts.some(receipt => receipt.documentId === 'body-before'), true)
   assert.deepEqual(JSON.parse(readFileSync(join(childDir, 'dynamic-cards.json'), 'utf8')).cards.map(card => card.id), ['card-a'])
 })
 

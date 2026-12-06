@@ -62,7 +62,6 @@ function receiptCutoff(receipt, prefixLedger, parentSessionId) {
   const last = prefixLedger.filter(event => cutoffFor(event, parentSessionId) !== null).at(-1)
   const next = prefixLedger.filter(event => cutoffFor(event, parentSessionId) !== null).at(-2)
   if (receipt.adopted === true) {
-    if (receipt.kind === 'body' || receipt.kind === 'supplement') return true
     const boundary = receipt.evidence?.lastSeq
     if (Number.isInteger(boundary)) {
       const cutoff = Number(prefixLedger.at(-1)?.evidence?.turnSeq)
@@ -149,7 +148,7 @@ export async function restoreOfficialFork(service, input = {}) {
   const prefixLedger = ledgerPrefixAt(ledger, evidence.cutoffMessageSeq, parentSessionId).map(event => ({ ...event, storyId }))
   const prefixProposals = filterProposals(jsonlFile(join(parentDir, 'proposals.jsonl')), prefixLedger, parentSessionId)
   const prefixReceipts = readReceipts(service.dataDir, parentStory.id).filter(receipt => receiptCutoff(receipt, prefixLedger, parentSessionId))
-  const adoptedHashes = new Set(prefixReceipts.filter(receipt => receipt.adopted).map(receipt => receipt.sha256))
+  const adoptedHashes = new Set(prefixReceipts.filter(receipt => receipt.kind === 'character' && receipt.adopted).map(receipt => receipt.sha256))
   const historicalReceipts = snapshot ? (json(join(snapshot, 'material-receipts.json'), { receipts: [] }).receipts ?? []) : []
   const historicalHashes = new Set(historicalReceipts.filter(receipt => receipt.adopted).map(receipt => receipt.sha256))
   const historicalCardIds = new Set(snapshotStory?.cardIds ?? [])
@@ -222,7 +221,13 @@ export async function restoreOfficialFork(service, input = {}) {
     }
     writeJsonl(join(temp, 'ledger.jsonl'), prefixLedger)
     writeJsonl(join(temp, 'proposals.jsonl'), prefixProposals)
-    const receiptMap = new Map([...prefixReceipts, ...historicalReceipts.filter(receipt => receiptCutoff(receipt, prefixLedger, parentSessionId))].map(receipt => [`${receipt.documentId}:${receipt.sha256}`, receipt]))
+    const historicalScoped = historicalReceipts.filter(receipt => receiptCutoff(receipt, prefixLedger, parentSessionId))
+    const scopedCharacterHashes = new Set([...prefixReceipts, ...historicalScoped].filter(receipt => receipt.kind === 'character' && receipt.adopted).map(receipt => receipt.sha256))
+    const receiptMap = new Map([...prefixReceipts, ...historicalScoped].map(receipt => [`${receipt.documentId}:${receipt.sha256}`, receipt]))
+    const coreIds = new Set(prefixCards.map(card => card.id))
+    for (const [key, receipt] of receiptMap) {
+      if (receipt.adopted && ['body', 'supplement'].includes(receipt.kind) && (!coreIds.has(receipt.associatedCharacterId) || !scopedCharacterHashes.size)) receiptMap.delete(key)
+    }
     write(join(temp, 'material-receipts.json'), { schema: 'sekai-material-receipts/1', receipts: [...receiptMap.values()] })
     write(join(temp, 'dynamic-cards.json'), { schema: 'sekai-dynamic-cards/1', cards: prefixCards })
     write(join(temp, 'story.json'), story)

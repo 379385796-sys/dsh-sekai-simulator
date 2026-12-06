@@ -80,7 +80,7 @@ test('BETA2-T4 started story adopts through native binding with snapshot, Standi
 
 test('BETA2-T5 projection distinguishes current tool result, adopted card and bounded historical rereads', () => {
   const receipts = Array.from({ length: 8 }, (_, index) => ({ documentId: `doc-${index}`, sha256: `${index}`.repeat(64), kind: 'supplement', name: `资料${index}`, text: `UNIQUE_${index}` }))
-  const nativeSession = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify({ documentId: 'doc-7', sha256: '7'.repeat(64) }) }] }] }
+  const nativeSession = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify({ documentId: 'doc-7', sha256: '7'.repeat(64), text: 'UNIQUE_7' }) }] }] }
   const projected = materialProjection(receipts, { nativeSession, turn: 7 })
   assert.equal(projected.text.includes('UNIQUE_7'), false, 'current native tool result is not duplicated')
   assert.equal(projected.text.includes('UNIQUE_0'), false, 'old history is bounded')
@@ -90,6 +90,10 @@ test('BETA2-T5 projection distinguishes current tool result, adopted card and bo
   const unavailable = materialProjection(receipts, { nativeSession: { snapshotEvents: () => [{ type: 'tool/result', data: { turn: 7, result: { documentId: 'doc-7', sha256: '7'.repeat(64) } } }] }, turn: 7 })
   assert.ok(unavailable.text.includes('UNIQUE_7'), 'a persisted tool event without derived messages is not outbound proof')
   assert.ok(compacted.text, 'unknown/compacted native history never proves that full text is still present')
+  const missingText = materialProjection(receipts, { nativeSession: { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify({ documentId: 'doc-7', sha256: '7'.repeat(64) }) }] }] }, turn: 7 })
+  assert.ok(missingText.text.includes('UNIQUE_7'), 'metadata without body must not suppress normal material assembly')
+  const mismatchedText = materialProjection(receipts, { nativeSession: { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify({ documentId: 'doc-7', sha256: '7'.repeat(64), text: 'OTHER' }) }] }] }, turn: 7 })
+  assert.ok(mismatchedText.text.includes('UNIQUE_7'))
   const adopted = materialProjection([{ ...receipts[0], adopted: true }])
   assert.equal(adopted.text, '')
 })
@@ -148,13 +152,21 @@ test('BETA2-T10 character read actually reads associated body, preserves its fir
   assert.match(parts.bodyCards, /黑色长发/)
   assert.equal(parts.bodyCards.split('黑色长发').length - 1, 1)
   assert.equal(materialProjection(readReceipts(service.dataDir, story.id)).text.includes('黑色长发'), false)
-  const nativeCurrent = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify(again) }] }] }
+  const currentPayload = readReceipts(service.dataDir, story.id).find(item => item.kind === 'character')
+  const nativeCurrent = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify(currentPayload) }] }] }
   const deduped = service.promptPartsForStory(story.id, { nativeSession: nativeCurrent, turn: 1 })
   assert.equal(deduped.card.includes('主动面对关系'), false)
-  assert.equal(deduped.bodyCards.includes('黑色长发'), false)
+  assert.equal(deduped.standing.includes('主动面对关系'), false)
+  const bodyPayload = readReceipts(service.dataDir, story.id).find(item => item.kind === 'body')
+  const bodyCurrent = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify(bodyPayload) }] }] }
+  const dedupedBody = service.promptPartsForStory(story.id, { nativeSession: bodyCurrent, turn: 1 })
+  assert.equal(dedupedBody.bodyCards.includes('黑色长发'), false)
   const compacted = service.promptPartsForStory(story.id, { nativeSession: { deriveMessages: () => [] }, turn: 2 })
   assert.match(compacted.card, /主动面对关系/)
   assert.match(compacted.bodyCards, /黑色长发/)
+  const metadataOnly = { ...bodyPayload, text: '' }
+  const metadataCurrent = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify(metadataOnly) }] }] }
+  assert.match(service.promptPartsForStory(story.id, { nativeSession: metadataCurrent, turn: 1 }).bodyCards, /黑色长发/)
 })
 
 test('BETA2-T9 ambiguous character remains reference-only and never silently joins the core cast', async t => {

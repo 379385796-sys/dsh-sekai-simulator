@@ -43,6 +43,7 @@ test('BETA2-D2 partial failure is retryable and never repeats verified resources
   partialHandlers.verify = async resource => resource.kind === 'native-session'
   const failed = await executeDeletion(partial, pending.id, partialHandlers)
   assert.equal(failed.resources[0].done, true)
+  partial.listBindings = () => []
   partialHandlers.verify = async () => true
   const reused = prepareDeletion(partial, { ...input(later), capabilities })
   await executeDeletion(partial, pending.id, partialHandlers)
@@ -51,6 +52,12 @@ test('BETA2-D2 partial failure is retryable and never repeats verified resources
   assert.equal(reused.reused, true)
   assert.equal(reused.resources[0].done, true)
   assert.equal(reused.status, 'failed-retryable')
+  const partialCalls = []
+  const partialRetry = handlers(partialCalls)
+  partialRetry.nativeDelete = async resource => { partialCalls.push(resource.kind); throw new Error('must not delete a verified session again') }
+  await executeDeletion(partial, pending.id, partialRetry)
+  assert.equal(partialCalls.filter(kind => kind === 'native-session').length, 0)
+  assert.equal(partialCalls.filter(kind => kind === 'sekai-story').length, 0, 'completed job is read-only on repeated execution')
   assert.equal(calls.filter(kind => kind === 'sekai-story').length, 1)
 })
 
@@ -87,6 +94,7 @@ test('BETA2-D5 async false/throw/missing verifier and false success never comple
     const failed = await executeDeletion(service, job.id, deleting)
     assert.equal(failed.status, 'failed-retryable', mode + ': ' + JSON.stringify(failed))
     assert.equal(failed.resources[0].done === true, mode === 'fake-success', 'only an explicitly true async verification may persist done')
+    if (mode === 'fake-success') service.listBindings = () => []
     assert.equal(failed.resources[1].done, undefined)
     deleting.verify = async () => true
     assert.equal((await executeDeletion(service, job.id, deleting)).status, 'completed')
@@ -94,6 +102,62 @@ test('BETA2-D5 async false/throw/missing verifier and false success never comple
     assert.equal((await executeDeletion(service, job.id, deleting)).status, 'completed')
     assert.equal(calls.length, before)
   }
+})
+
+test('BETA2-D7 restored/rebound/branched stories invalidate old jobs before any destructive handler', async t => {
+  for (const mode of ['restored', 'rebound', 'branched', 'missing']) {
+    const { service, storyId } = setup(t)
+    const job = prepareDeletion(service, { ...input(storyId), capabilities })
+    if (mode === 'restored') {
+      const story = JSON.parse(readFileSync(join(service.storyDir(storyId), 'story.json'), 'utf8'))
+      delete story.deletedAt
+      writeFileSync(join(service.storyDir(storyId), 'story.json'), JSON.stringify(story))
+    } else if (mode === 'rebound') service.listBindings = () => [{ storyId, sessionId: 'other-session' }]
+    else if (mode === 'branched') service.listStories = () => [{ id: 'child', branchOf: storyId }]
+    else rmSync(service.storyDir(storyId), { recursive: true })
+    let calls = 0
+    const deleting = handlers(); deleting.nativeDelete = async () => { calls += 1 }
+    await assert.rejects(() => executeDeletion(service, job.id, deleting), /失效|无效|变化/)
+    assert.equal(calls, 0, mode)
+  }
+})
+
+test('BETA2-D8 restore and deletion share the story lock and cannot interleave destructive work', async t => {
+  const { service, storyId } = setup(t)
+  const order = []
+  service.withStoryWrite = async (id, operation) => {
+    order.push('lock:' + id)
+    return operation()
+  }
+  const job = prepareDeletion(service, { ...input(storyId), capabilities })
+  const deleting = handlers()
+  deleting.nativeDelete = async () => { order.push('native-delete') }
+  await executeDeletion(service, job.id, deleting)
+  assert.deepEqual(order, ['lock:' + storyId, 'native-delete'])
+  const { service: racing, storyId: raceId } = setup(t)
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  let locked = 0
+  racing.withStoryWrite = async (id, operation) => {
+    locked += 1
+    if (locked === 1) { order.push('restore-start'); await gate; order.push('restore-finish') }
+    return operation()
+  }
+  const racingJob = prepareDeletion(racing, { ...input(raceId), capabilities })
+  let deleteCalls = 0
+  const racingHandlers = handlers()
+  racingHandlers.nativeDelete = async () => { deleteCalls += 1 }
+  const restoring = racing.withStoryWrite(raceId, async () => {
+    const story = JSON.parse(readFileSync(join(racing.storyDir(raceId), 'story.json'), 'utf8'))
+    delete story.deletedAt
+    writeFileSync(join(racing.storyDir(raceId), 'story.json'), JSON.stringify(story))
+  })
+  const deletingRace = executeDeletion(racing, racingJob.id, racingHandlers)
+  release()
+  await restoring
+  await assert.rejects(() => deletingRace, /失效/)
+  assert.equal(deleteCalls, 0)
+  assert.ok(order.includes('restore-finish'))
 })
 
 test('BETA2-D6 capability changes, concurrent execution and native query failures are safe', async t => {

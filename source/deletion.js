@@ -61,7 +61,10 @@ export function prepareDeletion(service, input = {}) {
 
 export async function executeDeletion(service, jobId, handlers = {}) {
   const previous = running.get(service)?.get(jobId) ?? Promise.resolve()
-  const current = previous.catch(() => {}).then(() => executeLocked(service, jobId, handlers))
+  const locked = () => typeof service.withStoryWrite === 'function'
+    ? service.withStoryWrite(String(read(service.dataDir).find(item => item.id === jobId)?.storyId ?? ''), () => executeLocked(service, jobId, handlers))
+    : executeLocked(service, jobId, handlers)
+  const current = previous.catch(() => {}).then(locked)
   const jobsForService = running.get(service) ?? new Map()
   jobsForService.set(jobId, current)
   running.set(service, jobsForService)
@@ -75,7 +78,15 @@ async function executeLocked(service, jobId, handlers) {
   if (!job) throw new Error('删除任务不存在。')
   if (job.status === 'blocked-capabilities') return job
   if (job.status === 'completed') return job
-  if (job.mode !== 'story-and-native' || job.confirmedTitle !== readJsonSafe(join(service.storyDir(job.storyId), 'story.json'))?.title) throw new Error('故事已变化，请重新核对后再删除。')
+  if (!['prepared', 'failed-retryable'].includes(job.status)) throw new Error('删除任务状态无效。')
+  if (job.mode !== 'story-and-native') throw new Error('删除任务模式无效。')
+  const story = readJsonSafe(join(service.storyDir(job.storyId), 'story.json'))
+  if (!story?.deletedAt || job.confirmedTitle !== story.title) throw new Error('故事已恢复、缺失或变化，旧删除任务已失效；未执行任何删除。')
+  const currentBindings = service.listBindings().filter(binding => binding.storyId === job.storyId).map(binding => binding.sessionId).sort()
+  const expectedLive = job.resources.filter(resource => resource.kind === 'native-session' && resource.done !== true).map(resource => resource.id).sort()
+  if (JSON.stringify(currentBindings) !== JSON.stringify(expectedLive) || currentBindings.some(id => !job.sessionIds.includes(id))) throw new Error('当前原生会话绑定已变化，旧删除任务已失效；未执行任何删除。')
+  if (service.pendingBindings?.has?.(job.storyId) && !job.sessionIds.includes(service.pendingBindings.get(job.storyId))) throw new Error('预留会话不属于已确认删除范围。')
+  if (service.listStories(true).some(story => story.branchOf === job.storyId)) throw new Error('故事已有独立分支，旧删除任务已失效。')
   job.attempts += 1
   try {
     for (const resource of job.resources) {

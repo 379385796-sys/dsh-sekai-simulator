@@ -4682,7 +4682,7 @@ export class RoleplayLabService extends Service {
     const allCards = orderedCardIds.map(id => scopedCards.get(id)).filter(Boolean)
     if (materials && allCards.length !== orderedCardIds.length) throw new Error('故事引用快照缺少已绑定角色。')
     const dynamicCardById = new Map(readDynamicCards(this.dataDir, storyId).map(card => [card.id, card]))
-    const currentMaterialIds = nativeHistoryMaterials(nativeSession, turn)
+    const currentMaterialIds = nativeHistoryMaterials(nativeSession, turn, readReceipts(this.dataDir, storyId))
     const currentCardIds = new Set(orderedCardIds.filter(id => {
       const card = dynamicCardById.get(id)
       return card && currentMaterialIds.has(`${card.documentId}:${card.sha256}`)
