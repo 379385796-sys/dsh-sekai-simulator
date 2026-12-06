@@ -45,7 +45,7 @@ import { AssetStore, assetHeader, loadAsset, loadImageAsset, verifyAsset } from 
 import { MEMORY_BUDGET_CHARS, MEMORY_LIMIT, MEMORY_SELECTION_VERSION, MemoryIndex, buildMemoryIndex, formatMemoryFrame, selectMemory } from './memory.js'
 import { buildCognitionView } from './cognition.js'
 import { STANDING_BUDGET_CHARS, buildStandingView } from './standing.js'
-import { SCENE_CONFIRM_STATE, SCENE_STALE_TURNS, establishedTurns, sceneFreshness, sceneFreshnessNote, scenePresentationNote } from './scene-freshness.js'
+import { SCENE_CONFIRM_STATE, SCENE_STALE_TURNS, establishedTurns, sceneFreshness, sceneFreshnessNote, scenePresentationNote, stateFreshnessNote, turnsUnderRecordedVersion } from './scene-freshness.js'
 import { knowledgeBoundaryWarnings, speakerAuditEvidence } from './speaker-audit.js'
 import { memoryVisibilityContext } from './memory-visibility.js'
 import { buildEvidencePacket, observeEvidencePacket, authorInputTrustFor } from './evidence.js'
@@ -3659,10 +3659,11 @@ export class RoleplayLabService extends Service {
     }
     const tail = [
       ['scene', 300, parts.scene],
+      ['state-note', 309, parts.stateNote],
       ['state', 310, parts.state],
       // M10-4：前置剧情在 state 之后、世界常识之前——先读此刻处境，再读开始前的背景。
       ['prologue', 311, parts.prologue],
-      ['world-context', 312, parts.worldContext],
+      // world-context has a specialized entry below; do not duplicate it as tail.
       ['standing', 315, parts.standing],
       ['cognition', 320, parts.cognition],
       ['memory', 330, parts.memory],
@@ -3693,7 +3694,7 @@ export class RoleplayLabService extends Service {
       omissions.push({ id: 'world-context', order: 312, reason })
     }
     // M10-4B：尾部块合计必须覆盖全部 tail 块；漏掉 prologue 会让检查器少报一整块字符数。
-    const tailChars = ['scene', 'state', 'prologue', 'worldContext', 'cognition', 'memory'].reduce((sum, name) => sum + charLength(parts[name] ?? ''), 0)
+    const tailChars = ['scene', 'stateNote', 'state', 'prologue', 'worldContext', 'standing', 'cognition', 'memory'].reduce((sum, name) => sum + charLength(parts[name] ?? ''), 0)
     const finalContext = prepareContext(session, parts, { turn: null, step: null })
     return {
       // 与自有帧生产函数共享同一份 parts；供只读诊断核对最终装配，不另写拼接规则。
@@ -3824,6 +3825,7 @@ export class RoleplayLabService extends Service {
       seed,
       parts.card,
       parts.scene,
+      parts.stateNote,
       parts.state,
       // M10-4B：实验接口也必须看到前置剧情，否则 A/B 结论与真实装配不同源。
       parts.prologue,
@@ -4629,6 +4631,10 @@ export class RoleplayLabService extends Service {
       staleAfter: SCENE_STALE_TURNS,
       confirmed: freshness.confirmed,
     })
+    const stateTurns = turnsUnderRecordedVersion(evidenceLedger.events, 'stateVersion', story.stateVersion ?? 1)
+    const stateNote = stateFreshnessNote({
+      turns: stateTurns, stateVersion: story.stateVersion ?? 1, sceneVersion: story.sceneVersion ?? 1,
+    })
     // 呈现层与原始锚点分离：sceneText（= sceneHeader + sceneBody）逐字不动，它同时是
     // sceneHash 的输入、communication.sceneMatches 的五行精确命中依据，以及
     // captureCommunicationRequest / deriveBound 的 `includes(parts.scene)` 锚点；
@@ -4737,6 +4743,7 @@ export class RoleplayLabService extends Service {
       scene: sceneText,
       sceneNote,
       state: stateText,
+      stateNote,
       prologue,
       standing,
       cognition,
@@ -4781,6 +4788,8 @@ export class RoleplayLabService extends Service {
         stateVersion: story.stateVersion ?? 1,
         stateHash: bundle.state.sha256,
         stateChars: bundle.state.chars,
+        stateTurnsSinceConfirm: stateTurns,
+        stateNoteChars: charLength(stateNote),
         // M10-4：前置剧情独立的版本/哈希/字符数，供检查器与证据包核对；
         // 不进 sceneHash/stateHash，也不改变通信来源校验的锚点。
         prologueVersion: story.prologueVersion ?? 0,

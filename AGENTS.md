@@ -23,6 +23,8 @@
 - `revisions.memory` 只含实际帧哈希和命中 ID。查询原文、排除候选的词面原因不决定身份。
 - 查询改变且有效视图改变 → 新 revision；查询改变但有效视图相同 → 复用原帧。
 - 不把作者原文写入 revision 或账本，不新增持久化人物心理字段。
+- 100 轮后新增 State 独立计龄：State/Scene 分别读取账本 `atState`，旧 State 的时间/地点/在场让位于作者输入、后续正文和较新 Scene；其他未冲突关系/承诺/秘密不自动改写。
+- Inspector 去重 world-context，并按实际帧字段统计 StateNote/Standing。
 
 ### `source/index.js`
 
@@ -66,7 +68,8 @@ node --test "J:/Agent工作区/sekai-simulator-1.0.1-beta1/source/test/*.test.mj
 ```
 
 - 修改前可执行基线：694 项，678 通过，16 失败。
-- 最终：703 项，686 通过，17 失败；相对基线新增 9 项均通过。
+- 最终加固前：703 项，686 通过，17 失败；相对基线新增 9 项均通过。
+- 100 轮后加固：706 项，693 通过，13 失败；新增 State/Scene/Standing 3 项通过，另恢复 4 个可执行断言。13 项仍全部为历史夹具缺失。
 - 两组失败都来自缺少历史外部夹具的 7 个测试文件，不是新增产品断言失败。
 - 缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`。未伪造。
 - 受影响文件：`autopilot`、`communication`、`dialogue`、`elastic`、`m8k-scene-credibility`、`scene-presentation`、`semantic`。另 `m14-rule-integrity` 的语义测试也依赖 bound.mjs。
@@ -105,8 +108,8 @@ node source/deploy-production-rules.mjs \
 1. 本文件；
 2. `docs/CHANGES-1.0.1.md`；
 3. `docs/INSTALL.zh-CN.md`；
-4. `REPORT_SEKAI_1.0.1_BETA1.md`（发布候选生成后）。
+4. `REPORT_SEKAI_1.0.1_BETA1.md` 与 `REPORT_SEKAI_BETA1_FINAL_HARDENING.md`（100 轮后加固）。
 
 开发根目录固定：`J:\Agent工作区\sekai-simulator-1.0.1-beta1`。不得把 E 盘研究工程当正式依赖。研究档案只读，不进入 Git。正式 origin 是公开 GitHub；不得远程 Push/Tag/Release，除非负责人批准。
 
-未开始：UI/UX、Beta 2、pending_beat、动态意图、真实长期模型验收。下一步由 DSH 按发行包内 `validation/README.md` 独立执行 100 轮验收；验收及外部审查通过前不得远程发布或生产安装。
+未开始：UI/UX、Beta 2、pending_beat、动态意图。独立 DSH 已对原哈希 `a0696523…` 候选完成 100 轮，裁决 B；最终加固只改 State 来源提示与诊断，原包保存在 Git 忽略的 `release-history/accepted-a0696523/`。新包须用独立短窗口验证 State 注记与压缩后帧行为，不默认重跑 100 轮。正式发布仍须负责人批准。

@@ -106,7 +106,7 @@ Billion Context rc5 有运行时 preset 注册门控；准备 patch 同时显式
 
 1. 使用一个新建合成故事、一个明确人物卡和一条连续原生会话；不使用生产私人故事。
 2. 作者自然互动，不固定重放作者台词，不为了触发问题而反复导演 NPC。
-3. 在第 1、10、20、40、60、80、100 轮保存书签；首次感到质量下降时也立即保存。书签包含：作者输入、完整正文、当前可见场景/状态、是否有新增刺激、推进由谁发起。
+3. 在第 1、10、20、40、60、80、100 轮保存书签；首次感到质量下降时也立即保存。书签包含：作者输入、完整正文、当前可见场景/状态、是否有新增刺激、推进由谁发起。**证据接口只返回当前 Session 最新捕获包，不支持 `evidence?turn=N` 历史查询；必须在当轮现场保存，不能事后用该参数补录。**
 4. 不强制 NPC 行动、不强制事件、不补造内心事实。正常沉默、拒绝、等待、离场、自然收束不是失败。
 5. 记录每次折叠、恢复、分叉、Memory 权限变更和维护消息。不要跨分支把轮数合并成“100 轮连续样本”。
 6. 若中断，记录实际完成轮数、最后一个 Session ID、最后事件序号及原因；不要伪造后续结果。
@@ -148,8 +148,8 @@ node validation/collect-validation.mjs \
 重点对照：
 
 - `/x-rp-lab/status` 的 `rulePack.profile` 与 `effectiveProfile`；
-- SEKAI 上下文帧 `revisions.world` / `revisions.memory` 是否随有效视图变化；
-- Memory 审计中的 selected 与 delivery，不把“选中”当成“已使用”；
+- SEKAI 上下文帧 `revisions.state.turnsSinceConfirm` / `revisions.world` / `revisions.memory` 是否随有效视图变化；State 与 Scene 独立计龄，旧处境字段让位不代表关系/承诺/秘密被自动改写；
+- Memory 审计中的 selected 与 delivery，不把“选中”当成“已使用”；区分外部 Memory store/审计与 SEKAI 自身 `【旧事】`，插件已加载或 scope 元数据存在不等于已有召回；
 - Billion Context 的 gate coverage、提醒、折叠、恢复与 token 变化；
 - 当前作者锚点是否被维护消息抢占。
 

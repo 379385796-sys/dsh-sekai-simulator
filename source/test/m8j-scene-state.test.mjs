@@ -25,6 +25,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { RoleplayLabService } from '../index.js'
 import {
   SCENE_CONFIRM_STATE, SCENE_STALE_TURNS, sceneConfirmed, sceneFreshness, scenePresentationNote,
+  stateFreshnessNote, turnsUnderRecordedVersion,
 } from '../scene-freshness.js'
 import { buildStandingView, standingHeader } from '../standing.js'
 import { captureCommunicationRequest, communicationHash } from '../communication.js'
@@ -394,6 +395,50 @@ test('J10 呈现层与目标段：确定性、无具体值、无否定自主性�
   })
   assert.equal(view.displayed.length, 4)
   assert.equal(view.presentSource, 'cast-unconfirmed')
+})
+
+test('J12 State 与 Scene 独立计龄：旧处境字段让位，其余作者状态不改写', async () => {
+  const { service, dataDir } = await makeService()
+  const storyId = await storyWithScene(service)
+  await service.updateState(storyId, '# 世界线状态\n- 时间：第一日 夜\n- 地点：银钟旅店前厅\n- 承诺：茉兰明日还债。')
+  for (let n = 1; n <= 3; n += 1) turn(service, storyId, 'session-j12', n)
+  await service.updateScene(storyId, { time: '第二日 清晨', location: '渡鸦塔下', present: ['伊莱', '凯铎'] })
+  turn(service, storyId, 'session-j12', 4)
+  const parts = service.promptPartsForStory(storyId, {})
+  assert.equal(parts.meta.stateTurnsSinceConfirm, 4)
+  assert.equal(parts.meta.sceneTurnsSinceConfirm, 1)
+  assert.ok(parts.stateNote.includes('状态来源·需核对'))
+  assert.ok(parts.stateNote.includes('此后已推进 4 拍'))
+  assert.ok(parts.stateNote.includes('较新的场景记录只优先于这份较旧状态里的处境字段'))
+  assert.ok(parts.stateNote.includes('关系、承诺、秘密等其他内容没有因此失效'))
+  const frame = prepareContext('session-j12', parts, { turn: 5, step: 1 })
+  assert.ok(frame.content[0].text.indexOf('状态来源·需核对') < frame.content[0].text.indexOf('# 世界线状态'))
+  assert.equal(frame.source.revisions.state.turnsSinceConfirm, 4)
+  assert.equal(readFileSync(join(dataDir, 'stories', storyId, 'state.md'), 'utf8').includes('第一日 夜'), true)
+  assert.equal(service.storyMeta(storyId).stateVersion, 2)
+})
+
+test('J13 State 版本重置与缺锚点保守处理，不误报年龄', async () => {
+  assert.equal(turnsUnderRecordedVersion([], 'stateVersion', 2), 0)
+  assert.equal(stateFreshnessNote({ turns: 0 }), '')
+  const events = [
+    { kind: 'turn', evidence: { atState: { stateVersion: 2, sceneVersion: 3 } } },
+    { kind: 'turn', evidence: { atState: { stateVersion: 2, sceneVersion: 3 } } },
+  ]
+  assert.equal(turnsUnderRecordedVersion(events, 'stateVersion', 2), 2)
+  assert.equal(turnsUnderRecordedVersion(events, 'sceneVersion', 3), 2)
+  assert.equal(turnsUnderRecordedVersion(events, 'stateVersion', 3), 0)
+  assert.equal(stateFreshnessNote({ turns: 88, stateVersion: 2, sceneVersion: 33 }).includes('此后已推进 88 拍'), true)
+})
+
+test('J14 性格卡中的目标字样不冒充独立作者目标模块', () => {
+  const raw = '# 角色卡：周惟俭\n\n## 性格卡\n- 目标：把该说清楚的话说清楚。\n'
+  const view = buildStandingView({ cards: [{ id: 'zhou', name: '周惟俭', raw }], present: ['周惟俭'] })
+  assert.equal(view.text, '')
+  assert.equal(view.excluded[0].reason, 'no-authored-goal')
+  const explicit = buildStandingView({ cards: [{ id: 'zhou', name: '周惟俭', raw: raw + '\n## 目标\n- 把该说清楚的话说清楚。\n' }], present: ['周惟俭'] })
+  assert.equal(explicit.displayed.length, 1)
+  assert.ok(explicit.text.includes('把该说清楚的话说清楚'))
 })
 
 test('J11 装配不写盘：连续装配与换场前后 scene.json / state.md 字节可核', async () => {

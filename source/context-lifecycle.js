@@ -17,7 +17,7 @@ export const CONTEXT_VERSION = 1
 // 当前处境优先，背景其次；它不能排在 scene 之前，否则会被读成此刻正在发生。
 // scene 本身是「用于通信来源校验的原始快照」，逐字不动；新增字段不改变
 // CONTEXT_VERSION：旧帧仍按同一版本校验并正常退休，帧身份由 textHash/revision 决定。
-const fields = ['scenePresentation', 'scene', 'sceneNote', 'state', 'prologue', 'worldContext', 'standing', 'cognition', 'memory']
+const fields = ['scenePresentation', 'scene', 'sceneNote', 'stateNote', 'state', 'prologue', 'worldContext', 'standing', 'cognition', 'memory']
 const entrySchema = z.object({ seq: z.number().int().nonnegative(), id: z.string(), hash: z.string(), storyId: z.string(), sessionId: z.string(), revision: z.string() })
 
 export function isOwnedContext(message) {
@@ -57,7 +57,11 @@ export function prepareContext(sessionId, parts, position = {}) {
   const revisions = {
     ledger: digest(parts.evidenceInputs.ledger.events),
     configuration: digest({ story: parts.evidenceInputs.story, cards: parts.evidenceInputs.cards }),
-    state: { version: parts.meta.stateVersion ?? null, hash: parts.meta.stateHash ?? null },
+    state: {
+      version: parts.meta.stateVersion ?? null,
+      hash: parts.meta.stateHash ?? null,
+      turnsSinceConfirm: parts.meta.stateTurnsSinceConfirm ?? null,
+    },
     // M10-4：前置剧情变化必须进 revisions。否则证据包无法单看 revisions 判断是哪一版背景。
     // 只在作者真的填写过（prologueVersion > 0）时加入：没有前置剧情的既有故事，
     // 帧文本与 revision 都保持逐字不变，不因升级而多退休一次旧帧。

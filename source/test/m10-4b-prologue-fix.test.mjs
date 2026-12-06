@@ -195,6 +195,7 @@ test('B5 证据包：有前置剧情时登记，未填写时不登记空资源',
 test('B6 abTurn 的实验系统段包含前置剧情', async () => {
   const { service } = await makeService()
   const storyId = await create(service)
+  const parts = service.promptPartsForStory(storyId, {})
   const captured = []
   service.resolveModelTarget = () => ({ provider: 'stub', model: 'stub' })
   service.completeText = async ({ messages }) => {
@@ -206,7 +207,7 @@ test('B6 abTurn 的实验系统段包含前置剧情', async () => {
   assert.equal(countBlocks(captured[0]), 1, '实验装配同样只能出现一次')
   assert.ok(captured[0].indexOf('【状态：') < captured[0].indexOf('【前置剧情：'))
   assert.ok(captured[0].includes('【人物目标'), '实验装配必须与生产同样包含人物目标')
-  assert.ok(captured[0].includes('【世界常识'), '实验装配必须与生产同样包含世界资料')
+  if (parts.worldContext) assert.ok(captured[0].includes('【世界常识'), '实验装配必须与生产同样包含世界资料')
 })
 
 test('B7 前端保存守卫：切故事与读失败都不允许提交', () => {

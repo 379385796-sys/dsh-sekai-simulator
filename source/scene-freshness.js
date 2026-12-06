@@ -72,16 +72,29 @@ export function establishedTurns(events = []) {
  * 缺少 `atState` 的旧账本一律返回 0（不报年龄）——宁可不说，也不乱说。
  */
 export function turnsUnderSceneVersion(events = [], sceneVersion = 1) {
-  const version = Number(sceneVersion) || 1
+  return turnsUnderRecordedVersion(events, 'sceneVersion', sceneVersion)
+}
+
+/** State and Scene have independent author-confirmation ages. Never infer either
+ * from the other's version; both come from committed ledger atState anchors. */
+export function turnsUnderRecordedVersion(events = [], field = 'sceneVersion', currentVersion = 1) {
+  const version = Number(currentVersion) || 1
   const turns = (Array.isArray(events) ? events : [])
     .filter(event => event?.kind === 'turn' && (event.status ?? 'committed') === 'committed')
   let count = 0
   for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const at = turns[index]?.evidence?.atState?.sceneVersion
+    const at = turns[index]?.evidence?.atState?.[field]
     if (!Number.isFinite(Number(at)) || Number(at) !== version) break
     count += 1
   }
   return count
+}
+
+/** Explain precedence without deleting or rewriting authored state. */
+export function stateFreshnessNote({ turns = 0, stateVersion = 1, sceneVersion = 1 } = {}) {
+  const count = Math.max(0, Math.floor(Number(turns) || 0))
+  if (count < SCENE_STALE_TURNS) return ''
+  return `【状态来源·需核对】下面这份状态是作者第 ${stateVersion} 版最后一次确认的记录，此后已推进 ${count} 拍。状态中的时间、地点、在场可能与作者后来确认的场景（当前第 ${sceneVersion} 版）重复；发生冲突时，作者本拍输入与确认后的正文变化优先，较新的场景记录只优先于这份较旧状态里的处境字段。状态里的关系、承诺、秘密等其他内容没有因此失效，未被后续内容改变的部分继续成立。请核对来源，不要把旧状态中的时间、地点或在场写回较新场景，也不要自动改写这份状态。`
 }
 
 /**
