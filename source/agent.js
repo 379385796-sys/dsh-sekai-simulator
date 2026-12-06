@@ -9,11 +9,12 @@
  * 未绑定故事时返回空串（激活闸门：完全惰性）。
  */
 import { admissionDeniedStream } from './request-admission.js'
+import { installMaterialTools } from './material-tools.js'
 
 import { messageTextOf, NATIVE_AUTHOR_KIND } from './author-input-binding.js'
 
 export const name = 'roleplay-lab-agent'
-export const inject = ['roleplayLab', 'systemPrompt']
+export const inject = ['roleplayLab', 'systemPrompt', 'tools']
 
 /** 最小运行协议：说明各块的资料身份，不重复准则里的人物行为规则。 */
 const PROTOCOL = [
@@ -77,6 +78,7 @@ export function apply(ctx) {
   ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
     const decision = await next()
     if (decision.kind !== 'enter') return decision
+    installMaterialTools(ctx, ctx.roleplayLab, { nativeSession: agent.session, turn, step })
     signal.throwIfAborted()
     const parts = assembled.get(agent) ?? null
     // M5-C：恢复后的第一个 step 先核对恢复信封与陈旧帧；不通过就拒绝进入
@@ -233,6 +235,13 @@ export function apply(ctx) {
 
   // 世界常识（M9）：作者登记的地点与日期背景。排在状态之后、人物层之前。
   // 它是**资料**不是处境断言；contextLifecycle 开启时由自有帧承载（见 fields 顺序）。
+  ctx.systemPrompt.context({
+    name: 'roleplay-lab:material-context',
+    order: 313,
+    interpolate: false,
+    text: (context) => ctx.roleplayLab.contextLifecycleEnabled() ? '' : partsOf(context)?.materialContext ?? '',
+  })
+
   ctx.systemPrompt.context({
     name: 'roleplay-lab:world',
     order: 312,

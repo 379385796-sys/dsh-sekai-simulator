@@ -407,6 +407,50 @@ export class NativeForkRegistry {
   }
 
   /**
+   * Beta 2：作者明确选择的官方 UI 历史分支。
+   * 与 prepare/claim 的“当前快照零继承”不同，这里由调用方提供宿主精确前缀验证，
+   * 并在 restore() 内按 messageSeq 见证恢复历史状态。atSeq 仍不直接等于账本 seq。
+   */
+  adoptOfficial(input = {}, restore) {
+    return this.withWrite(async () => {
+      const existing = this.byChildSession.get(input.childSessionId)
+      if (existing) throw new NativeForkRefusal(FORK_REFUSAL.ALREADY_CLAIMED, '该官方分支已经认领', { childSessionId: input.childSessionId })
+      if (typeof restore !== 'function') throw new TypeError('official fork restore callback is required')
+      await input.verify()
+      const result = await restore()
+      const now = this.now()
+      const record = {
+        schema: FORK_BINDING_SCHEMA,
+        intentId: `nfo-${input.childSessionId}`,
+        status: 'claimed',
+        sourceKind: 'official-ui',
+        parentSessionId: input.parentSessionId,
+        parentStoryId: input.parentStoryId,
+        childSessionId: input.childSessionId,
+        childStoryId: result.storyId,
+        atSeq: input.atSeq,
+        inheritedEventCount: input.inheritedEventCount,
+        seedLength: input.inheritedEventCount,
+        durableBoundary: DURABLE_BOUNDARY,
+        ledgerBoundaryMapped: false,
+        historicalBoundary: 'assistant-messageSeq-witness',
+        cutoffMessageSeq: result.evidence?.cutoffMessageSeq ?? null,
+        preparedAt: input.preparedAt,
+        claimedAt: now,
+        hostPrefixVerified: true,
+      }
+      try { await this.persist(new Map(this.records).set(record.intentId, record)) }
+      catch (error) {
+        if (this.deps.getBinding(input.childSessionId)?.storyId === result.storyId) await this.deps.unbind?.(input.childSessionId)
+        throw error
+      }
+      this.records.set(record.intentId, record)
+      this.byChildSession.set(input.childSessionId, record.intentId)
+      return { ...result, claim: publicRecord(record) }
+    })
+  }
+
+  /**
    * 外部插件发起 / 来源不明的 fork：只登记不认领的审计记录。
    * 不创建故事、不写绑定、不推断父子关系。
    */

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
+const vmGlobals = { AbortController, TextEncoder, TextDecoder, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval }
+
 function deferred() {
   let resolve
   let reject
@@ -38,11 +40,12 @@ function workbench() {
   const detail = (id, state = id + ' state') => ({ story: { id, title: id }, state: { text: state } })
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   // Capture the real Workbench callbacks and hook values at the render boundary.
-  const anchor = '      if (managementOnly) return h('
+  const anchor = "      if (unified) {\n        const current = storyDetail?.story"
   assert.equal(source.split(anchor).length, 2)
   const instrumented = source.replace(anchor, '      capture({ openStory, loadPrologue, saveState, storyDetail, draftState, saving, error, prologueBusy, prologueStoryId, prologueError, prologueDraft })\n' + anchor)
     .replace('    exports.apply = apply', '    exports.apply = apply\n    exports.Workbench = Workbench')
   runInNewContext(instrumented, {
+    ...vmGlobals,
     window: { confirm: () => true, __ModuleLoader__: { load: ({ factory }) => {
       const client = factory(() => react)
       client.apply({

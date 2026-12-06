@@ -17,7 +17,7 @@ export const CONTEXT_VERSION = 1
 // 当前处境优先，背景其次；它不能排在 scene 之前，否则会被读成此刻正在发生。
 // scene 本身是「用于通信来源校验的原始快照」，逐字不动；新增字段不改变
 // CONTEXT_VERSION：旧帧仍按同一版本校验并正常退休，帧身份由 textHash/revision 决定。
-const fields = ['scenePresentation', 'scene', 'sceneNote', 'stateNote', 'state', 'prologue', 'worldContext', 'standing', 'cognition', 'memory']
+const fields = ['scenePresentation', 'scene', 'sceneNote', 'stateNote', 'state', 'prologue', 'worldContext', 'materialContext', 'standing', 'cognition', 'memory']
 const entrySchema = z.object({ seq: z.number().int().nonnegative(), id: z.string(), hash: z.string(), storyId: z.string(), sessionId: z.string(), revision: z.string() })
 
 export function isOwnedContext(message) {
@@ -85,6 +85,7 @@ export function prepareContext(sessionId, parts, position = {}) {
       activePlaceId: parts.meta.worldActivePlaceId ?? null,
     },
     cards: parts.meta.cardHashes ?? [], rules: { version: parts.meta.rulePackVersion ?? null, hash: parts.meta.ruleHash ?? null },
+    materials: parts.meta.worldProjectionHash ? { projectionHash: parts.meta.worldProjectionHash } : null,
     // Retrieval results can change even when ledger/state/scene are unchanged.
     // Only the rendered frame and actual hits define identity. The query hash and
     // excluded-candidate reasons remain diagnostic only: if two queries produce

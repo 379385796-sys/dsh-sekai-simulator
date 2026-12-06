@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-sekai-simulator",
-  "version": "1.0.1-beta.1",
+  "version": "1.0.1-beta.2",
   "private": true,
   "type": "module",
   "description": "DSH 原生故事工作台。管理故事、角色、世界及场景，使用原生会话继续推演。",
@@ -8,7 +8,8 @@
   "main": "index.js",
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5"
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5"
   },
   "exports": {
     ".": "./index.js",

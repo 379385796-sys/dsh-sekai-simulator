@@ -1,99 +1,38 @@
-# SEKAI Simulator 1.0.1 Beta 1 — 维护者接续
+# SEKAI Simulator 1.0.1 Beta 2 — 维护者接续
 
-**公开基线：** Tag `v1.0.1-beta.1`，Pre-release。
-**固定 Release：** https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1-beta.1
-**实测兼容：** DeepSeek Harness Desktop 0.2.2-rc.5 / Windows；rc.1/rc.3 仅声明，未实测。
-**当前阶段：** Beta 1 已验收并发布；Beta 2 未开始。
+**阶段：** 第二阶段本地工程候选，未发布，未完成第三阶段真实模型验收。
+**基线：** 公开 `v1.0.1-beta.1` / `167511b41717dfae978fc64d3c20e53281065674`。
+**分支：** `feat/beta2-ux-lifecycle`；独立工程，不改 Beta 1 生产安装。
+**实测宿主：** DeepSeek Harness Desktop 0.2.2-rc.5 / Windows。不得进入 DSH 0.2.3。
 
-## 1. 新 Agent 的最短接续路径
+## 1. 本阶段实现
 
-1. 从固定 Release 获取安装包、`SHA256SUMS.txt` 和 `release-lock-1.0.1-beta.1.json`。
-2. 普通安装只读本 Tag 的 `README.md` 与 `docs/INSTALL.zh-CN.md`。
-3. 开发时检出 Tag 对应 Commit，再读本文件、`source/README.md`、`docs/CHANGES-1.0.1.md`。
-4. 深入理解研究背景时才读 `REPORT_SEKAI_1.0.1_BETA1.md`、`REPORT_SEKAI_BETA1_FINAL_HARDENING.md` 和私有研究档案；这些不是定位正式版本的前置依赖。
-5. 不得使用历史开发目录、E 盘研究工程或私有验收资料作为公开安装依赖。
+- `deploy-production-rules.mjs` / `index.js`：首启规则缺失诊断；显式部署到不存在或空目录；完整性校验后重载。非空目录、链接和未知规则不覆盖。
+- `opening-materials.js` / `client.js`：单界面分区与综合 Prompt、原生图片内容块、预览/排序/移除、Placeholder 和 reduced-motion。图片真实 Provider 效果留待第三阶段。
+- `material-library.js` / `material-tools.js` / `agent.js`：持久授权目录、受限检索/读取、同回合工具注册、版本回执与派生帧 revision。读取不等于人物出场或作者确认事实；新核心卡需要作者显式采纳。
+- `memory-visibility.js`：pure 无固定视角使用第三人称公共连续历史；秘密与角色受限信息继续 fail-closed。formal 作者角色与视角保持独立。
+- `fork-restore.js` / `native-fork.js` / `session-send-boundary.js`：官方 UI Fork 精确前缀、助手 `messageSeq` 见证、生成前 State/Scene 快照、账本/资料切点隔离、恢复完成后绑定。缺少证据必须确认，不能用父故事最新状态冒充切点。
+- `deletion.js` / `deletion-adapters.js`：保留“仅删 SEKAI 资料”，新增两阶段彻底删除任务。只调用公开 `workspaceRegistry.deleteSession`、Memory 和可选 Billion 能力；缺任一必要能力则在破坏前停止。不得直接改外部插件数据库或文件。
 
-## 2. Beta 1 实际改动
+## 2. 明确不做
 
-### 派生上下文生命周期
+不自动卸载离场人物核心卡；不遍历/后台模拟全部人物；不引入动态意图状态机或 `pending_beat`；不强制 NPC 主动行动；不把资料读取写成事实；不把 formal 规则扩展至 pure；不迁移宿主版本。
 
-- `source/context-lifecycle.js`：`revisions.world` 包含派生投影视图、时间条件和当前地点信息；`revisions.memory` 只含实际帧哈希和命中 ID。
-- 查询改变且有效视图改变才更新 revision；有效视图相同则复用。作者原文不写入 revision 或账本。
-- State/Scene 分别读取账本 `atState` 独立计龄。旧 State 的时间/地点/在场让位于作者输入、后续正文和较新 Scene；其他未冲突内容不自动改写。
+## 3. 验证边界
 
-### 生产、检查与实验装配
+- 使用 DSH 自带 Node 24 与本地 rc5 测试依赖；设置 `SEKAI_RULE_INTEGRITY_TEST=1` 和 `D1B_RUNTIME_REQUIRE=<repo>/node_modules/@deepseek-ai/dsh-llm/package.json`，执行 `node --test source/test/*.test.mjs`。
+- 修改前公开基线：706 项，693 通过，13 个历史夹具失败。
+- 历史缺件仍为 `probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`，不得伪造。
+- 第二阶段无付费模型调用，无生产改动，无真实数据删除，无 Push/Tag/Release。
+- 合成服务/假模型接口验证不证明真实官方 UI 已点击通过，也不证明真实视觉模型已理解图片。
+- 第三阶段须执行 formal 父线 18 + formal 官方分支 12 + pure 独立故事 10 共 40 个作者驱动剧情回合；底层工具、标题、压缩和重试另计。
 
-- `source/index.js` 计算世界/记忆派生摘要，并让 Inspector 与 abTurn 使用 standing/world。
-- Inspector 去除重复 world-context，按实际帧字段统计 StateNote/Standing。
+## 4. 删除限制
 
-### 规则、兼容与回退
+archive-manager 1.4.1 提供公开会话删除能力。Memory 会话作用域可逐条删除并复核，但归档作用域的公开枚举/删除能力不确定时必须停止。所查 Billion Context 0.1.218 未向 SEKAI 暴露稳定 Cordis 删除服务，因此默认彻底删除会 `blocked-capabilities`，保留“仅删 SEKAI 资料”作为明确不同的操作。只有合成数据可进入实际删除测试。
 
-- 新默认 `production-beta1`：包 ID `author-production-beta1-2026-12-06`；formal 总则只追加同一节点跨轮处理候选，pure 不变。
-- 旧策略 `production` 与旧 manifest/hash 完整保留。
-- `compatibleRulePack()` 在新版默认配置下识别完整旧官方包并沿用旧策略；损坏/未知包不放松。`status.rulePack.effectiveProfile` 显示实际策略。
-- `production-rules/` 是当前默认，`legacy-production-rules/` 是随 tgz 与 Git 分发的旧包实体。
-- 部署器默认新包；`--policy production` 显式回退。不同版本目录不被覆盖。
+## 5. 安装与回退
 
-### 构建与许可
+`docs/INSTALL.zh-CN.md` 为本地候选安装/回退说明；`validation/BETA2_ACCEPTANCE.zh-CN.md` 为第三阶段 40 轮验收表。公开正式版仍为 Beta 1 固定 Release，不得把本地 Beta 2 包描述为已发布。
 
-- 构建脚本在未设置 `DSH_HOME` 时可回退到可用 Node/pnpm。
-- MIT LICENSE、THIRD_PARTY_NOTICES 与 Zod 4.4.3 许可随源码和发行包提供。
-
-## 3. 研究建议的采用边界
-
-采用：最小总则候选、静态目标前景化、确定性上下文组织、旧版回退、原生作者来源隔离。
-
-未采用：完整 pending_beat、动态意图库、自动摘要写入剧情状态、强制 NPC 每轮行动、修改历史 Reasoning/压缩阈值、扩大主观评分体系。它们缺乏充分验证，或会扩大架构并威胁人物自主性/作者控制权。
-
-## 4. 测试基线与当前结果
-
-使用 DSH 自带 Node 24.21.0 和 pnpm 11.28.5；测试依赖来自归档 rc5 ASAR，属于本地测试资产，Git 忽略。
-
-- 修改前可执行基线：694 项，678 通过，16 失败。
-- 最终加固前：703 项，686 通过，17 失败。
-- 当前最终：706 项，693 通过，13 失败；新增 State/Scene/Standing 3 项通过，另恢复 4 个可执行断言。
-- 当前 13 项仍全部为历史夹具缺失，不是新增产品断言失败。
-- 缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`。不得伪造。
-
-在仓库根目录准备测试依赖后，可运行：
-
-```powershell
-$env:SEKAI_RULE_INTEGRITY_TEST = "1"
-$env:D1B_RUNTIME_REQUIRE = "<repo>\node_modules\@deepseek-ai\dsh-llm\package.json"
-node --test "source/test/*.test.mjs"
-```
-
-## 5. 安装与回退命令
-
-公开、可移植的命令以 `docs/INSTALL.zh-CN.md` 为准。核心形式：
-
-```powershell
-node "$pkg\source\deploy-production-rules.mjs" `
-  --source "$pkg\production-rules" `
-  --isolated-data-dir $data
-```
-
-回退时先退出 DSH、备份整个数据目录并重命名当前 `rules`，然后：
-
-```powershell
-node "$pkg\source\deploy-production-rules.mjs" `
-  --source "$pkg\legacy-production-rules" `
-  --isolated-data-dir $data `
-  --policy production
-```
-
-不得直接覆盖用户规则或生产数据。任何生产安装、升级与回退由用户明确批准后执行。
-
-## 6. 真实验收状态
-
-- 原候选 `a0696523…`：独立 DSH / DeepSeek Flash 4.1 1017 完成单故事 100 轮，B 级。
-- 最终加固候选 `2750416a…30e176`：另完成 14 次真实模型请求专项验收（1 标题 + 13 推演/工程），B 级通过，允许带限制发布。
-- 两者不可混称为“最终包重新完成 100 轮”。
-- 最终专项证明 StateNote、外部 Memory 词法召回/scope 隔离及显式 Billion Context 折叠恢复；I2 carrier-drift 仍为非阻断已知限制。
-- 原候选包和原始验收数据只保留在私有保全位置，不进入 GitHub。
-
-## 7. 已知限制与后续触发条件
-
-I2 carrier-drift、等长地点歧义、State 需作者维护、长时间多次老化、自然自动压缩、Memory 向量、真实长程 Fork/Resume、其他 DSH/非 Windows、高占用、无旧版同步对照及跨人物/模型/题材外推限制，完整见 `RELEASE_NOTES_1.0.1-beta.1.md`。
-
-不要为消除所有限制自动开启新开发循环。出现可复现的阻断缺陷时，先从 Tag 建立最小修复分支并补回归。Beta 2 的 UI、交互和功能升级需要项目负责人另行授权。
+每次候选构建后必须重新执行包结构检查并实算 tgz 字节数与 SHA-256，不能沿用旧哈希。最终本地提交前检查 `git diff --check`、工作树和包内文件一致性。

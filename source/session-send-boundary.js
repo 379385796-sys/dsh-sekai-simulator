@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { admissionDeniedStream } from './request-admission.js'
 import { FORK_REFUSAL, NativeForkRefusal } from './native-fork.js'
 
-const UNCLAIMED = { code: 'E_SEKAI_FORK_UNCLAIMED', reason: '此故事 Fork 没有已验证的预登记与认领，已阻止发送。当前界面不支持事后接入此分支。' }
+const UNCLAIMED = { code: 'E_SEKAI_FORK_UNCLAIMED', reason: '此故事 Fork 没有已验证的预登记与认领，已阻止发送。请在故事世界使用「认领官方分支」核对历史切点。' }
 const REWOUND = { code: 'E_SEKAI_STORY_REWOUND', reason: '此故事的原生聊天已执行 Rewind，账本仍保留原轮次。此会话只能查看记录，不能继续推演。' }
 const UNVERIFIED = { code: 'E_SEKAI_SESSION_BOUNDARY_UNVERIFIED', reason: '无法核对故事会话的持久边界，已阻止发送。' }
 

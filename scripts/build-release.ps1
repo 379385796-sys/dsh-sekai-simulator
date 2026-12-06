@@ -85,7 +85,7 @@ Set-Content -Path (Join-Path $OutDir "SHA256SUMS.txt") -Value $sums -Encoding as
 $lock = [ordered]@{
   name = $pkg.name
   version = $version
-  build = "simulation-core-beta1"
+  build = "ux-lifecycle-beta2"
   packageJsonSha256 = $pkgSha
   tarball = $tgz.Name
   tarballBytes = $tgz.Length

@@ -8,7 +8,15 @@ export const materialCardId = digest => 'ref-' + digest
 
 export function normalizeOpening(input, mode, parse) {
   const { continuation, files, viewpoint } = input
-  if (typeof continuation !== 'string' || continuation.length > OPENING_TEXT_LIMIT) throw new Error('开局接续超过长度限制或格式无效。')
+  const rawPrompt = typeof input.rawPrompt === 'string' ? input.rawPrompt : ''
+  const sections = input.sections && typeof input.sections === 'object' && !Array.isArray(input.sections) ? input.sections : {}
+  if (continuation.length > OPENING_TEXT_LIMIT || rawPrompt.length > OPENING_TEXT_LIMIT) throw new Error('开局文本超过长度限制或格式无效。')
+  const normalizedSections = {}
+  for (const key of ['background', 'opening', 'materialDirectives', 'placeTime', 'specialWorld']) {
+    const value = sections[key] ?? ''
+    if (typeof value !== 'string' || value.length > OPENING_TEXT_LIMIT) throw new Error('开局分区文本格式无效或过长。')
+    normalizedSections[key] = value
+  }
   if (!Array.isArray(files) || files.length > 12) throw new Error('最多可引用 12 份角色资料。')
   let bytes = 0
   const digests = new Set()
@@ -32,12 +40,11 @@ export function normalizeOpening(input, mode, parse) {
   })
   const cards = normalized.filter(file => file.kind === 'character')
   const cardDigests = new Set(cards.map(file => file.sha256))
-  if (!cards.length && mode === 'formal') throw new Error('正式模式需要至少一张角色卡与明确的主视角。')
   for (const file of normalized) {
     if (['body', 'supplement'].includes(file.kind) && !cardDigests.has(file.role)) throw new Error('请为「' + file.name + '」选择所属角色。')
   }
-  const selected = viewpoint || (cards.length === 1 ? cards[0].sha256 : null)
-  if ((cards.length || selected) && !cardDigests.has(selected)) throw new Error('请明确选择主视角角色。')
+  const selected = viewpoint || (mode === 'formal' && cards.length === 1 ? cards[0].sha256 : null)
+  if (selected && !cardDigests.has(selected)) throw new Error('请明确选择主视角角色。')
   const settings = input.settings ?? {}
   const field = (key, limit) => {
     const value = settings[key] ?? ''
@@ -55,19 +62,40 @@ export function normalizeOpening(input, mode, parse) {
     if (hasText && hasFiles && !['text', 'files'].includes(selected)) throw new Error('请选择' + label + '使用填写内容还是引用文件。')
     return hasText && hasFiles ? selected : hasFiles ? 'files' : hasText ? 'text' : null
   }
-  return { schema: 1, files: normalized, continuation, viewpoint: selected, settings: {
-    city, worldText, timeText, date, clock,
-    worldSource: choice('world', Boolean(city.trim() || worldText.trim()), '城市与世界设定'),
+  const attachments = Array.isArray(input.attachments) ? input.attachments : []
+  if (!cards.length && mode === 'formal' && !rawPrompt.trim() && !normalizedSections.background.trim() && !normalizedSections.opening.trim() && attachments.length === 0) {
+    throw new Error('可留空角色资料开始；也可在分区或综合 Prompt 中提供故事设定。')
+  }
+  if (attachments.length > 12) throw new Error('开局最多附带 12 张图片。')
+  const normalizedAttachments = attachments.map(item => {
+    if (!item || item.type !== 'image' || !/^image\/(png|jpeg|webp|gif)$/iu.test(item.mediaType) || typeof item.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/u.test(item.data)) {
+      throw new Error('开局图片格式或数据无效。')
+    }
+    const bytes = Buffer.from(item.data, 'base64')
+    if (!bytes.length || bytes.length > 10 * 1024 * 1024) throw new Error('单张开局图片不能超过 10 MB。')
+    return { type: 'image', mediaType: item.mediaType, data: item.data, name: String(item.name ?? 'image').slice(0, 255), note: String(item.note ?? '').slice(0, 1000), section: String(item.section ?? 'rawPrompt').slice(0, 40), sha256: materialDigest(bytes) }
+  })
+  return { schema: 2, files: normalized, continuation, rawPrompt, sections: normalizedSections, attachments: normalizedAttachments, viewpoint: selected, settings: {
+    city, worldText: [worldText, normalizedSections.specialWorld].filter(Boolean).join('\n\n'), timeText, date, clock,
+    worldSource: choice('world', Boolean(city.trim() || worldText.trim() || normalizedSections.specialWorld.trim()), '城市与世界设定'),
     timeSource: choice('time', Boolean(timeText.trim() || date || clock), '时间设定'),
   } }
 }
 
 
-export function journeyUserMessage(prologue, continuation) {
+export function journeyUserMessage(prologue, continuation, opening = null) {
   if (typeof prologue !== 'string' || typeof continuation !== 'string') throw new Error('请填写有效的剧情文本。')
   const blocks = []
-  if (prologue.trim()) blocks.push('【前置剧情｜作者确定的既定历史】\n' + prologue)
-  if (continuation.trim()) blocks.push('【开局接续｜作者给出的当前场景及动作】\n' + continuation)
-  if (!blocks.length) throw new Error('请先填写前置剧情或开局接续。')
+  if (opening?.rawPrompt?.trim()) blocks.push(opening.rawPrompt)
+  if (opening?.sections) {
+    const labels = { background: '背景历史', opening: '开场', materialDirectives: '外置资料及读取要求', placeTime: '城市、时间和原作时间点', specialWorld: '特殊世界补充' }
+    for (const [key, label] of Object.entries(labels)) {
+      const text = opening.sections[key]
+      if (text?.trim() && text !== opening.rawPrompt) blocks.push(`【${label}｜作者原文】\n${text}`)
+    }
+  }
+  if (prologue.trim() && prologue !== opening?.sections?.background) blocks.push('【前置剧情｜作者确定的既定历史】\n' + prologue)
+  if (continuation.trim() && continuation !== opening?.sections?.opening) blocks.push('【开局接续｜作者给出的当前场景及动作】\n' + continuation)
+  if (!blocks.length) throw new Error('请填写分区内容、综合 Prompt，或添加图片。')
   return blocks.join('\n\n')
 }

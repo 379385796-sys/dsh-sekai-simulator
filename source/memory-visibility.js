@@ -54,7 +54,7 @@ export function resolveMemoryAudience({ story = null, scene = null, cast = [] } 
   const presentCardIds = unique([...resolved, viewpointCardId])
   // scene 完全不可得时无法确认在场名单；即使视角卡有效也必须 fail-closed（D7）。
   const sceneUnavailable = scene === null || scene === undefined
-  const determinate = !sceneUnavailable && cards.length > 0 && Boolean(viewpointCardId)
+  const determinate = !sceneUnavailable && cards.length > 0 && (story?.mode === 'pure' || Boolean(viewpointCardId))
   return {
     determinate,
     viewpointCardId,
@@ -62,7 +62,7 @@ export function resolveMemoryAudience({ story = null, scene = null, cast = [] } 
     unresolvedNames,
     castIds: cards.map(card => String(card.id)),
     reason: determinate
-      ? 'viewpoint-resolved'
+      ? (story?.mode === 'pure' && !viewpointCardId ? 'third-person-narrator' : 'viewpoint-resolved')
       : (sceneUnavailable ? 'scene-unavailable'
         : (cards.length === 0 ? 'cast-unavailable' : 'viewpoint-unresolved')),
   }
@@ -225,6 +225,13 @@ export function classifyMemoryVisibility(doc, audience, cast = []) {
     return card?.name ? String(card.name) : String(id)
   }
   const kind = doc.visibilityKind ?? 'asserted'
+  // Pure has no fixed character viewpoint. The third-person narrator may retain
+  // public narrative continuity, but restricted knowledge must not leak as if
+  // every character knew it. Scene-unavailable remains fail-closed.
+  if (audience?.reason === 'third-person-narrator') {
+    if (kind === 'subjective') return { verdict: 'scope', reason: 'subjective-belief-not-fact', excludedPresent: [], entitledPresent: [], excludedNames: [], entitledNames: [], unresolvedNames: [], visibilityKind: kind }
+    return { verdict: 'redact', reason: 'third-person-restricted-knowledge', excludedPresent: [], entitledPresent: [], excludedNames: [], entitledNames: [], unresolvedNames: [], visibilityKind: kind }
+  }
   // D7：视角无法可靠确定时，一律不外显含秘密的命题（fail-closed）。
   if (!audience?.determinate) {
     return { verdict: 'redact', reason: 'viewpoint-undetermined', excludedPresent: excluded, visibilityKind: kind }

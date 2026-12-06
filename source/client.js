@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
           const ending = initial.retry ? summary.projectionValues?.conversationContinuation : null
           const retry = Number.isSafeInteger(ending) && ending >= 0
           const requestId = retry ? await journeyRetryId(initial.requestId, ending) : initial.requestId
-          const content = retry ? [] : [{ type: 'text', text: initial.text }]
+          const content = retry ? [] : [{ type: 'text', text: initial.text }, ...(initial.attachments ?? []).map(item => ({ type: 'image', mediaType: item.mediaType, data: item.data, name: item.name }))]
           signal.throwIfAborted()
           const result = await reference.binding.session.prompt(content, 'queue', signal, requestId)
           if (result?.ok === false) throw new Error(result.error?.message || 'DSH 未接收首条开局消息。')
@@ -322,7 +322,7 @@ window.__ModuleLoader__.load({
     `
 
     function WorkbenchStyles() {
-      return h('style', null, `
+      return h('style', null, beta2Motion + `
         .rplab-root { display: flex; gap: 20px; min-height: 560px; height: calc(100vh - 160px); color: inherit; font-family: inherit; }
         .rplab-side { width: 292px; flex: none; display: flex; flex-direction: column; gap: 14px; overflow: auto; padding-right: 16px; border-right: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
         .rplab-side h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .02em; }
@@ -1005,6 +1005,19 @@ window.__ModuleLoader__.load({
       ['world', '城市／世界设定'], ['time', '时间／年代设定']]
     const journeyFormats = /\.(txt|md|markdown|json)$/iu
     const emptyJourneySettings = { city: '', worldText: '', timeText: '', date: '', clock: '', worldSource: '', timeSource: '' }
+    const beta2Motion = `
+      .sekai-journey .rplab-btn, .sekai-journey-mode button, .sekai-image-item, .sekai-journey-settings, .sekai-rule-alert { transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, opacity 160ms ease, transform 160ms ease; }
+      .sekai-journey .rplab-btn:hover:not(:disabled), .sekai-journey-mode button:hover:not(:disabled) { transform: translateY(-1px); }
+      .sekai-journey .rplab-btn:active:not(:disabled), .sekai-journey-mode button:active:not(:disabled) { transform: translateY(0); }
+      .sekai-journey-mode button[aria-pressed="true"] { border-color: var(--sekai-accent); }
+      .sekai-image-item { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px; border: 1px solid var(--sekai-border); border-radius: 8px; }
+      .sekai-image-item img { width: 64px; height: 48px; object-fit: cover; border-radius: 5px; }
+      .sekai-image-tools { display: grid; gap: 6px; padding: 7px 0; }
+      .sekai-image-tools[data-dragging="true"] { outline: 1px dashed var(--sekai-accent); outline-offset: 4px; }
+      .sekai-rule-alert { padding: 12px; border: 1px solid var(--sekai-danger); border-radius: 8px; }
+      .sekai-journey textarea::placeholder, .sekai-journey input::placeholder { color: var(--sekai-muted); opacity: .82; }
+      @media (prefers-reduced-motion: reduce) { .sekai-journey .rplab-btn, .sekai-journey-mode button, .sekai-image-item, .sekai-journey-settings, .sekai-rule-alert { transition: none; transform: none !important; } }
+    `
     const journeyStem = name => name.normalize('NFKC').toLowerCase().replace(/\.[^.]+$/u, '')
     const roleStem = name => journeyStem(name).replace(/[\s_-]*(角色卡|身体卡|角色补充|character[ _-]*card|body[ _-]*card)$/iu, '')
     const journeyKind = name => {
@@ -1046,245 +1059,144 @@ window.__ModuleLoader__.load({
     function JourneyForm({ visible, blocked, onStart }) {
       const [mode, setMode] = useState('formal')
       const [title, setTitle] = useState('')
-      const [prologue, setPrologue] = useState('')
-      const [continuation, setContinuation] = useState('')
-      const [settings, setSettings] = useState(emptyJourneySettings)
-      const [files, setFiles] = useState([])
+      const [sections, setSections] = useState({ background: '', opening: '', materialDirectives: '', placeTime: '', specialWorld: '' })
+      const [rawPrompt, setRawPrompt] = useState('')
       const [viewpoint, setViewpoint] = useState('')
-      const [directory, setDirectory] = useState([])
+      const [files, setFiles] = useState([])
+      const [images, setImages] = useState([])
+      const [library, setLibrary] = useState({ roots: [], documents: 0 })
+      const [rootPath, setRootPath] = useState('')
       const [query, setQuery] = useState('')
       const [matches, setMatches] = useState([])
+      const [rules, setRules] = useState(null)
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
-      const [checking, setChecking] = useState(false)
-      const [launching, setLaunching] = useState(false)
-      const [dragging, setDragging] = useState(false)
-      const [comparison, setComparison] = useState(null)
-      const working = useRef(false)
+      const [busy, setBusy] = useState('')
+      const [dragging, setDragging] = useState('')
       const filePicker = useRef(null)
-      const folderPicker = useRef(null)
-      const comparePicker = useRef(null)
-      const compared = useRef(null)
+      const imagePicker = useRef(null)
       const requestId = useRef(null)
       const cards = files.filter(file => file.kind === 'character')
-      const available = !(working.current || launching || checking)
-      const change = key => event => {
-        const value = event.target.value
-        setSettings(before => ({ ...before, [key]: value }))
+      const roleLabel = file => file.name.replace(/\.(txt|md|markdown|json)$/iu, '').replace(/_/gu, ' ')
+      const refreshRules = async () => setRules((await api('/rules/readiness')).readiness)
+      const refreshLibrary = async () => setLibrary((await api('/material-library')).library)
+      useEffect(() => { if (visible) { void refreshRules().catch(failure => setError(failure.message)); void refreshLibrary().catch(() => {}) } }, [visible])
+      const patch = (key, value) => setSections(before => ({ ...before, [key]: value }))
+      const readImage = async file => {
+        if (!/^image\/(png|jpeg|webp|gif)$/iu.test(file.type)) throw new Error('图片仅支持 PNG、JPEG、WebP 或 GIF：' + file.name)
+        if (file.size > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10 MB。')
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file)
+        })
+        return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section: 'rawPrompt', preview: URL.createObjectURL(file) }
       }
-      const patchFile = (digest, patch) => setFiles(before => before.map(file => file.sha256 === digest ? { ...file, ...patch } : file))
-      const assign = (file, list) => {
-        if (file.role || !['body', 'supplement'].includes(file.kind)) return file
-        const named = list.filter(other => other.kind === 'character' && roleStem(file.name) === roleStem(other.name))
-        return named.length === 1 ? { ...file, role: named[0].sha256 } : file
+      const addImages = async input => {
+        setBusy('images'); setError('')
+        try { const added = await Promise.all(Array.from(input || []).map(readImage)); setImages(before => [...before, ...added]) }
+        catch (failure) { setError(failure.message) } finally { setBusy('') }
       }
-      const add = async input => {
-        if (working.current || launching) return
-        working.current = true
-        setChecking(true)
-        setError('')
-        setNotice('')
-        const next = [...files]
-        const errors = []
+      const patchImage = (key, value) => setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image))
+      const removeImage = key => setImages(before => {
+        const image = before.find(item => item.key === key); if (image?.preview) URL.revokeObjectURL(image.preview)
+        return before.filter(item => item.key !== key)
+      })
+      const moveImage = (key, delta) => setImages(before => {
+        const index = before.findIndex(item => item.key === key); const next = index + delta
+        if (index < 0 || next < 0 || next >= before.length) return before
+        const copy = [...before]; const [item] = copy.splice(index, 1); copy.splice(next, 0, item); return copy
+      })
+      const imageControls = section => h('div', { className: 'sekai-image-tools', onDragOver: event => { event.preventDefault(); setDragging(section) }, onDragLeave: () => setDragging(''), onDrop: event => { event.preventDefault(); setDragging(''); void addImages(event.dataTransfer.files) }, onPaste: event => { const chosen = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/')); if (chosen.length) { event.preventDefault(); void addImages(chosen) } }, 'data-dragging': dragging === section || undefined },
+        h('button', { type: 'button', className: 'rplab-btn tiny', onClick: () => imagePicker.current?.click(), disabled: Boolean(busy) }, busy === 'images' ? '读取图片…' : '添加图片'),
+        h('span', { className: 'rplab-muted' }, '可粘贴、拖拽或选择多图'),
+        images.filter(image => image.section === section).map((image, index) => h('div', { key: image.key, className: 'sekai-image-item' },
+          h('img', { src: image.preview, alt: image.note || image.name }),
+          h('input', { value: image.note, placeholder: '图片说明（可选，不作为自动事实）', onChange: event => patchImage(image.key, { note: event.target.value }) }),
+          h('div', { className: 'sekai-action-row' },
+            h('button', { type: 'button', className: 'rplab-btn tiny', onClick: () => moveImage(image.key, -1), disabled: index === 0 }, '上移'),
+            h('button', { type: 'button', className: 'rplab-btn tiny', onClick: () => moveImage(image.key, 1) }, '下移'),
+            h('button', { type: 'button', className: 'rplab-btn tiny', onClick: () => removeImage(image.key) }, '移除')))))
+      const textArea = (key, label, hint, placeholder) => h('label', { className: 'sekai-journey-editor' },
+        h('strong', null, label), h('span', null, hint),
+        h('textarea', { value: sections[key], maxLength: 24000, placeholder, onChange: event => patch(key, event.target.value) }),
+        ['background', 'opening', 'specialWorld'].includes(key) && imageControls(key))
+      const authorize = async () => {
+        setBusy('authorize'); setError('')
         try {
-          for (const file of Array.from(input ?? [])) {
-            try {
-              if (next.length >= 12) throw new Error('每个故事最多引用 12 份文件。')
-              const item = await readJourneyFile(file)
-              if (next.some(row => row.sha256 === item.sha256)) throw new Error('相同内容已经引用：' + item.name)
-              if (next.reduce((bytes, row) => bytes + row.size, item.size) > 600_000) throw new Error('文件内容合计超过 600 KB。')
-              next.push(item)
-            } catch (failure) { errors.push(failure.message) }
+          if (!rootPath.trim()) throw new Error('请输入你已明确授权读取的资料目录绝对路径。')
+          await api('/material-library/roots', jsonWrite('POST', { path: rootPath.trim(), confirm: true }))
+          await refreshLibrary(); setNotice('资料目录已保存授权并完成索引。')
+        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+      }
+      const search = async () => {
+        setBusy('search'); setError('')
+        try { setMatches((await api('/material-library/search?q=' + encodeURIComponent(query))).documents); if (!query.trim()) setError('请输入人物、地点、原作或资料名称。') }
+        catch (failure) { setError(failure.message) } finally { setBusy('') }
+      }
+      const adopt = async doc => {
+        setBusy('read'); setError('')
+        try {
+          const result = await api('/material-library/documents/' + encodeURIComponent(doc.id))
+          const file = { name: doc.name, source: doc.relativePath, kind: doc.kind, text: result.text, normalizedText: result.text, sha256: doc.sha256, role: '' }
+          if (file.kind === 'body' || file.kind === 'supplement') {
+            const candidate = files.find(other => other.kind === 'character' && roleStem(other.name) === roleStem(file.name))
+            if (candidate) file.role = candidate.sha256
           }
-          setFiles(next.map(file => assign(file, next)))
-          setError(errors.join('\n'))
+          setFiles(before => before.some(item => item.sha256 === file.sha256) ? before : [...before, file])
           setMatches([])
-        } finally { working.current = false; setChecking(false) }
+        } catch (failure) { setError(failure.message) } finally { setBusy('') }
       }
-      const search = () => {
-        if (working.current || launching) return
-        setError('')
-        setNotice('')
-        setMatches([])
-        const key = journeyPathKey(query)
-        if (!key) { setError('请输入文件名或你已选定目录中的路径。'); return }
-        if (!directory.length) { setError('请先选择要检索的资料目录。'); return }
-        const options = directory.filter(file => journeyPathKey(pathOfJourneyFile(file)) === key ||
-          journeyPathKey(file.webkitRelativePath || file.name) === key ||
-          (!key.includes('/') && (journeyPathKey(file.name) === key || journeyStem(file.name) === key)))
-        if (!options.length) setError('已选资料目录里没有找到匹配文件。')
-        else if (options.length === 1) void add(options)
-        else setMatches(options)
-      }
-      const compare = async file => {
-        const original = compared.current
-        if (!original || !file || working.current) return
-        working.current = true
-        setChecking(true)
-        setError('')
-        setNotice('')
-        try {
-          const updated = await readJourneyFile(file)
-          if (journeyPathKey(original.source) !== journeyPathKey(updated.source)) throw new Error('请重新选择同一来源的文件。')
-          if (updated.sha256 === original.sha256) { setNotice('文件的 SHA-256 一致。'); return }
-          let offset = 0
-          while (offset < Math.min(original.text.length, updated.text.length) && original.text[offset] === updated.text[offset]) offset++
-          setComparison({ original, updated, offset })
-        } catch (failure) { setError(failure.message) }
-        finally { working.current = false; setChecking(false) }
+      const deploy = async () => {
+        setBusy('rules'); setError('')
+        try { await api('/rules/deploy-default', jsonWrite('POST', { confirm: true })); await refreshRules(); setNotice('公共规则已通过完整性校验并重载。') }
+        catch (failure) { setError(failure.message); await refreshRules().catch(() => {}) } finally { setBusy('') }
       }
       const submit = async event => {
-        event.preventDefault()
-        if (working.current || launching || blocked) return
-        working.current = true
-        setLaunching(true)
-        setError('')
-        setNotice('')
+        event.preventDefault(); if (blocked || busy) return
+        setBusy('launch'); setError(''); setNotice('')
         try {
-          if (!prologue.trim() && !continuation.trim()) throw new Error('请先填写前置剧情或开局接续。')
+          if (!rules?.valid) throw new Error('请先完成公共规则部署与完整性检查。')
+          if (!Object.values(sections).some(text => text.trim()) && !rawPrompt.trim() && !images.length) throw new Error('请填写分区内容、综合 Prompt，或添加图片。')
           requestId.current ??= crypto.randomUUID()
-          const payload = { requestId: requestId.current, title, mode, prologue,
-            opening: { continuation, files: files.map(({ json, size, ...file }) => file), viewpoint, settings } }
-          await onStart(payload)
-          requestId.current = null
-          setTitle('')
-          setPrologue('')
-          setContinuation('')
-          setSettings(emptyJourneySettings)
-          setFiles([])
-          setViewpoint('')
-          setComparison(null)
-        } catch (failure) { setError(String(failure.message || failure)) }
-        finally { working.current = false; setLaunching(false) }
+          const city = sections.placeTime.split(/[\n，,]/u).map(text => text.trim()).find(Boolean) || ''
+          const payload = { requestId: requestId.current, title, mode, prologue: sections.background,
+            opening: { continuation: sections.opening, rawPrompt, sections, files, viewpoint: mode === 'formal' ? viewpoint : '', settings: { ...emptyJourneySettings, city, worldText: sections.specialWorld } },
+            attachments: images.map(image => ({ type: 'image', mediaType: image.mediaType, data: image.data, name: image.name, note: image.note, section: image.section })) }
+          payload.opening.attachments = payload.attachments
+          await onStart(payload); requestId.current = null
+          setTitle(''); setSections({ background: '', opening: '', materialDirectives: '', placeTime: '', specialWorld: '' }); setRawPrompt(''); setFiles([]); setImages([]); setViewpoint('')
+        } catch (failure) { setError(String(failure.message || failure)) } finally { setBusy('') }
       }
-      const conflicts = (kind, hasText) => hasText && files.some(file => file.kind === kind)
-        ? h('label', { className: 'sekai-journey-conflict' }, '同时有填写内容与引用文件，请选择采用哪一方',
-            h('select', { value: settings[kind + 'Source'], onChange: change(kind + 'Source'), required: true },
-              h('option', { value: '' }, '选择采用的资料'), h('option', { value: 'text' }, '使用填写内容'),
-              h('option', { value: 'files' }, '使用文件引用')))
-        : null
-      const textArea = (label, hint, value, setter, limit) => h('label', { className: 'sekai-journey-editor' },
-        h('strong', null, label), h('span', null, hint),
-        h('textarea', { value, maxLength: limit, onChange: event => setter(event.target.value) }))
-      const roleLabel = file => [file.json?.data?.name, file.json?.name].find(name => typeof name === 'string' && name.trim()) ||
-        /^#\s+(.+)$/mu.exec(file.text)?.[1]?.trim() || file.name
-      const modes = h('div', { className: 'sekai-journey-mode-box' },
-        h('div', { className: 'sekai-journey-mode', 'aria-label': '推演模式' },
-          ...[['formal', '正式推演'], ['pure', '纯粹推演']].map(([id, label]) =>
-            h('button', { key: id, type: 'button', 'aria-pressed': mode === id, onClick: () => setMode(id) }, label))),
-        h('p', null, mode === 'formal' ? '完整角色与场景规则，需要角色卡。' : '使用纯角色推演规则，可从简要资料开始。'))
-      const roles = cards.map(card => ({
-        id: card.sha256, label: roleLabel(card).replace(/\.txt$|\.md$|\.markdown$|\.json$/iu, '').replace(/_/gu, ' '),
-        items: [card, ...files.filter(file => file.role === card.sha256 && ['body', 'supplement'].includes(file.kind))],
-      }))
-      const extras = files.filter(file => file.kind !== 'character' &&
-        (!['body', 'supplement'].includes(file.kind) || !roles.some(role => role.id === file.role)))
-      const groups = [...roles, ...extras.map(file => ({ id: file.sha256, label: file.name, items: [file],
-        unresolved: ['body', 'supplement'].includes(file.kind) }))]
-      const fileControls = file => h('div', { key: file.sha256, className: 'sekai-journey-file-controls' },
-        h('strong', null, file.name),
-        h('p', null, file.source), h('p', null, 'SHA-256 ' + file.sha256),
-        h('div', { className: 'sekai-action-row' },
-          h('select', { 'aria-label': file.name + ' 的资料用途', value: file.kind, disabled: !available,
-            onChange: e => patchFile(file.sha256, { kind: e.target.value, role: '' }) },
-            journeyKinds.map(([id, title]) => h('option', { key: id, value: id }, title))),
-          ['body', 'supplement'].includes(file.kind) && h('select', { value: file.role, 'aria-label': file.name + ' 的所属角色',
-            onChange: e => patchFile(file.sha256, { role: e.target.value }) },
-            h('option', { value: '' }, '选择所属角色'),
-            cards.map(card => h('option', { key: card.sha256, value: card.sha256 }, roleLabel(card) + ' · ' + card.source.split(/[/\\]/).at(-2)))),
-          h('button', { type: 'button', className: 'rplab-btn tiny', disabled: !available, onClick: () => {
-            compared.current = file
-            comparePicker.current?.click()
-          } }, '重新读取'),
-          h('button', { type: 'button', className: 'rplab-btn tiny', disabled: !available, onClick: () => {
-            setFiles(rows => rows.filter(row => row.sha256 !== file.sha256).map(row => row.role === file.sha256 ? { ...row, role: '' } : row))
-            if (viewpoint === file.sha256) setViewpoint('')
-            setComparison(null)
-          } }, '解除引用')))
-      return h('form', { className: 'sekai-journey', hidden: !visible, onSubmit: submit, 'aria-busy': checking || launching },
-        h('header', { className: 'sekai-journey-head' },
-          h('label', null, '故事名称（可选）', h('input', { value: title, maxLength: 120, onChange: e => setTitle(e.target.value) }))),
+      return h('form', { className: 'sekai-journey', hidden: !visible, onSubmit: submit, 'aria-busy': Boolean(busy) },
+        h('header', { className: 'sekai-journey-head' }, h('label', null, '故事名称（可选）', h('input', { value: title, maxLength: 120, placeholder: '例如：重逢之后的日常', onChange: event => setTitle(event.target.value) }))),
+        rules && !rules.valid && h('section', { className: 'sekai-rule-alert', role: 'alert' },
+          h('strong', null, '开始之前需要完成规则检查'),
+          h('p', null, `规则目录：${rules.state}；${rules.issue?.file || ''} ${rules.issue?.problem || ''}`),
+          rules.canDeploy ? h('button', { type: 'button', className: 'rplab-btn primary', disabled: busy === 'rules', onClick: deploy }, busy === 'rules' ? '正在校验并部署…' : '确认部署公共规则') : h('p', null, '规则目录已有内容或不可写，未覆盖。请先备份并核对规则。')),
+        h('div', { className: 'sekai-journey-mode-box' }, h('div', { className: 'sekai-journey-mode', 'aria-label': '推演模式' },
+          ...[['formal', '正式推演'], ['pure', '纯粹推演']].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': mode === id, onClick: () => setMode(id) }, label))),
+          h('p', null, mode === 'formal' ? '作者可参与互动，可选同一人物作为作者角色与主视角。' : '第三人称多人物叙事，不绑定作者角色或固定主视角。')),
         h('div', { className: 'sekai-journey-columns' },
           h('section', { className: 'sekai-journey-writing', 'aria-label': '剧情与世界' },
-            textArea('前置剧情', '作者已经确定的背景与历史。', prologue, setPrologue, 24000),
-            textArea('开局接续（可选）', '从当前场景或最后一个动作继续。', continuation, setContinuation, 24000),
-            h('details', { className: 'sekai-journey-settings' },
-              h('summary', null, '城市与地点（可选）'),
-              h('label', null, '城市／地点', h('input', { value: settings.city, maxLength: 120, onChange: change('city') })),
-              h('label', null, '世界说明', h('textarea', { rows: 3, value: settings.worldText, maxLength: 8000, onChange: change('worldText') })),
-              conflicts('world', Boolean(settings.city.trim() || settings.worldText.trim()))),
-            h('details', { className: 'sekai-journey-settings' },
-              h('summary', null, '时间设定（可选）'),
-              h('div', { className: 'sekai-field-grid' },
-                h('label', null, '日期', h('input', { type: 'date', value: settings.date, onChange: change('date') })),
-                h('label', null, '钟点', h('input', { type: 'time', value: settings.clock, onChange: change('clock') }))),
-              h('label', null, '年代或时间背景', h('textarea', { rows: 3, value: settings.timeText, maxLength: 8000, onChange: change('timeText') })),
-              conflicts('time', Boolean(settings.date || settings.clock || settings.timeText.trim())))),
-          h('section', { className: 'sekai-journey-sources', 'aria-label': '外部资料引用' },
-            modes,
-            h('h3', null, '外部资料'),
-            h('div', { className: 'sekai-journey-drop', 'data-dragging': dragging,
-              onDragOver: e => { e.preventDefault(); if (available && Array.from(e.dataTransfer.types).includes('Files')) setDragging(true) },
-              onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false) },
-              onDrop: e => { e.preventDefault(); setDragging(false); void add(e.dataTransfer.files) } },
-              h('button', { type: 'button', className: 'rplab-btn', onClick: () => filePicker.current?.click(), disabled: !available }, '选择文件'),
-              h('span', null, checking ? '正在读取并校验…' : '也可拖入多份 TXT、Markdown、JSON')),
-            h('input', { hidden: true, type: 'file', multiple: true, accept: '.txt,.md,.markdown,.json', ref: filePicker,
-              onChange: e => { void add(e.target.files); e.target.value = '' } }),
-            h('input', { hidden: true, type: 'file', webkitdirectory: '', multiple: true, ref: folderPicker, onChange: e => {
-              const chosen = Array.from(e.target.files)
-              e.target.value = ''
-              if (chosen.length > 5000) { setError('目录超过 5,000 个文件，请选择更具体的资料子目录。'); return }
-              setDirectory(chosen.filter(file => journeyFormats.test(file.name)))
-              setMatches([])
-              setError('')
-            } }),
-            h('input', { hidden: true, type: 'file', accept: '.txt,.md,.markdown,.json', ref: comparePicker,
-              onChange: e => { void compare(e.target.files?.[0]); e.target.value = '' } }),
-            h('details', { className: 'sekai-journey-settings' },
-              h('summary', null, '在授权目录查找文件'),
-              h('button', { type: 'button', className: 'rplab-btn', onClick: () => folderPicker.current?.click(), disabled: !available }, '选择资料目录'),
-              directory.length > 0 && h('p', null, '已授权 ' + directory.length + ' 份支持格式的文件。'),
-              h('div', { className: 'sekai-journey-search' },
-                h('input', { 'aria-label': '文件名或已授权路径', placeholder: '文件名或已授权路径', value: query, onChange: e => setQuery(e.target.value) }),
-                h('button', { type: 'button', className: 'rplab-btn', onClick: search, disabled: !available }, '查找')),
-              matches.length > 0 && h('p', null, '有多份匹配项，请选择准确的来源。'),
-              ...matches.map(file => h('button', { key: pathOfJourneyFile(file), type: 'button', className: 'rplab-btn', onClick: () => void add([file]) },
-                file.webkitRelativePath || pathOfJourneyFile(file)))),
-            files.length === 0 && h('p', { className: 'sekai-journey-empty' }, '尚未引用任何资料。'),
-            h('ul', { className: 'sekai-journey-files' }, groups.map(group => h('li', { key: group.id, 'data-needs-role': group.unresolved || undefined },
-              h('strong', null, group.label),
-              h('div', { className: 'sekai-journey-chips' }, group.items.map(item =>
-                h('span', { key: item.sha256, 'data-kind': item.kind },
-                  journeyKinds.find(([key]) => key === item.kind)?.[1] + (group.unresolved ? ' · 待分配' : ' ✓')))),
-              h('details', { className: 'sekai-journey-group-details' }, h('summary', null, group.unresolved ? '确认归属' : '资料详情'),
-                ...group.items.map(fileControls))))),
-            comparison && h('section', { className: 'sekai-journey-diff', 'aria-label': '引用内容差异' },
-              h('strong', null, '文件内容发生变化，当前引用仍是原版本。'),
-              h('pre', null, '旧：' + comparison.original.text.slice(comparison.offset, comparison.offset + 240) +
-                '\n新：' + comparison.updated.text.slice(comparison.offset, comparison.offset + 240)),
-              h('button', { type: 'button', className: 'rplab-btn', onClick: () => {
-                const { original, updated } = comparison
-                if (files.some(row => row.sha256 === updated.sha256) ||
-                    files.reduce((size, row) => size + (row.sha256 === original.sha256 ? updated.size : row.size), 0) > 600_000) {
-                  setError('相同内容已经引用，或总大小超过上限。')
-                  return
-                }
-                setFiles(rows => rows.map(row => row.sha256 === original.sha256 ? { ...updated, kind: row.kind, role: row.role }
-                  : row.role === original.sha256 ? { ...row, role: updated.sha256 } : row))
-                if (viewpoint === original.sha256) setViewpoint(updated.sha256)
-                setComparison(null)
-              } }, '采用新版本'),
-              h('button', { type: 'button', className: 'rplab-btn', onClick: () => setComparison(null) }, '保留原版本')),
-            cards.length > 1 && h('label', null, '主视角', h('select', { value: viewpoint, onChange: e => setViewpoint(e.target.value), required: true },
-              h('option', { value: '' }, '选择主视角'),
-              cards.map(card => h('option', { key: card.sha256, value: card.sha256 }, roleLabel(card))))))),
-        error && h('p', { className: 'rplab-error', role: 'alert' }, error),
-        notice && h('p', { role: 'status' }, notice),
-        h('footer', { className: 'sekai-journey-footer' },
-          h('p', null, '城市、时间可留空。生产规则按所选模式自动装配。'),
-          h('button', { type: 'submit', className: 'rplab-btn primary', disabled: blocked || checking || launching },
-            launching ? '正在准备并发送…' : '开始旅程')))
+            textArea('background', '背景历史', '已经发生的关系、经历与原作前提。', mode === 'formal' ? '例如：我们曾在战争中分别，如今重新回到高中时期。' : '例如：两位角色在事件结束后再次相遇。'),
+            textArea('opening', '开场', '当前场景、开局事件或作者已经到达的位置。', mode === 'formal' ? '例如：夜里，我住在丽奈家的客房。' : '例如：雨后的音乐教室，丽奈独自整理乐谱。'),
+            h('label', { className: 'sekai-journey-editor' }, h('strong', null, '城市、时间和原作时间点'), h('span', null, '可写地点、日期、年代和原作进度。'), h('textarea', { value: sections.placeTime, placeholder: '例如：京都，高中二年级的春天，遵循 TV 动画原作到合宿之前。', onChange: event => patch('placeTime', event.target.value) })),
+            textArea('specialWorld', '特殊世界补充', '架空世界、社会共识、原作遵循或明确偏离。', '例如：本故事严格遵循 TV 动画原作；转生为作者明确改变的设定。')),
+          h('section', { className: 'sekai-journey-sources', 'aria-label': '外部资料与作者身份' },
+            h('label', { className: 'sekai-journey-editor' }, h('strong', null, '外置资料及读取要求'), h('span', null, '初始读取与后续按需读取都可以写明。'), h('textarea', { value: sections.materialDirectives, placeholder: '例如：读取初始出场人物的角色卡和身体卡，后续出场人物按需读取。', onChange: event => patch('materialDirectives', event.target.value) })),
+            h('details', { className: 'sekai-journey-settings', open: true }, h('summary', null, '授权资料库与初始引用（可选）'),
+              h('div', { className: 'sekai-journey-search' }, h('input', { value: rootPath, placeholder: '明确授权的资料目录绝对路径', onChange: event => setRootPath(event.target.value) }), h('button', { type: 'button', className: 'rplab-btn', onClick: authorize, disabled: busy === 'authorize' }, '授权并索引')),
+              library.roots.length > 0 && h('p', { className: 'rplab-muted' }, `已保存 ${library.roots.filter(root => root.enabled).length} 个授权目录，索引 ${library.documents} 份资料。`),
+              h('div', { className: 'sekai-journey-search' }, h('input', { value: query, placeholder: '人物、地点、原作或资料名称', onChange: event => setQuery(event.target.value) }), h('button', { type: 'button', className: 'rplab-btn', onClick: search, disabled: busy === 'search' }, '查找')),
+              matches.map(doc => h('button', { key: doc.id, type: 'button', className: 'rplab-btn', onClick: () => void adopt(doc) }, `${doc.relativePath} · ${doc.kind}`)),
+              files.map(file => h('div', { key: file.sha256, className: 'sekai-journey-file-controls' }, h('strong', null, file.name), h('p', null, file.source), h('button', { type: 'button', className: 'rplab-btn tiny', onClick: () => setFiles(before => before.filter(item => item.sha256 !== file.sha256)) }, '解除引用'))),
+              h('button', { type: 'button', className: 'rplab-btn', onClick: () => filePicker.current?.click() }, '手动添加资料文件')),
+            mode === 'formal' && cards.length > 0 && h('label', null, '作者角色 / 主视角（可选，同一人物）', h('select', { value: viewpoint, onChange: event => setViewpoint(event.target.value) }, h('option', { value: '' }, '不明确指定'), cards.map(card => h('option', { key: card.sha256, value: card.sha256 }, roleLabel(card))))),
+            h('p', { className: 'rplab-muted' }, '资料是参考来源，不会自动登记为剧情事实。未读取的人物仍可后续按需加载。'))),
+        h('label', { className: 'sekai-journey-editor sekai-raw-prompt' }, h('strong', null, '综合 Prompt'), h('span', null, '可直接粘贴过去在 DSH 普通对话中使用的完整开局内容。与分区可以只用其一，也可以并用。'), h('textarea', { value: rawPrompt, maxLength: 24000, placeholder: '在这里粘贴完整开局 Prompt；原文会保留，不强制摘要或拆分。', onChange: event => setRawPrompt(event.target.value) }), imageControls('rawPrompt')),
+        h('input', { hidden: true, type: 'file', accept: '.txt,.md,.markdown,.json', multiple: true, ref: filePicker, onChange: async event => { const chosen = Array.from(event.target.files); event.target.value = ''; for (const file of chosen) { const item = await readJourneyFile(file); setFiles(before => [...before, item]) } } }),
+        h('input', { hidden: true, type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, ref: imagePicker, onChange: event => { void addImages(event.target.files); event.target.value = '' } }),
+        error && h('p', { className: 'rplab-error', role: 'alert' }, error), notice && h('p', { role: 'status' }, notice),
+        h('footer', { className: 'sekai-journey-footer' }, h('p', null, '分区与综合 Prompt 均可单独使用；作者原文和图片说明不会自动提升为事实。'), h('button', { type: 'submit', className: 'rplab-btn primary', disabled: blocked || Boolean(busy) || !rules?.valid }, busy === 'launch' ? '正在准备并发送…' : '开始旅程')))
     }
 
     function InitialCasting({ story, cards, blocked, onSave, onDirty, modeControl, status }) {
@@ -1317,6 +1229,41 @@ window.__ModuleLoader__.load({
           h('p', { className: 'rplab-muted' }, status),
           h('button', { type: 'button', className: 'rplab-btn', disabled: blocked || !changed || !title.trim() || !viewpoint,
             onClick: () => onSave({ title, cardIds: ids, viewpointCardId: viewpoint }) }, '保存名称与初始角色')))
+    }
+
+    function OfficialForkPanel({ sessionId, disabled, onError, onNotice }) {
+      const [candidate, setCandidate] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const adopt = async () => {
+        if (!candidate || busy || disabled) return
+        setBusy(true); onError(null)
+        try {
+          const result = await api('/native-fork/adopt-official', jsonWrite('POST', candidate))
+          if (result.status === 'confirmation-required') {
+            const missing = (result.missing || []).join('、')
+            if (!window.confirm('历史证据不完整：' + missing + '。不能用父故事最新 State/Scene 代替。确认以空白待确认状态恢复此分支吗？')) return
+            const restored = await api('/native-fork/adopt-official', jsonWrite('POST', { ...candidate, confirmMissing: true }))
+            if (restored.status !== 'restored') throw new Error('分支恢复未完成。')
+          } else if (result.status !== 'restored') throw new Error('分支恢复未完成。')
+          setCandidate(null); onNotice('官方分支已恢复并绑定。请回到原生会话继续推演。')
+        } catch (failure) { onError(failure.message) }
+        finally { setBusy(false) }
+      }
+      if (!sessionId) return null
+      return h('section', { className: 'rplab-card' },
+        h('h3', null, '官方历史分支'),
+        candidate
+          ? h(React.Fragment, null, h('p', { className: 'rplab-muted' }, '已核验父故事 ' + candidate.parentStoryId + '，切点 seq=' + candidate.atSeq + '。恢复后才允许发送。'),
+            h('button', { type: 'button', className: 'rplab-btn', disabled: disabled || busy, onClick: adopt }, busy ? '正在恢复…' : '认领并恢复此分支'))
+          : h('button', { type: 'button', className: 'rplab-btn', disabled: disabled || busy, onClick: async () => {
+            setBusy(true); onError(null)
+            try {
+              const result = await api('/native-fork/discover?childSessionId=' + encodeURIComponent(sessionId))
+              if (result.candidates.length !== 1) throw new Error(result.candidates.length ? '发现多个可能的父故事，未自动选择。' : '当前会话没有可核验且未认领的 SEKAI 官方分支。')
+              setCandidate(result.candidates[0])
+            } catch (failure) { onError(failure.message) }
+            finally { setBusy(false) }
+          } }, busy ? '正在核验…' : '检查当前会话是否为官方分支'))
     }
 
     // ── 工作台组件 ──────────────────────────────────────────────────────────
@@ -2237,7 +2184,7 @@ window.__ModuleLoader__.load({
               body: JSON.stringify({ query: text }),
             }).catch(() => null)
           }
-          const echo = session.beginSubmission({ text, attachments: [], mode: 'queue' })
+          const echo = session.beginSubmission({ text, attachments: draft.attachments ?? [], mode: 'queue' })
           // M10-3：模型挂起时不要静默等待。M10-4 修正触发条件：
           //  - 用户在这 20 秒内切换了故事/会话时，不得把提示写到新故事上；
           //  - 只要已出现任何新事件、本轮已 turn/end 或宿主仍报告运行中，就不是「无响应」。
@@ -2260,7 +2207,7 @@ window.__ModuleLoader__.load({
             if (lastTurnKind === 'turn/start' || lastTurnKind === 'turn/end') return
             setError('本轮提交后约 20 秒仍未收到模型响应。请确认 DSH 已选择可用模型、Provider 凭据有效。')
           }, 20000)
-          const result = await session.prompt([{ type: 'text', text }], 'queue', undefined, echo.requestId)
+          const result = await session.prompt([{ type: 'text', text }, ...(draft.attachments ?? []).map(item => ({ type: 'image', mediaType: item.mediaType, data: item.data, name: item.name }))], 'queue', undefined, echo.requestId)
           if (result && result.ok === false) {
             setError(result.error && result.error.message ? result.error.message : '提交失败')
           }
@@ -3054,19 +3001,32 @@ window.__ModuleLoader__.load({
         } catch (failure) { setError(failure.message) }
         finally { setBusy(false) }
       }
-      const purgeArchived = async story => {
+      const purgeArchived = async (story, full = false) => {
         if (writeBusy || activeStoryOperationRef.current) return
         setBusy(true)
         setError(null)
         try {
-          const confirmed = await confirmAction('永久删除「' + story.title + '」？',
-            '故事专属文件、账本和快照将被清除，无法在 SEKAI 中恢复。原生聊天和共享角色卡会保留。',
-            '继续')
-          if (!confirmed || !(await confirmAction('确认永久删除？',
-            '最后确认：永久删除「' + story.title + '」。', '永久删除故事'))) return
-          await api('/stories/' + encodeURIComponent(story.id) + '/archive/purge', jsonWrite('POST', { title: story.title }))
+          const description = full
+            ? '将尝试删除故事专属文件、绑定会话、会话 Memory 与 Billion Context。任何必要能力缺失都会在执行前停止；执行后逐项核验。独立子分支、公共规则和共享资料不受影响。'
+            : '仅清除 SEKAI 故事文件、账本和快照，原生聊天、外部 Memory、Billion Context 和共享角色卡保留。'
+          if (!(await confirmAction((full ? '彻底删除「' : '仅删除 SEKAI 资料「') + story.title + (full ? '」？' : '」？'), description, '继续'))) return
+          if (!(await confirmAction('最后确认：' + (full ? '彻底删除' : '仅删除 SEKAI 资料'), '此操作不可恢复：' + story.title, full ? '彻底删除' : '仅删除 SEKAI 资料'))) return
+          if (!full) {
+            await api('/stories/' + encodeURIComponent(story.id) + '/archive/purge', jsonWrite('POST', { title: story.title }))
+            setArchiveRows(rows => rows.filter(row => row.id !== story.id))
+            setArchiveNotice('已仅删除「' + story.title + '」的 SEKAI 资料；原生聊天与外部记忆保留。')
+            return
+          }
+          const prepared = await api('/deletion-jobs', jsonWrite('POST', { storyId: story.id, confirmedTitle: story.title, mode: 'full', confirm: true }))
+          if (prepared.status === 'blocked-capabilities') {
+            setArchiveNotice('彻底删除未开始：必要能力不齐，未删除任何内容。可改用“仅删 SEKAI 资料”。')
+            setError('缺失能力：' + prepared.missing.map(item => item.capability).join('、'))
+            return
+          }
+          const job = await api('/deletion-jobs/' + encodeURIComponent(prepared.id), jsonWrite('POST', { confirm: true }))
+          if (job.status !== 'completed') throw new Error(job.error || '删除尚未完成，请重试任务 ' + job.id)
           setArchiveRows(rows => rows.filter(row => row.id !== story.id))
-          setArchiveNotice('已永久删除「' + story.title + '」。原生聊天仍保留。')
+          setArchiveNotice('已完成「' + story.title + '」的彻底删除并通过逐项核验。')
         } catch (failure) {
           await loadArchivedStories().catch(() => {})
           setError(failure.message)
@@ -3677,10 +3637,12 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'sekai-action-row' },
                   !row.purgePending && h('button', { type: 'button', className: 'rplab-btn', disabled: cannotNavigate, onClick: () => restoreArchived(row),
                     'aria-label': '恢复故事：' + row.title }, '恢复故事'),
-                  h('button', { type: 'button', className: 'rplab-btn sekai-purge', disabled: cannotNavigate, onClick: () => purgeArchived(row),
-                    'aria-label': (row.purgePending ? '重试永久删除：' : '永久删除故事：') + row.title },
-                    row.purgePending ? '重试永久删除' : '永久删除故事')))))
+                  h('button', { type: 'button', className: 'rplab-btn', disabled: cannotNavigate, onClick: () => purgeArchived(row, false),
+                    'aria-label': '仅删除 SEKAI 资料：' + row.title }, '仅删 SEKAI 资料'),
+                  h('button', { type: 'button', className: 'rplab-btn sekai-purge', disabled: cannotNavigate, onClick: () => purgeArchived(row, true),
+                    'aria-label': '彻底删除故事及会话痕迹：' + row.title }, '彻底删除')))))
               : h('p', { className: 'rplab-muted' }, '还没有已归档的故事。')),
+          h(OfficialForkPanel, { sessionId: props.target?.sessionId ?? null, disabled: cannotNavigate, onError: setError, onNotice: setArchiveNotice }),
           h('div', { className: 'sekai-unified-grid', hidden: workspaceView !== 'stories' },
             stories.length > 0 && h('nav', { className: 'sekai-story-nav', 'aria-label': '故事' },
               h('label', { className: 'sekai-story-picker' }, '选择故事',
@@ -3726,6 +3688,7 @@ window.__ModuleLoader__.load({
                 advancedDrawer))))
       }
 
+      // Test hook boundary: keep these management callbacks inspectable without rendering UI.
       if (managementOnly) {
         const returnToWorkbench = async () => {
           if (!leavingBlocked && await confirmDiscard()) setOverlayOpen(false)
@@ -4205,7 +4168,8 @@ window.__ModuleLoader__.load({
       if (preset !== 'roleplay-lab') return null
       return h('div', { className: 'rplab-dock' },
         h(WorkbenchStyles),
-        h(StoryDock, { key: sessionId, sessionId }))
+        h(StoryDock, { key: sessionId, sessionId }),
+        h(OfficialForkPanel, { sessionId, disabled: false, onError: () => {}, onNotice: () => {} }))
     }
 
     // ── 插件入口 ────────────────────────────────────────────────────────────

@@ -4,7 +4,8 @@ import {
   renameSync, rmdirSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { loadRulePack, requireValidRules } from './rule-pack.js'
 
@@ -66,20 +67,23 @@ function verifyTarget(dir, files) {
   }
 }
 
-function existingDeployment(target, files) {
+function existingDeployment(target, files, { allowEmpty = false } = {}) {
   try { verifyTarget(target, files) }
   catch (error) {
+    if (allowEmpty && entry(target)?.isDirectory() && readdirSync(target).length === 0) return false
     throw new Error('已有 rules 与锁定生产包不同，保留原目录：' + error.message, { cause: error })
   }
+  return true
 }
 
-function deploy(source, dataDir, policy = 'production-beta1') {
+export function deploy(source, dataDir, policy = 'production-beta1', options = {}) {
   const { pack, files } = readPinnedProduction(source, policy)
   const target = join(dataDir, 'rules')
   const result = { status: 'unchanged', target, pack: pack.id, version: pack.version, manifestSha256: pack.manifestSha256 }
-  if (entry(target)) {
-    existingDeployment(target, files)
-    return result
+  if (entry(target) && existingDeployment(target, files, options)) return result
+  const replacingEmpty = entry(target)?.isDirectory() && readdirSync(target).length === 0
+  if (replacingEmpty && options.allowEmpty !== true) {
+    throw new Error('空 rules 目录只能在用户明确确认后由产品部署入口处理。')
   }
 
   // Publish a verified directory in one rename on the target filesystem.
@@ -90,8 +94,11 @@ function deploy(source, dataDir, policy = 'production-beta1') {
     for (const { path, bytes } of files) writeFileSync(join(staging, path), bytes, { flag: 'wx', flush: true })
     verifyTarget(staging, files)
     if (entry(target)) {
-      existingDeployment(target, files)
-      return result
+      if (existingDeployment(target, files, options)) return result
+      if (!(replacingEmpty && options.allowEmpty === true)) {
+        throw new Error('目标 rules 在部署期间发生变化，已停止。')
+      }
+      renameSync(target, join(dataDir, `.rules-empty-backup-${process.pid}-${Date.now()}`))
     }
     renameSync(staging, target)
     published = true
@@ -116,15 +123,17 @@ function deploy(source, dataDir, policy = 'production-beta1') {
   }
 }
 
-try {
-  const { values } = parseArgs({
-    options: { source: { type: 'string' }, 'isolated-data-dir': { type: 'string' }, policy: { type: 'string' } },
-  })
-  const source = directory(values.source, '--source')
-  const dataDir = directory(values['isolated-data-dir'], '--isolated-data-dir')
-  checkIsolation(dataDir)
-  console.log(JSON.stringify(deploy(source, dataDir, values.policy ?? 'production-beta1')))
-} catch (error) {
-  console.error('生产规则部署失败。' + error.message)
-  process.exitCode = 1
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  try {
+    const { values } = parseArgs({
+      options: { source: { type: 'string' }, 'isolated-data-dir': { type: 'string' }, policy: { type: 'string' }, 'allow-empty': { type: 'boolean' } },
+    })
+    const source = directory(values.source, '--source')
+    const dataDir = directory(values['isolated-data-dir'], '--isolated-data-dir')
+    checkIsolation(dataDir)
+    console.log(JSON.stringify(deploy(source, dataDir, values.policy ?? 'production-beta1', { allowEmpty: values['allow-empty'] === true })))
+  } catch (error) {
+    console.error('生产规则部署失败。' + error.message)
+    process.exitCode = 1
+  }
 }

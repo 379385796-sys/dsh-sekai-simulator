@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-sekai-simulator",
-  "version": "1.0.1-beta.1",
+  "version": "1.0.1-beta.2",
   "private": true,
   "type": "module",
   "description": "DSH 原生故事工作台：独立故事世界、多角色卡、事实账本、长期记忆与原生会话绑定的沉浸式角色推演（roleplay-lab 独立 preset）。",
@@ -29,7 +29,7 @@
     "docs/**/*.md",
     "README.md",
     "AGENTS.md",
-    "RELEASE_NOTES_1.0.1-beta.1.md",
+    "RELEASE_NOTES_1.0.1-beta.2.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "THIRD_PARTY_LICENSES/**",
@@ -63,7 +63,8 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5"
+    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -73,6 +74,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-home-paths": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
       "optional": true
     }
   },

@@ -1,0 +1,14 @@
+﻿{
+    "name":  "@local/dsh-sekai-simulator",
+    "version":  "1.0.1-beta.2",
+    "build":  "ux-lifecycle-beta2",
+    "packageJsonSha256":  "e60a39d63f1b741a420ceb6214a144fd98478cdda8491574e4c969e2852a125f",
+    "tarball":  "local-dsh-sekai-simulator-1.0.1-beta.2.tgz",
+    "tarballBytes":  796893,
+    "tarballSha256":  "f85aaf7415f95e216a8d73812b426f363cdf18efb958bf804fc61ec5408fb4a4",
+    "ruleManifestSha256":  "9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2",
+    "host":  {
+                 "desktop":  "0.2.2-rc.5"
+             },
+    "builtAt":  "2026-12-07T01:45:35+08:00"
+}

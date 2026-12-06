@@ -1,0 +1,150 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+const SCHEMA = 'sekai-material-library/1'
+const TEXT_EXT = new Set(['.txt', '.md', '.markdown', '.json'])
+const MAX_FILES = 5000
+const MAX_BYTES = 400_000
+const sha256 = value => createHash('sha256').update(value).digest('hex')
+const norm = value => String(value ?? '').normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase()
+const inside = (root, path) => {
+  const rel = relative(root, path)
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
+}
+const kindOf = name => {
+  if (/(身体卡|body[ _-]*card)/iu.test(name)) return 'body'
+  if (/(补充|supplement)/iu.test(name)) return 'supplement'
+  if (/(时间|日历|年代|历法|calendar|timeline)/iu.test(name)) return 'time'
+  if (/(世界|城市|地理|地点|原作|world|canon)/iu.test(name)) return 'world'
+  return 'character'
+}
+const stem = name => norm(basename(name, extname(name))).replace(/[\s_-]*(角色卡|身体卡|角色补充|character[ _-]*card|body[ _-]*card)$/iu, '')
+
+export class MaterialLibrary {
+  constructor(dataDir) {
+    this.file = join(dataDir, 'material-library.json')
+    this.data = { schema: SCHEMA, roots: [], documents: [] }
+    this.reload()
+  }
+
+  reload() {
+    try {
+      const data = JSON.parse(readFileSync(this.file, 'utf8'))
+      if (data?.schema === SCHEMA && Array.isArray(data.roots) && Array.isArray(data.documents)) this.data = data
+    } catch {}
+  }
+
+  save() {
+    mkdirSync(join(this.file, '..'), { recursive: true })
+    const temp = `${this.file}.${process.pid}.tmp`
+    writeFileSync(temp, JSON.stringify(this.data, null, 2) + '\n')
+    renameSync(temp, this.file)
+  }
+
+  status() {
+    return { roots: this.data.roots.map(({ id, path, addedAt, enabled }) => ({ id, path, addedAt, enabled })), documents: this.data.documents.length }
+  }
+
+  authorize(path) {
+    if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('资料目录必须为用户明确选择的绝对路径。')
+    const root = realpathSync(path)
+    const stat = lstatSync(root)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('资料目录必须是普通真实目录。')
+    const existing = this.data.roots.find(item => item.path === root)
+    if (existing) { existing.enabled = true; this.save(); this.index(existing.id); return existing }
+    const record = { id: `root-${randomUUID().slice(0, 8)}`, path: root, addedAt: Date.now(), enabled: true }
+    this.data.roots.push(record)
+    this.save()
+    this.index(record.id)
+    return record
+  }
+
+  revoke(rootId) {
+    const root = this.data.roots.find(item => item.id === rootId)
+    if (!root) throw new Error('授权目录不存在。')
+    root.enabled = false
+    this.save()
+    return this.status()
+  }
+
+  index(rootId = null) {
+    const roots = this.data.roots.filter(root => root.enabled && (!rootId || root.id === rootId))
+    const docs = []
+    for (const root of roots) {
+      const realRoot = realpathSync(root.path)
+      const walk = (dir, depth) => {
+        if (depth > 12 || docs.length >= MAX_FILES) return
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.name.startsWith('.')) continue
+          const full = join(dir, entry.name)
+          const stat = lstatSync(full)
+          if (stat.isSymbolicLink()) continue
+          if (entry.isDirectory()) walk(full, depth + 1)
+          else if (entry.isFile() && TEXT_EXT.has(extname(entry.name).toLowerCase()) && stat.size <= MAX_BYTES) {
+            const rel = relative(realRoot, full).replaceAll('\\', '/')
+            const real = realpathSync(full)
+            if (!inside(realRoot, real)) continue
+            const bytes = readFileSync(real)
+            if (bytes.includes(0)) continue
+            const text = bytes.toString('utf8')
+            if (text.includes('\uFFFD')) continue
+            docs.push({ id: `doc-${sha256(root.id + ':' + rel).slice(0, 20)}`, rootId: root.id, relativePath: rel, name: basename(rel), kind: kindOf(rel), stem: stem(rel), aliases: [], size: stat.size, mtimeMs: Math.floor(stat.mtimeMs), sha256: sha256(bytes) })
+          }
+        }
+      }
+      walk(realRoot, 0)
+    }
+    this.data.documents = [...this.data.documents.filter(doc => !roots.some(root => root.id === doc.rootId)), ...docs]
+    this.save()
+    return this.data.documents
+  }
+
+  search({ query = '', kind = null, limit = 12 } = {}) {
+    const q = norm(query)
+    if (!q) return []
+    const terms = q.split(' ').filter(Boolean)
+    return this.data.documents.filter(doc => {
+      const root = this.data.roots.find(item => item.id === doc.rootId)
+      if (!root?.enabled || (kind && doc.kind !== kind)) return false
+      const text = norm([doc.relativePath, doc.name, doc.stem, ...doc.aliases].join(' '))
+      return terms.every(term => text.includes(term))
+    }).slice(0, Math.max(1, Math.min(30, limit))).map(doc => this.publicDoc(doc))
+  }
+
+  publicDoc(doc) {
+    const root = this.data.roots.find(item => item.id === doc.rootId)
+    return { ...doc, rootEnabled: Boolean(root?.enabled), authority: 'external-reference-not-author-fact' }
+  }
+
+  read(documentId, expectedSha256 = null) {
+    const doc = this.data.documents.find(item => item.id === documentId)
+    const root = doc && this.data.roots.find(item => item.id === doc.rootId)
+    if (!doc || !root?.enabled) throw new Error('资料不存在或目录授权已撤销。')
+    if (expectedSha256 && expectedSha256 !== doc.sha256) throw new Error('资料版本与请求不一致，请重新检索。')
+    const base = realpathSync(root.path)
+    const candidate = resolve(base, doc.relativePath)
+    const stat = lstatSync(candidate)
+    if (!inside(base, candidate) || !stat.isFile() || stat.isSymbolicLink()) throw new Error('资料路径越权或包含链接，已拒绝。')
+    const real = realpathSync(candidate)
+    if (!inside(base, real)) throw new Error('资料真实路径越过授权目录。')
+    const bytes = readFileSync(real)
+    const currentSha = sha256(bytes)
+    if (currentSha !== doc.sha256) throw new Error('文件已变化，请重新索引后再读取。')
+    return { document: this.publicDoc(doc), text: bytes.toString('utf8'), readAt: Date.now() }
+  }
+
+  associate(documentIds = []) {
+    const docs = documentIds.map(id => this.data.documents.find(doc => doc.id === id)).filter(Boolean)
+    const characters = docs.filter(doc => doc.kind === 'character')
+    const extras = docs.filter(doc => doc.kind === 'body' || doc.kind === 'supplement')
+    const ambiguous = []
+    const links = []
+    for (const extra of extras) {
+      const matches = characters.filter(card => card.stem === extra.stem)
+      if (matches.length === 1) links.push({ documentId: extra.id, role: matches[0].sha256 })
+      else ambiguous.push({ documentId: extra.id, candidateIds: matches.map(card => card.id) })
+    }
+    return { links, ambiguous }
+  }
+}
