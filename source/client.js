@@ -1231,6 +1231,30 @@ window.__ModuleLoader__.load({
             onClick: () => onSave({ title, cardIds: ids, viewpointCardId: viewpoint }) }, '保存名称与初始角色')))
     }
 
+    function MaterialAdoptionPanel({ storyId, sessionId, disabled, confirmAction, onChanged, onError }) {
+      const [query, setQuery] = useState('')
+      const [matches, setMatches] = useState([])
+      const [busy, setBusy] = useState(false)
+      const search = async () => {
+        setBusy(true); onError(null)
+        try { setMatches((await api('/material-library/search?q=' + encodeURIComponent(query) + '&kind=character')).documents) }
+        catch (failure) { onError(failure.message) } finally { setBusy(false) }
+      }
+      const adopt = async doc => {
+        if (!await confirmAction('将「' + doc.name + '」加入当前故事？', '只采纳这份资料及其 SHA-256 版本作为核心角色资料；不代表人物已出场，也不把外部资料写成作者确认事实。', '确认加入人物')) return
+        setBusy(true); onError(null)
+        try {
+          await api('/stories/' + encodeURIComponent(storyId) + '/material-characters', jsonWrite('POST', { documentId: doc.id, sessionId, confirm: true }))
+          setMatches([]); await onChanged()
+        } catch (failure) { onError(failure.message) } finally { setBusy(false) }
+      }
+      return h('section', { className: 'rplab-card', 'data-sekai-group': 'story' },
+        h('h3', null, '运行中加入人物'),
+        h('p', { className: 'rplab-muted' }, '从已授权资料库选择角色。读取不等于出场；确认后持续进入核心卡、Standing 与认知装配。'),
+        h('div', { className: 'sekai-journey-search' }, h('input', { value: query, placeholder: '输入新人物或角色卡名称', onChange: event => setQuery(event.target.value) }), h('button', { type: 'button', className: 'rplab-btn', disabled: disabled || busy, onClick: search }, '查找角色')),
+        matches.map(doc => h('div', { key: doc.id, className: 'sekai-action-row' }, h('span', null, doc.name), h('button', { type: 'button', className: 'rplab-btn', disabled: disabled || busy, onClick: () => adopt(doc) }, '确认加入'))))
+    }
+
     function OfficialForkPanel({ sessionId, disabled, onError, onNotice }) {
       const [candidate, setCandidate] = useState(null)
       const [busy, setBusy] = useState(false)
@@ -1241,8 +1265,14 @@ window.__ModuleLoader__.load({
           const result = await api('/native-fork/adopt-official', jsonWrite('POST', candidate))
           if (result.status === 'confirmation-required') {
             const missing = (result.missing || []).join('、')
-            if (!window.confirm('历史证据不完整：' + missing + '。不能用父故事最新 State/Scene 代替。确认以空白待确认状态恢复此分支吗？')) return
-            const restored = await api('/native-fork/adopt-official', jsonWrite('POST', { ...candidate, confirmMissing: true }))
+            const stateText = window.prompt('缺少历史证据：' + missing + '。\n不能自动使用父故事最新 State。请粘贴你已核对的历史 State 原文；取消则不恢复。')
+            if (stateText === null || !stateText.trim()) throw new Error('未提供已确认的历史 State，未创建分支。')
+            const sceneText = window.prompt('请粘贴已核对的历史 Scene JSON（含时间、地点、光、声和在场名单）。')
+            if (sceneText === null) throw new Error('未提供已确认的历史 Scene，未创建分支。')
+            let scene
+            try { scene = JSON.parse(sceneText) } catch { throw new Error('历史 Scene 不是有效 JSON，未创建分支。') }
+            if (!window.confirm('分别确认以上 State 与 Scene 来自真实历史切点？确认后才恢复。')) return
+            const restored = await api('/native-fork/adopt-official', jsonWrite('POST', { ...candidate, confirmMissing: true, confirmedStateText: true, sceneConfirmed: true, stateText, scene }))
             if (restored.status !== 'restored') throw new Error('分支恢复未完成。')
           } else if (result.status !== 'restored') throw new Error('分支恢复未完成。')
           setCandidate(null); onNotice('官方分支已恢复并绑定。请回到原生会话继续推演。')
@@ -3685,6 +3715,8 @@ window.__ModuleLoader__.load({
                 h('p', { role: 'status', className: 'sekai-save-status', 'data-saved': !!savedNotice },
                   saving || switchingMode || switchingViewpoint || worldSaving ? '正在保存…' : savedNotice),
                 dirty && h('p', { className: 'rplab-dirty', role: 'status' }, '有未保存修改'),
+                h(MaterialAdoptionPanel, { storyId: visibleStory.id, sessionId: activeBinding?.sessionId, disabled: cannotNavigate || !activeBinding,
+                  confirmAction, onChanged: async () => { await refreshList(); await openStory(visibleStory.id, activeBinding.sessionId, { confirmed: true, bindIfMissing: false }) }, onError: setError }),
                 advancedDrawer))))
       }
 

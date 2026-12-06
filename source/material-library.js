@@ -19,7 +19,7 @@ const kindOf = name => {
   if (/(世界|城市|地理|地点|原作|world|canon)/iu.test(name)) return 'world'
   return 'character'
 }
-const stem = name => norm(basename(name, extname(name))).replace(/[\s_-]*(角色卡|身体卡|角色补充|character[ _-]*card|body[ _-]*card)$/iu, '')
+const stem = name => norm(basename(name, extname(name))).replace(/[\s_-]*(?:角色卡|身体卡|角色补充|character[ _-]*card|body[ _-]*card)(?:[\s_-]+.*)?$/iu, '')
 
 export class MaterialLibrary {
   constructor(dataDir) {
@@ -100,7 +100,7 @@ export class MaterialLibrary {
     return this.data.documents
   }
 
-  search({ query = '', kind = null, limit = 12 } = {}) {
+  search({ query = '', kind = null, limit = 30 } = {}) {
     const q = norm(query)
     if (!q) return []
     const terms = q.split(' ').filter(Boolean)
@@ -134,10 +134,38 @@ export class MaterialLibrary {
     return { document: this.publicDoc(doc), text: bytes.toString('utf8'), readAt: Date.now() }
   }
 
+  candidates({ character = '', kind = 'character', rootId = null } = {}) {
+    const query = norm(character)
+    if (!query) return []
+    return this.data.documents.filter(doc => {
+      if (doc.kind !== kind) return false
+      const root = this.data.roots.find(item => item.id === doc.rootId)
+      return root?.enabled && (!rootId || root.id === rootId) && norm(doc.stem) === query
+    }).map(doc => this.publicDoc(doc))
+  }
+
+  readGroup(documentId) {
+    const doc = this.data.documents.find(item => item.id === documentId)
+    if (!doc) throw new Error('资料不存在。')
+    const candidates = this.candidates({ character: doc.stem, kind: 'character', rootId: doc.rootId })
+    if (candidates.length !== 1) return { status: 'confirmation-required', reason: 'character-identity-ambiguous', candidates }
+    const character = candidates[0]
+    const extras = ['body', 'supplement'].flatMap(kind => this.candidates({ character: character.stem, kind, rootId: doc.rootId }))
+    if (extras.length > 2 || new Set(extras.map(extra => extra.kind)).size !== extras.length) return { status: 'confirmation-required', reason: 'associated-material-version-ambiguous', candidates: [character, ...extras] }
+    return { status: 'unique', documents: [character, ...extras] }
+  }
+
+  materialConflict(document) {
+    const character = document.kind === 'character' ? document : null
+    if (!character) return null
+    if (/(作者|玩家|主视角|第一人称|player|author|protagonist)/iu.test(`${document.name}\n${document.relativePath}`)) return 'author-control-ambiguous'
+    return null
+  }
+
   associate(documentIds = []) {
     const docs = documentIds.map(id => this.data.documents.find(doc => doc.id === id)).filter(Boolean)
-    const characters = docs.filter(doc => doc.kind === 'character')
-    const extras = docs.filter(doc => doc.kind === 'body' || doc.kind === 'supplement')
+    const characters = docs.filter(doc => doc.kind === 'character').sort((a, b) => a.id.localeCompare(b.id))
+    const extras = docs.filter(doc => doc.kind === 'body' || doc.kind === 'supplement').sort((a, b) => a.id.localeCompare(b.id))
     const ambiguous = []
     const links = []
     for (const extra of extras) {

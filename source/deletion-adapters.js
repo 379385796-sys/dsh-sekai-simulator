@@ -1,3 +1,6 @@
+import { existsSync, lstatSync } from 'node:fs'
+import { dirname, relative, resolve } from 'node:path'
+
 /** Only public host/plugin capabilities. No private database or filesystem shortcuts. */
 export function deletionCapabilities(ctx) {
   const registry = ctx.get('workspaceRegistry')
@@ -20,6 +23,7 @@ function memoryArchivedSessions(memory) {
 export function deletionHandlers(service) {
   const ctx = service.ctx
   return {
+    available: async capability => deletionCapabilities(ctx)[capability] === true,
     nativeDelete: async resource => {
       const result = await ctx.get('workspaceRegistry').deleteSession(resource.id)
       if (result?.deleted !== true) throw new Error('原生会话删除未确认。')
@@ -51,8 +55,9 @@ export function deletionHandlers(service) {
         if (ctx.get('sessions')?.get?.(resource.id)) return false
         const persistence = ctx.get('sessionPersistence')
         if (typeof persistence?.locate !== 'function') return false
-        const location = await persistence.locate(resource.id).catch(() => null)
-        return location === null || location.exists === false || location.found === false
+        const location = await persistence.locate(resource.id)
+        if (location === null || location === undefined) throw new Error('宿主会话持久化工件无法核验，不能当成已删除。')
+        return location.exists === false || location.found === false
       }
       if (resource.kind === 'memory-session-scope') {
         const memory = ctx.get('memory')
@@ -62,7 +67,16 @@ export function deletionHandlers(service) {
         const billion = ctx.get('billionContext') ?? ctx.get('billionContextStorage')
         return !(await billion.listSessionIds()).includes(resource.id)
       }
-      return job.storyId === resource.id
+      if (resource.kind === 'sekai-story') {
+        const dir = resolve(service.storyDir(resource.id))
+        if (existsSync(dir)) return false
+        if (relative(dirname(dir), dir).includes('..') || lstatSync(dirname(dir)).isSymbolicLink()) throw new Error('故事目录归属无法安全核验。')
+        return service.listBindings().every(binding => binding.storyId !== resource.id) &&
+          ![...(service.formerBindings?.values?.() ?? [])].includes(resource.id) &&
+          !(service.pendingBindings?.has?.(resource.id)) &&
+          !service.nativeForks?.list?.().some(record => record.parentStoryId === resource.id || record.childStoryId === resource.id)
+      }
+      return false
     },
   }
 }

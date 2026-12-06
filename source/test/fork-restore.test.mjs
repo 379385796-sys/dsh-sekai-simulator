@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { restoreEvidence, restoreOfficialFork, ledgerPrefixAt } from '../fork-restore.js'
 import { NativeForkRegistry } from '../native-fork.js'
+import { installOfficialForkAutomation } from '../official-fork-automation.js'
 
 const host = [
   { seq: 1, type: 'user/message' },
@@ -32,13 +33,13 @@ test('BETA2-F2 missing host or ledger witness requires confirmation, never a lat
 
 function officialHarness(t) {
   const root = mkdtempSync(join(tmpdir(), 'sekai-official-fork-')); t.after(() => rmSync(root, { recursive: true, force: true }))
-  const dataDir = join(root, 'data'); const parentDir = join(dataDir, 'stories', 'story-parent'); const snapshot = join(parentDir, 'snapshots', 'rev-001')
+  const dataDir = join(root, 'data'); mkdirSync(dataDir, { recursive: true }); const parentDir = join(dataDir, 'stories', 'story-parent'); const snapshot = join(parentDir, 'snapshots', 'rev-001')
   mkdirSync(snapshot, { recursive: true })
-  writeFileSync(join(parentDir, 'story.json'), JSON.stringify({ id: 'story-parent', title: 'Parent', mode: 'formal', cardIds: [], stateVersion: 9, sceneVersion: 9 }))
+  writeFileSync(join(parentDir, 'story.json'), JSON.stringify({ id: 'story-parent', title: 'Parent', mode: 'formal', cardIds: ['parent-after'], stateVersion: 9, sceneVersion: 9 }))
   writeFileSync(join(parentDir, 'state.md'), 'LATEST STATE MUST NOT LEAK')
   writeFileSync(join(parentDir, 'scene.json'), JSON.stringify({ location: 'latest' }))
   writeFileSync(join(parentDir, 'opening-materials.json'), JSON.stringify({ schema: 2, rawPrompt: 'opening' }))
-  writeFileSync(join(snapshot, 'story.json'), JSON.stringify({ id: 'story-parent', stateVersion: 2, sceneVersion: 3 }))
+  writeFileSync(join(snapshot, 'story.json'), JSON.stringify({ id: 'story-parent', cardIds: ['parent-before'], stateVersion: 2, sceneVersion: 3 }))
   writeFileSync(join(snapshot, 'state.md'), 'STATE AT CUTOFF')
   writeFileSync(join(snapshot, 'scene.json'), JSON.stringify({ location: 'at cutoff' }))
   writeFileSync(join(snapshot, 'opening-materials.json'), JSON.stringify({ schema: 2, rawPrompt: 'opening' }))
@@ -60,7 +61,7 @@ function officialHarness(t) {
     { kind: 'proposal', id: 'p-after', evidence: { sessionId: 'parent', messageSeq: 8 } },
   ].map(row => JSON.stringify(row)).join('\n') + '\n')
   writeFileSync(join(parentDir, 'material-receipts.json'), JSON.stringify({ receipts: [
-    { documentId: 'before', sessionId: 'parent', at: 9, sha256: 'a', evidence: { previousMessageSeq: 4 } },
+    { documentId: 'before', sessionId: 'parent', at: 9, sha256: 'a', evidence: { previousMessageSeq: 4, turnStartSeq: 2, lastSeq: 4 } },
     { documentId: 'after', sessionId: 'parent', at: 21, sha256: 'b' },
     { documentId: 'other-branch', sessionId: 'other', at: 1, sha256: 'c' },
   ] }))
@@ -99,6 +100,7 @@ test('BETA2-F3 official UI prefix restores snapshot, ledger, materials and bindi
   const receipts = JSON.parse(readFileSync(join(childDir, 'material-receipts.json'), 'utf8')).receipts
   assert.deepEqual(receipts.map(row => row.documentId), ['before'])
   assert.deepEqual(JSON.parse(readFileSync(join(childDir, 'dynamic-cards.json'), 'utf8')).cards, [])
+  assert.deepEqual(JSON.parse(readFileSync(join(childDir, 'story.json'), 'utf8')).cardIds, ['parent-before'])
   assert.equal(h.bindings.get('child').storyId, 'story-fork-child')
   assert.deepEqual(h.rebuilt, ['story-fork-child'])
   assert.match(readFileSync(join(h.parentDir, 'state.md'), 'utf8'), /LATEST STATE/)
@@ -114,11 +116,65 @@ test('BETA2-F4 absent snapshot asks for confirmation and never binds before conf
   assert.equal(result.status, 'confirmation-required')
   assert.deepEqual(result.missing, ['state-scene-snapshot'])
   assert.equal(h.bindings.has('child'), false)
-  const restored = await restoreOfficialFork(h.service, { ...input, confirmMissing: true, stateText: 'AUTHOR CONFIRMED' })
+  await assert.rejects(() => restoreOfficialFork(h.service, { ...input, confirmMissing: true, stateText: 'AUTHOR CONFIRMED' }), /分别确认历史 State 与 Scene/)
+  const restored = await restoreOfficialFork(h.service, { ...input, confirmMissing: true, confirmedStateText: true, sceneConfirmed: true, stateText: 'AUTHOR CONFIRMED', scene: { location: 'confirmed location' } })
   assert.equal(restored.status, 'restored')
   assert.equal(readFileSync(join(h.service.storyDir(restored.storyId), 'state.md'), 'utf8'), 'AUTHOR CONFIRMED')
 })
 
+test('BETA2-F6 official adoption never claims confirmation and repeat/failed persistence recover', async t => {
+  const h = officialHarness(t)
+  const input = { parentStoryId: 'story-parent', parentSessionId: 'parent', childSessionId: 'child', inheritedEventCount: 5, atSeq: 4, preparedAt: 1, verify: async () => {} }
+  const pending = await h.registry.adoptOfficial(input, async () => ({ status: 'confirmation-required', missing: ['state-scene-snapshot'] }))
+  assert.equal(pending.status, 'confirmation-required')
+  assert.equal(h.registry.get('child'), null)
+  const once = await h.registry.adoptOfficial(input, () => restoreOfficialFork(h.service, { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child }))
+  const again = await h.registry.adoptOfficial(input, async () => assert.fail('must not restore twice'))
+  assert.equal(again.existing, true)
+  assert.equal(again.storyId, once.storyId)
+})
+
+test('BETA2-F7 adopted and read materials require an actual native boundary', async t => {
+  const h = officialHarness(t)
+  const file = join(h.parentDir, 'material-receipts.json')
+  const payload = JSON.parse(readFileSync(file, 'utf8'))
+  payload.receipts = [
+    { documentId: 'adopted-before', adopted: true, sessionId: 'parent', sha256: 'a', evidence: { lastSeq: 4 } },
+    { documentId: 'adopted-after', adopted: true, sessionId: 'parent', sha256: 'b', evidence: { lastSeq: 7 } },
+    { documentId: 'read-during-cutoff-turn', sessionId: 'parent', sha256: 'c', evidence: { previousMessageSeq: 4, turnStartSeq: 2, lastSeq: 6 } },
+    { documentId: 'read-after-cutoff', sessionId: 'parent', sha256: 'd', evidence: { previousMessageSeq: 4, turnStartSeq: 6, lastSeq: 7 } },
+  ]
+  writeFileSync(file, JSON.stringify(payload))
+  const result = await restoreOfficialFork(h.service, { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child })
+  const receipts = JSON.parse(readFileSync(join(h.service.storyDir(result.storyId), 'material-receipts.json'), 'utf8')).receipts
+  assert.deepEqual(receipts.map(receipt => receipt.documentId), ['adopted-before'])
+})
+test('BETA2-F8 host session event automatically restores unique official fork without a button', async t => {
+  const h = officialHarness(t)
+  h.service.ctx = { get: name => name === 'sessionQuery' ? { readSession: async id => id === 'parent' ? h.parent : h.child } : undefined }
+  const listeners = new Map()
+  const ctx = { on: (name, callback) => listeners.set(name, callback), logger: { info: () => {}, warn: () => {} } }
+  installOfficialForkAutomation(ctx, h.service)
+  await listeners.get('session/created')({ id: 'child' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.bindings.get('child').storyId, 'story-fork-child')
+  assert.equal(h.registry.get('child').sourceKind, 'official-ui')
+  const restored = JSON.parse(readFileSync(join(h.service.storyDir('story-fork-child'), 'story.json'), 'utf8'))
+  assert.deepEqual(restored.cardIds, ['parent-before'])
+})
+
+test('BETA2-F9 persistence failure leaves retryable unbound directory and no claimed record', async t => {
+  const h = officialHarness(t)
+  const input = { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child }
+  const original = h.registry.persist.bind(h.registry)
+  h.registry.persist = async () => { throw new Error('synthetic persistence failure') }
+  await assert.rejects(() => h.registry.adoptOfficial({ parentStoryId: 'story-parent', parentSessionId: 'parent', childSessionId: 'child', inheritedEventCount: 5, atSeq: 4, preparedAt: 1, verify: async () => {} }, () => restoreOfficialFork(h.service, input)), /persistence failure/)
+  assert.equal(h.bindings.has('child'), false)
+  assert.equal(h.registry.get('child'), null)
+  h.registry.persist = original
+  const retried = await h.registry.adoptOfficial({ parentStoryId: 'story-parent', parentSessionId: 'parent', childSessionId: 'child', inheritedEventCount: 5, atSeq: 4, preparedAt: 1, verify: async () => {} }, () => restoreOfficialFork(h.service, input))
+  assert.equal(retried.status, 'restored')
+})
 test('BETA2-F5 ledger prefix excludes later author edits and retractions', () => {
   const rows = [
     { seq: 1, kind: 'author', evidence: {} },

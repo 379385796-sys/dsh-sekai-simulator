@@ -9,7 +9,7 @@
 
 - `deploy-production-rules.mjs` / `index.js`：首启规则缺失诊断；显式部署到不存在或空目录；完整性校验后重载。非空目录、链接和未知规则不覆盖。
 - `opening-materials.js` / `client.js`：单界面分区与综合 Prompt、原生图片内容块、预览/排序/移除、Placeholder 和 reduced-motion。图片真实 Provider 效果留待第三阶段。
-- `material-library.js` / `material-tools.js` / `agent.js`：持久授权目录、受限检索/读取、同回合工具注册、版本回执与派生帧 revision。读取不等于人物出场或作者确认事实；新核心卡需要作者显式采纳。
+- `material-library.js` / `material-tools.js` / `agent.js`：持久授权目录、受限检索/读取、同回合工具注册、版本回执与派生帧 revision。身份和版本唯一时自动保存核心参考资料；歧义、权限或作者控制权问题才手动纠正。读取不等于人物出场或作者确认事实。
 - `memory-visibility.js`：pure 无固定视角使用第三人称公共连续历史；秘密与角色受限信息继续 fail-closed。formal 作者角色与视角保持独立。
 - `fork-restore.js` / `native-fork.js` / `session-send-boundary.js`：官方 UI Fork 精确前缀、助手 `messageSeq` 见证、生成前 State/Scene 快照、账本/资料切点隔离、恢复完成后绑定。缺少证据必须确认，不能用父故事最新状态冒充切点。
 - `deletion.js` / `deletion-adapters.js`：保留“仅删 SEKAI 资料”，新增两阶段彻底删除任务。只调用公开 `workspaceRegistry.deleteSession`、Memory 和可选 Billion 能力；缺任一必要能力则在破坏前停止。不得直接改外部插件数据库或文件。

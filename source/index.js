@@ -44,7 +44,7 @@ import { buildSettlementPrompt, parseSettlementReply } from './settlement.js'
 import { OPENING_FILE, OPENING_TEXT_LIMIT, journeyUserMessage, materialCardId, normalizeOpening } from './opening-materials.js'
 import { deploy as deployRulesTo } from './deploy-production-rules.mjs'
 import { MaterialLibrary } from './material-library.js'
-import { installMaterialTools as installMaterialToolsInAgent, adoptMaterialCharacter, materialProjection, readDynamicCards, readReceipts } from './material-tools.js'
+import { installMaterialTools as installMaterialToolsInAgent, adoptMaterialCharacter, persistMaterialAdoption, materialProjection, readDynamicCards, readReceipts, authorMaterialIntent } from './material-tools.js'
 import { AssetStore, assetHeader, loadAsset, loadImageAsset, verifyAsset } from './assets.js'
 import { MEMORY_BUDGET_CHARS, MEMORY_LIMIT, MEMORY_SELECTION_VERSION, MemoryIndex, buildMemoryIndex, formatMemoryFrame, selectMemory } from './memory.js'
 import { buildCognitionView } from './cognition.js'
@@ -75,6 +75,7 @@ import { callChat, DEFAULT_ENDPOINT, DEFAULT_MODEL } from './semantic/model.js'
 // M3-A：DSH 原生 Session Fork ↔ 领域故事的最小可靠绑定（纯逻辑，无宿主依赖）。
 import { NativeForkRegistry, DURABLE_BOUNDARY, FORK_BINDING_FILE, FORK_SOURCE_SEKAI } from './native-fork.js'
 import { restoreOfficialFork, inspectOfficialFork } from './fork-restore.js'
+import { installOfficialForkAutomation } from './official-fork-automation.js'
 import { deletionJobs, executeDeletion, prepareDeletion } from './deletion.js'
 import { deletionCapabilities, deletionHandlers } from './deletion-adapters.js'
 import { currentPresetOf, installSessionSendBoundary, rewindMarkerOf, sessionRecord, sessionSendRefusal, verifyForkPrefix } from './session-send-boundary.js'
@@ -1576,7 +1577,7 @@ export class RoleplayLabService extends Service {
     const name = `rev-${String(story.stateVersion ?? 1).padStart(3, '0')}-${Date.now()}`
     const target = join(root, name)
     await mkdir(target, { recursive: true })
-    for (const file of ['story.json', 'state.md', PROLOGUE_FILE, 'scene.json', WORLD_FILE, LEDGER_FILE, PROPOSALS_FILE, KNOWLEDGE_FILE]) {
+    for (const file of ['story.json', 'state.md', PROLOGUE_FILE, 'scene.json', WORLD_FILE, LEDGER_FILE, PROPOSALS_FILE, KNOWLEDGE_FILE, 'material-receipts.json', 'dynamic-cards.json']) {
       try {
         await copyFile(join(dir, file), join(target, file))
       } catch {
@@ -4168,6 +4169,19 @@ export class RoleplayLabService extends Service {
     })
   }
 
+  async adoptMaterial(storyId, documentId, sessionId, confirm) {
+    return this.withStoryWrite(storyId, async () => {
+      const binding = this.getBinding(sessionId)
+      if (!binding || binding.storyId !== storyId) throw new Error('当前原生会话不属于此故事。')
+      const host = await sessionRecord(this.ctx, sessionId)
+      if (!host?.session || hasOpenTurn(host.events ?? host.live?.snapshotEvents())) throw new Error('请等待当前回合结束后再采纳人物。')
+      const nativeSession = host.live ?? { id: sessionId, snapshotEvents: () => host.events }
+      await this.snapshotStory(storyId)
+      const prepared = adoptMaterialCharacter(this, storyId, documentId, { confirm, nativeSession })
+      return persistMaterialAdoption(this, storyId, prepared)
+    })
+  }
+
   async unbind(sessionId) {
     return this.withBindingWrite(async () => {
       const id = String(sessionId ?? '')
@@ -4361,10 +4375,10 @@ export class RoleplayLabService extends Service {
    * @param {string} sessionId - DSH 会话 id（= agent id）。
    * @returns {{rules: string, card: string, scene: string, state: string, cognition: string, meta: object} | null}
    */
-  promptParts(sessionId, { nativeSession, deferEvidence = false, query } = {}) {
+  promptParts(sessionId, { nativeSession, deferEvidence = false, query, turn = null } = {}) {
     const binding = this.getBinding(sessionId)
     if (!binding) return null
-    const parts = this.promptPartsForStory(binding.storyId, { sessionId, query })
+    const parts = this.promptPartsForStory(binding.storyId, { sessionId, query, nativeSession, turn })
     if (parts && nativeSession && !deferEvidence) {
       try {
         this.captureEvidence(sessionId, nativeSession, parts)
@@ -4640,7 +4654,7 @@ export class RoleplayLabService extends Service {
    * 按故事装配注入片段（promptParts 的无绑定版本）。
    * sessionId 只用于"当前作者输入"的一次性检索词，不写任何数据。
    */
-  promptPartsForStory(storyId, { sessionId = '', query = undefined, includeRecent = false, includeCognition = true } = {}) {
+  promptPartsForStory(storyId, { sessionId = '', query = undefined, includeRecent = false, includeCognition = true, nativeSession = null, turn = null } = {}) {
     // 显式 query 优先；未提供时消费工作台已登记的本拍作者输入。
     // 旧默认 '' 会把会话查询挡在 worldContext 之外，跨轮按需条件因此失效。
     const authorQuery = query === undefined && sessionId ? this.memoryQueryForSession(sessionId) : String(query ?? '')
@@ -4767,15 +4781,11 @@ export class RoleplayLabService extends Service {
         }
       }
     }
-    const worldContext = [worldParts.text, ...contextSettings].filter(Boolean).join('\n\n')
+    const worldContext = [worldParts.text, ...contextSettings, materials?.sections?.materialDirectives?.trim() ? '【作者的外置资料读取要求】\n' + materials.sections.materialDirectives : '', authorMaterialIntent({ worldParts, nativeAuthorText: authorQuery })].filter(Boolean).join('\n\n')
     const materialReceipts = readReceipts(this.dataDir, storyId)
-    const materialView = materialProjection(materialReceipts)
-    const dynamicCards = materialReceipts.filter(receipt => receipt.kind === 'character' && receipt.adopted === true && !orderedCardIds.includes(materialCardId(receipt.sha256)))
-    if (dynamicCards.length) {
-      const extra = dynamicCards.map(receipt => `【角色卡：${receipt.name}｜sha256:${receipt.sha256}｜动态读取，非作者确认事实】\n${receipt.text}`).join('\n\n')
-      cardText = [cardText, extra].filter(Boolean).join('\n\n')
-    }
-    const dynamicSupplements = materialReceipts.length === 0 ? '' : `【动态外置资料｜外部参考，不是作者确认事实】\n${materialReceipts.map(receipt => receipt.text).join('\n\n')}`
+    const materialView = materialProjection(materialReceipts, { coreCardIds: orderedCardIds, nativeSession, turn })
+    const dynamicCards = []
+    const dynamicSupplements = materialProjection(materialReceipts, { coreCardIds: orderedCardIds, nativeSession, turn }).text
     // 世界常识的每一行都作为记忆去重的排除因子：同一段地理/日期事实不该在记忆帧里重说一遍。
     const worldLines = worldContext === ''
       ? []
@@ -5267,7 +5277,7 @@ async function route(req, res, service) {
   const materialAdoptMatch = /^\/stories\/([^/]+)\/material-characters$/.exec(path)
   if (materialAdoptMatch && method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-    sendJson(res, 200, adoptMaterialCharacter(service, decodeURIComponent(materialAdoptMatch[1]), body.documentId, { confirm: body.confirm === true }))
+    sendJson(res, 200, await service.adoptMaterial(decodeURIComponent(materialAdoptMatch[1]), body.documentId, body.sessionId, body.confirm === true))
     return
   }
 
@@ -5763,6 +5773,7 @@ export async function apply(ctx, config = {}) {
   const service = new RoleplayLabService(ctx, config, session => handle.stateOf(session))
   await service.start()
   installSessionSendBoundary(ctx, service)
+  installOfficialForkAutomation(ctx, service)
   installRuleIntegrityBoundary(ctx, service)
   // M5-D：唯一可靠的受控停用入口是 Entry.update({disabled:true}) 触发的
   // 插件 fiber Unload。只有 entry 显式 disabled 才是“停用”；Profile 关闭、

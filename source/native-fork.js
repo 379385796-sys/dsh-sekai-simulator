@@ -414,10 +414,14 @@ export class NativeForkRegistry {
   adoptOfficial(input = {}, restore) {
     return this.withWrite(async () => {
       const existing = this.byChildSession.get(input.childSessionId)
-      if (existing) throw new NativeForkRefusal(FORK_REFUSAL.ALREADY_CLAIMED, '该官方分支已经认领', { childSessionId: input.childSessionId })
+      if (existing) {
+        const record = this.records.get(existing)
+        return { status: 'restored', existing: true, storyId: record.childStoryId, sessionId: input.childSessionId, claim: publicRecord(record) }
+      }
       if (typeof restore !== 'function') throw new TypeError('official fork restore callback is required')
       await input.verify()
       const result = await restore()
+      if (result?.status !== 'restored' || !result.storyId) return result
       const now = this.now()
       const record = {
         schema: FORK_BINDING_SCHEMA,

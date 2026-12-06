@@ -1,18 +1,21 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const file = dir => join(dir, 'deletion-jobs.json')
 const read = dir => {
-  try { return JSON.parse(readFileSync(file(dir), 'utf8')).jobs ?? [] }
-  catch { return [] }
+  try {
+    const value = JSON.parse(readFileSync(file(dir), 'utf8'))
+    return Array.isArray(value?.jobs) ? value.jobs : []
+  } catch { return [] }
 }
 const write = (dir, jobs) => {
   mkdirSync(dir, { recursive: true })
-  const temp = `${file(dir)}.${process.pid}.tmp`
+  const temp = `${file(dir)}.${process.pid}.${randomUUID()}.tmp`
   writeFileSync(temp, JSON.stringify({ schema: 'sekai-deletion-jobs/1', jobs }, null, 2) + '\n')
   renameSync(temp, file(dir))
 }
+const running = new WeakMap()
 
 export function deletionJobs(service) { return read(service.dataDir) }
 
@@ -43,10 +46,20 @@ export function prepareDeletion(service, input = {}) {
 }
 
 export async function executeDeletion(service, jobId, handlers = {}) {
+  const previous = running.get(service)?.get(jobId) ?? Promise.resolve()
+  const current = previous.catch(() => {}).then(() => executeLocked(service, jobId, handlers))
+  const jobsForService = running.get(service) ?? new Map()
+  jobsForService.set(jobId, current)
+  running.set(service, jobsForService)
+  try { return await current }
+  finally { if (jobsForService.get(jobId) === current) jobsForService.delete(jobId) }
+}
+
+async function executeLocked(service, jobId, handlers) {
   const jobs = read(service.dataDir)
   const job = jobs.find(item => item.id === jobId)
   if (!job) throw new Error('删除任务不存在。')
-      if (job.status === 'blocked-capabilities') return job
+  if (job.status === 'blocked-capabilities') return job
   if (job.status === 'completed') return job
   if (job.mode !== 'full' || job.confirmedTitle !== readJsonSafe(join(service.storyDir(job.storyId), 'story.json'))?.title) throw new Error('故事已变化，请重新核对后再删除。')
   job.attempts += 1
@@ -55,12 +68,15 @@ export async function executeDeletion(service, jobId, handlers = {}) {
       if (resource.done) continue
       const handler = handlers[resource.capability]
       if (typeof handler !== 'function') throw new Error(`缺少 ${resource.capability} 的实际删除处理器，未继续。`)
+      if (typeof handlers.verify !== 'function') throw new Error('缺少逐项实际删除核验能力，未继续。')
+      if (typeof handlers.available === 'function' && await handlers.available(resource.capability) !== true) throw new Error(`${resource.capability} 在准备后不再可用，未继续。`)
       await handler(resource, job)
-      const verified = handlers.verify?.(resource, job)
-      if (verified === false) throw new Error(`${resource.kind} 删除结果未核验。`)
+      const verified = await handlers.verify(resource, job)
+      if (verified !== true) throw new Error(`${resource.kind} 删除结果未得到明确的实际核验。`)
       resource.done = true; resource.doneAt = Date.now()
       job.updatedAt = Date.now(); write(service.dataDir, jobs)
     }
+    if (job.resources.some(resource => resource.done !== true)) throw new Error('删除任务仍有未核验资源。')
     job.status = 'completed'; job.updatedAt = Date.now(); write(service.dataDir, jobs)
     return job
   } catch (error) {

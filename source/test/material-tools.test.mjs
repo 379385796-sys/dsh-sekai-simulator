@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { RoleplayLabService } from '../index.js'
-import { adoptMaterialCharacter, installMaterialTools, materialProjection, readReceipts } from '../material-tools.js'
+import { adoptMaterialCharacter, persistMaterialAdoption, installMaterialTools, materialProjection, readReceipts, authorMaterialIntent } from '../material-tools.js'
 import { seedBinding } from './fixtures/seed-binding.mjs'
 
 async function setup(t) {
@@ -21,7 +21,7 @@ async function setup(t) {
   const { story } = await service.createStory({ title: 'dynamic', mode: 'pure', opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] } })
   await seedBinding(service, 'session-dynamic', story.id)
   service.materialLibrary.authorize(source)
-  const registration = installMaterialTools(service.ctx, service)
+  const registration = installMaterialTools(service.ctx, service, { nativeSession: { id: 'session-dynamic', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }] }, turn: 1, step: 1 })
   assert.equal(registration.available, true)
   return { service, story, root }
 }
@@ -39,17 +39,17 @@ test('BETA2-T1 roleplay tool registry exposes search/read and continues with a r
   const receipts = readReceipts(service.dataDir, service.bindings.get('session-dynamic').storyId)
   assert.equal(receipts.length, 1)
   assert.equal(receipts[0].authority, 'external-reference-not-author-fact')
-  assert.equal(materialProjection(receipts).documents[0].sha256, search.documents[0].sha256)
+  assert.equal(materialProjection(receipts).documents.length, 0, 'unique automatic retention moves this character to core cards, not duplicate references')
   const parts = service.promptPartsForStory(service.bindings.get('session-dynamic').storyId, { query: '丽奈在哪里？' })
-  assert.ok(parts.materialContext.includes('动态外置资料'))
-  assert.doesNotMatch(parts.card, /动态读取/, 'reading does not automatically add a character to the story cast')
+  assert.equal(parts.materialContext, '')
+  assert.match(parts.card, /主动面对关系/, 'unambiguous read persists core reference without asserting presence')
 })
 
 test('BETA2-T3 explicit adoption adds a persistent core card without asserting story facts', async t => {
   const { service, story } = await setup(t)
   const doc = service.materialLibrary.search({ query: '丽奈' })[0]
   assert.throws(() => adoptMaterialCharacter(service, story.id, doc.id), /明确确认/)
-  const adopted = adoptMaterialCharacter(service, story.id, doc.id, { confirm: true })
+  const adopted = persistMaterialAdoption(service, story.id, adoptMaterialCharacter(service, story.id, doc.id, { confirm: true }))
   assert.ok(service.storyMeta(story.id).cardIds.includes(adopted.cardId))
   const parts = service.promptPartsForStory(story.id, { query: '丽奈' })
   assert.ok(parts.card.includes(doc.sha256))
@@ -57,6 +57,86 @@ test('BETA2-T3 explicit adoption adds a persistent core card without asserting s
   assert.equal(readReceipts(service.dataDir, story.id)[0].adopted, true)
 })
 
+test('BETA2-T4 started story adopts through native binding with snapshot, Standing and no duplicate outbound card', async t => {
+  const { service, story } = await setup(t)
+  await service.appendAuthorEvent(story.id, { summary: '故事已经开始。' })
+  const doc = service.materialLibrary.search({ query: '丽奈' })[0]
+  const events = [{ seq: 4, type: 'assistant/message' }, { seq: 5, type: 'turn/end' }]
+  const nativeSession = { id: 'session-dynamic', header: { id: 'session-dynamic', agentPreset: 'roleplay-lab' }, snapshotEvents: () => events, surface: { nodes: new Set() } }
+  const { Service } = await import('@deepseek-ai/cordis')
+  class Sessions extends Service { constructor(ctx) { super(ctx, 'sessions') } get() { return nativeSession } }
+  new Sessions(service.ctx)
+  const adopted = await service.adoptMaterial(story.id, doc.id, 'session-dynamic', true)
+  assert.equal(adopted.receipt.evidence.lastSeq, 5)
+  assert.equal(service.storyMeta(story.id).cardIds.includes(adopted.cardId), true)
+  assert.equal(service.listSnapshots(story.id).length, 1)
+  const parts = service.promptParts('session-dynamic', { nativeSession, turn: 1 })
+  assert.ok(parts.standing.includes('主动面对关系'))
+  assert.equal(parts.materialContext, '')
+  const outbound = [parts.card, parts.materialContext].filter(Boolean).join('\n\n')
+  assert.equal(outbound.split('主动面对关系').length - 1, 1)
+  assert.equal(service.storyMaterials(story).files.length, 0, 'opening snapshot remains immutable')
+})
+
+test('BETA2-T5 projection distinguishes current tool result, adopted card and bounded historical rereads', () => {
+  const receipts = Array.from({ length: 8 }, (_, index) => ({ documentId: `doc-${index}`, sha256: `hash-${index}`, kind: 'supplement', name: `资料${index}`, text: `UNIQUE_${index}` }))
+  const nativeSession = { snapshotEvents: () => [{ type: 'tool/result', data: { turn: 7, result: { documentId: 'doc-7', sha256: 'hash-7' } } }] }
+  const projected = materialProjection(receipts, { nativeSession, turn: 7 })
+  assert.equal(projected.text.includes('UNIQUE_7'), false, 'current native tool result is not duplicated')
+  assert.equal(projected.text.includes('UNIQUE_0'), false, 'old history is bounded')
+  assert.equal(projected.text.includes('UNIQUE_6'), true)
+  assert.match(projected.text, /重新取得/)
+  const compacted = materialProjection(receipts, { nativeSession: { deriveMessages: () => [], snapshotEvents: () => [{ type: 'tool/result', data: { turn: 7, result: { documentId: 'doc-7', sha256: 'hash-7' } } }] } })
+  assert.ok(compacted.text, 'unknown/compacted native history never proves that full text is still present')
+  const adopted = materialProjection([{ ...receipts[0], adopted: true }])
+  assert.equal(adopted.text, '')
+})
+
+test('BETA2-T6 running adoption rejects wrong binding and unresolved host witness', async t => {
+  const { service, story } = await setup(t)
+  await service.appendAuthorEvent(story.id, { summary: '已经开始' })
+  const doc = service.materialLibrary.search({ query: '丽奈' })[0]
+  await assert.rejects(() => service.adoptMaterial(story.id, doc.id, 'other-session', true), /不属于此故事/)
+  assert.throws(() => adoptMaterialCharacter(service, story.id, doc.id, { confirm: true }), /原生子会话切点/)
+})
+test('BETA2-T7 natural-language material intent preserves author text and only supplies tool boundary', () => {
+  const input = 'XXX剧情和我的反应……（请读取丽奈角色卡/身体卡）'
+  const guidance = authorMaterialIntent({ nativeAuthorText: input })
+  assert.match(guidance, /sekai_material_search\/read/)
+  assert.match(guidance, /不是人物已出场、对白、关系或作者确认事实/)
+  assert.equal(input, 'XXX剧情和我的反应……（请读取丽奈角色卡/身体卡）')
+  assert.equal(authorMaterialIntent({ nativeAuthorText: '今天继续练习。' }), null)
+})
+
+test('BETA2-T8 body read automatically links its unique character without presence facts', async t => {
+  const { service, story, root } = await setup(t)
+  writeFileSync(join(root, 'source', '丽奈_身体卡.md'), '# 身体资料\n- 黑色长发。\n')
+  service.materialLibrary.index()
+  const doc = service.materialLibrary.search({ query: '丽奈_身体卡' })[0]
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const result = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  assert.equal(result.retention.status, 'retained')
+  assert.ok(result.associatedCharacterId)
+  const cards = service.storyCards(service.storyMeta(story.id))
+  assert.ok([...cards.values()].some(card => card.raw.includes('主动面对关系')))
+  assert.equal(service.getStory(story.id).scene.present.length, 0)
+  assert.equal(service.storyMaterials(story).files.length, 0)
+})
+test('BETA2-T9 ambiguous character remains reference-only and never silently joins the core cast', async t => {
+  const { service, story, root } = await setup(t)
+  const { createHash } = await import('node:crypto')
+  for (const suffix of ['A', 'B']) {
+    const text = `# 丽奈${suffix}\n\n## 目标\n- 版本${suffix}。\n`
+    writeFileSync(join(root, 'source', `丽奈_角色卡_${suffix}.md`), text)
+  }
+  service.materialLibrary.index()
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const doc = service.materialLibrary.search({ query: '丽奈_角色卡_A' })[0]
+  const result = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  assert.equal(result.retention.status, 'confirmation-required')
+  assert.equal(service.storyMeta(story.id).cardIds.length, 0)
+  assert.equal(service.getStory(story.id).scene.present.length, 0)
+})
 test('BETA2-T2 tool cannot be used by an ordinary unbound session', async t => {
   const { service } = await setup(t)
   const agent = { id: 'ordinary', session: { id: 'ordinary' } }

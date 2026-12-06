@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -27,6 +27,7 @@ test('BETA2-D2 failure is retryable and completed resources are not repeated', a
   const job = prepareDeletion(service, { storyId, confirmedTitle: 'Synthetic', capabilities: { nativeDelete: true, memoryDelete: true, billionDelete: true, storyDelete: true } })
   const calls = []
   const handlers = Object.fromEntries(['nativeDelete', 'memoryDelete', 'billionDelete', 'storyDelete'].map(kind => [kind, async resource => { calls.push(resource.kind); if (resource.kind === 'native-session' && calls.length === 1) throw new Error('transient') }]))
+  handlers.verify = async () => true
   assert.equal((await executeDeletion(service, job.id, handlers)).status, 'failed-retryable')
   assert.equal((await executeDeletion(service, job.id, handlers)).status, 'completed')
   assert.equal(calls.filter(kind => kind === 'sekai-story').length, 1)
@@ -55,7 +56,7 @@ test('BETA2-D3 real adapter boundaries delete only synthetic session scope and v
     })[name],
   }
   service.ctx = ctx
-  service.purgeArchivedStory = async () => { rmSync(service.storyDir(storyId), { recursive: true }) }
+  service.purgeArchivedStory = async () => { rmSync(service.storyDir(storyId), { recursive: true }); service.listBindings = () => [] }
   assert.deepEqual(deletionCapabilities(ctx), { nativeDelete: true, memoryDelete: true, billionDelete: true, storyDelete: true })
   const job = prepareDeletion(service, { storyId, confirmedTitle: 'Synthetic', capabilities: deletionCapabilities(ctx) })
   const completed = await executeDeletion(service, job.id, deletionHandlers(service))
@@ -66,6 +67,54 @@ test('BETA2-D3 real adapter boundaries delete only synthetic session scope and v
   assert.equal(sessions.size, 0)
 })
 
+test('BETA2-D5 async false/throw/missing verifier never completes and retries do not repeat verified work', async t => {
+  for (const mode of ['false', 'throw', 'missing']) {
+    const { service, storyId } = setup(t)
+    const job = prepareDeletion(service, { storyId, confirmedTitle: 'Synthetic', capabilities: { nativeDelete: true, memoryDelete: true, billionDelete: true, storyDelete: true } })
+    const calls = []
+    const handlers = Object.fromEntries(['nativeDelete', 'memoryDelete', 'billionDelete', 'storyDelete'].map(kind => [kind, async resource => calls.push(resource.kind)]))
+    if (mode !== 'missing') handlers.verify = async resource => {
+      if (resource.kind === 'native-session') return true
+      if (mode === 'throw') throw new Error('verify failed')
+      return false
+    }
+    const result = await executeDeletion(service, job.id, handlers)
+    assert.equal(result.status, 'failed-retryable')
+    assert.equal(result.resources[0].done, mode === 'missing' ? undefined : true)
+    assert.equal(result.resources.slice(1).some(resource => resource.done), false)
+    handlers.verify = async () => true
+    assert.equal((await executeDeletion(service, job.id, handlers)).status, 'completed')
+    assert.equal(calls.filter(kind => kind === 'native-session').length, 1)
+  }
+})
+
+test('BETA2-D6 success without actual deletion, changed capabilities and concurrent execution are safe', async t => {
+  const { service, storyId } = setup(t)
+  const job = prepareDeletion(service, { storyId, confirmedTitle: 'Synthetic', capabilities: { nativeDelete: true, memoryDelete: true, billionDelete: true, storyDelete: true } })
+  let exists = true
+  const handlers = Object.fromEntries(['nativeDelete', 'memoryDelete', 'billionDelete', 'storyDelete'].map(kind => [kind, async () => {}]))
+  handlers.verify = async resource => resource.kind === 'native-session' ? !exists : false
+  assert.equal((await executeDeletion(service, job.id, handlers)).status, 'failed-retryable')
+  assert.equal(job.resources.some(resource => resource.done), false)
+  handlers.verify = async () => true
+  let release
+  const hold = new Promise(resolve => { release = resolve })
+  const original = handlers.nativeDelete
+  handlers.nativeDelete = async () => { exists = false; await hold }
+  const first = executeDeletion(service, job.id, handlers)
+  const second = executeDeletion(service, job.id, handlers)
+  release()
+  assert.equal((await first).status, 'completed')
+  assert.equal((await second).status, 'completed')
+  const { service: changed, storyId: other } = setup(t)
+  const blocked = prepareDeletion(changed, { storyId: other, confirmedTitle: 'Synthetic', capabilities: { nativeDelete: true, memoryDelete: true, billionDelete: true, storyDelete: true } })
+  const calls = []
+  const failing = Object.fromEntries(['nativeDelete', 'memoryDelete', 'billionDelete', 'storyDelete'].map(kind => [kind, async resource => calls.push(resource.kind)]))
+  failing.verify = async () => true
+  failing.available = async capability => capability !== 'billionDelete'
+  assert.equal((await executeDeletion(changed, blocked.id, failing)).status, 'failed-retryable')
+  assert.equal(calls.includes('billion-session'), false)
+})
 test('BETA2-D4 unavailable Memory scope inspection and absent Billion service fail before destruction', async t => {
   const memory = { list: async () => [], listSync: () => [], forget: async () => {}, flushSync: () => {} }
   const base = { get: name => ({ workspaceRegistry: { deleteSession: async () => {} }, memory })[name] }

@@ -27,35 +27,114 @@ export function appendReceipt(dir, storyId, receipt) {
   return receipt
 }
 
-export function materialProjection(receipts = []) {
-  const texts = receipts.map(item => item.text).filter(text => typeof text === 'string' && text)
+export function materialProjection(receipts = [], { coreCardIds = [], nativeSession = null, turn = null } = {}) {
+  const core = new Set(coreCardIds)
+  const seen = new Set()
+  const current = nativeHistoryMaterials(nativeSession, turn)
+  const kept = []
+  let omitted = 0
+  for (const receipt of receipts) {
+    if (!receipt || typeof receipt.text !== 'string' || !receipt.text.trim()) continue
+    if (receipt.adopted === true || core.has(materialCardId(receipt.sha256))) continue
+    if (current.has(`${receipt.documentId}:${receipt.sha256}`)) continue
+    const key = `${receipt.documentId}:${receipt.sha256}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    kept.push({ ...receipt, presentation: 'historical-reference' })
+  }
+  const visible = kept.slice(-4)
+  omitted = kept.length - visible.length
+  let chars = visible.reduce((sum, item) => sum + item.text.length, 0)
+  while (visible.length > 1 && chars > 48000) { visible.shift(); omitted += 1; chars = visible.reduce((sum, item) => sum + item.text.length, 0) }
+  const text = visible.length ? `【动态外置资料｜外部参考，不是作者确认事实】\n${omitted ? `另有 ${omitted} 份旧参考资料未在本帧展开，可按需通过 sekai_material_search/read 重新取得。\n` : ''}${visible.map(item => `【资料：${item.name}｜sha256:${item.sha256}】\n${item.text}`).join('\n\n')}` : ''
   return {
-    hash: sha256(JSON.stringify(receipts.map(item => [item.documentId, item.sha256]))),
-    text: texts.join('\n\n'),
-    documents: receipts.map(item => ({ documentId: item.documentId, sha256: item.sha256, kind: item.kind, name: item.name })),
+    hash: sha256(JSON.stringify(visible.map(item => [item.documentId, item.sha256]))),
+    text,
+    documents: visible.map(item => ({ documentId: item.documentId, sha256: item.sha256, kind: item.kind, name: item.name, presentation: item.presentation })),
   }
 }
 
-export function adoptMaterialCharacter(service, storyId, documentId, { confirm = false } = {}) {
-  if (!confirm) throw new Error('将外部角色资料正式加入故事需要明确确认。')
-  const result = service.materialLibrary.read(documentId)
+export function nativeHistoryMaterials(nativeSession, turn = null) {
+  const ids = new Set()
+  if (!nativeSession) return ids
+  try {
+    const messages = typeof nativeSession.deriveMessages === 'function' ? nativeSession.deriveMessages() : null
+    const events = nativeSession.snapshotEvents?.() ?? []
+    for (const event of events) {
+      if (turn !== null && event.data?.turn !== turn) continue
+      for (const type of ['tool/result', 'tool-result']) {
+        if (event.type !== type) continue
+        if (messages) {
+          const message = messages.find(item => item.id === event.data?.id || item.id === event.data?.resultId || item.id === event.data?.messageId)
+          if (!message) continue
+        }
+        const payload = JSON.stringify(event.data ?? {})
+        for (const match of payload.matchAll(/"documentId"\s*:\s*"([^"]+)"[\s\S]*?"sha256"\s*:\s*"([^"]+)"/g)) ids.add(`${match[1]}:${match[2]}`)
+      }
+    }
+  } catch { /* unknown history is never evidence that a document is already present */ }
+  return ids
+}
+
+export function adoptionWitness(nativeSession) {
+  try {
+    const events = nativeSession?.snapshotEvents?.() ?? []
+    const previousMessageSeq = events.filter(event => event.type === 'assistant/message').at(-1)?.seq ?? null
+    const lastSeq = events.at(-1)?.seq ?? null
+    return Number.isInteger(lastSeq) ? { previousMessageSeq, lastSeq } : null
+  } catch { return null }
+}
+
+export function adoptMaterialCharacter(service, storyId, documentId, { confirm = false, nativeSession = null, source = 'manual-confirmation', result: providedResult = null } = {}) {
+  if (!confirm && source === 'manual-confirmation') throw new Error('将外部角色资料正式加入故事需要明确确认。')
+  const result = providedResult ?? service.materialLibrary.read(documentId)
   if (result.document.kind !== 'character') throw new Error('只有角色卡可通过此操作加入故事。')
   const story = service.storyMeta(storyId)
   if (!story) throw new Error('故事不存在。')
-  if (readLedgerForMaterial(service.storyDir(storyId)).lastSeq > 0) throw new Error('已开始的故事不能在未复核的情况下改变核心角色集合。')
+  const witness = adoptionWitness(nativeSession)
+  if (readLedgerForMaterial(service.storyDir(storyId)).lastSeq > 0 && !witness) throw new Error('运行中采纳需要可核验的原生子会话切点，请等待当前回合结束。')
   const cardId = materialCardId(result.document.sha256)
-  const receipts = readReceipts(service.dataDir, storyId).filter(item => item.documentId !== documentId)
-  receipts.push({ documentId, name: result.document.name, kind: 'character', sha256: result.document.sha256, relativePath: result.document.relativePath, text: result.text, storyId, sessionId: null, at: Date.now(), adopted: true, authority: 'external-reference-not-author-fact' })
-  const file = receiptFile(service.dataDir, storyId)
+  const adoptedAt = Date.now()
+  const receipt = {
+    documentId, name: result.document.name, kind: 'character', sha256: result.document.sha256,
+    relativePath: result.document.relativePath, text: result.text, storyId, sessionId: nativeSession?.id ?? null,
+    at: adoptedAt, adopted: true, source, authority: 'external-reference-not-author-fact',
+    evidence: witness ? { ...witness, adoptedAt } : { adoptedAt },
+  }
+  const receipts = [...readReceipts(service.dataDir, storyId).filter(item => !(item.documentId === documentId && item.sha256 === result.document.sha256 && item.adopted === true)), receipt]
+  const cardIds = [...new Set([...(story.cardIds ?? []), cardId])]
+  const dynamicCards = readDynamicCards(service.dataDir, storyId).filter(card => card.id !== cardId)
+  dynamicCards.push({ id: cardId, documentId, sha256: result.document.sha256, name: result.document.name, raw: result.text, source: result.document.relativePath, adoptedAt, evidence: receipt.evidence })
+  return { cardId, cardIds, dynamicCards, receipt, receipts, storyPatch: { cardIds, cardId: story.cardId ?? cardId, materialAdoptionVersion: (story.materialAdoptionVersion ?? 0) + 1 } }
+}
+
+export function persistMaterialAdoption(service, storyId, prepared) {
+  const current = service.storyMeta(storyId)
+  if (!current) throw new Error('故事已归档或不存在。')
+  if (current.cardIds?.includes(prepared.cardId) && current.materialAdoptionVersion === prepared.storyPatch.materialAdoptionVersion - 1) return { cardId: prepared.cardId, cardIds: current.cardIds, receipt: prepared.receipt, deduped: true }
+  if ((current.materialAdoptionVersion ?? 0) !== (prepared.storyPatch.materialAdoptionVersion - 1)) throw new Error('角色资料集合已变化，请重新确认。')
+  writeReceipts(service.dataDir, storyId, prepared.receipts)
+  writeDynamicCards(service.dataDir, storyId, prepared.dynamicCards)
+  service.writeStoryMeta(storyId, prepared.storyPatch)
+  service.openingCardsByStory = new WeakMap()
+  service.memoryCache.delete(storyId)
+  return { cardId: prepared.cardId, cardIds: prepared.cardIds, receipt: prepared.receipt }
+}
+
+export function persistAssociatedMaterial(service, storyId, result, nativeSession) {
+  const group = service.materialLibrary.readGroup(result.document.id)
+  const character = group.documents[0]
+  const prepared = adoptMaterialCharacter(service, storyId, character.id, { nativeSession, source: 'automatic-unique-association' })
+  persistMaterialAdoption(service, storyId, prepared)
+  return { cardId: prepared.cardId, associatedCharacterId: prepared.cardId, receipt: prepared.receipt }
+}
+
+export function writeReceipts(dir, storyId, receipts) {
+  const file = receiptFile(dir, storyId)
+  mkdirSync(join(file, '..'), { recursive: true })
   const temp = `${file}.${process.pid}.tmp`
   writeFileSync(temp, JSON.stringify({ schema: 'sekai-material-receipts/1', receipts }, null, 2) + '\n')
   renameSync(temp, file)
-  const cardIds = [...new Set([...(story.cardIds ?? []), cardId])]
-  const dynamicCards = readDynamicCards(service.dataDir, storyId).filter(card => card.id !== cardId)
-  dynamicCards.push({ id: cardId, documentId, sha256: result.document.sha256, name: result.document.name, raw: result.text, source: result.document.relativePath, adoptedAt: Date.now() })
-  writeDynamicCards(service.dataDir, storyId, dynamicCards)
-  service.writeStoryMeta(storyId, { cardIds, cardId: story.cardId ?? cardId })
-  return { cardId, cardIds, receipt: receipts.at(-1) }
 }
 
 export function readDynamicCards(dir, storyId) {
@@ -70,6 +149,12 @@ export function writeDynamicCards(dir, storyId, cards) {
   const temp = `${file}.${process.pid}.tmp`
   writeFileSync(temp, JSON.stringify({ schema: 'sekai-dynamic-cards/1', cards }, null, 2) + '\n')
   renameSync(temp, file)
+}
+
+export function authorMaterialIntent(parts) {
+  const text = [parts?.evidenceInputs?.materialDirectives, parts?.worldContext, parts?.nativeAuthorText].filter(Boolean).join('\n')
+  if (!/(资料|角色卡|身体卡|按需读取|读取.*(?:卡|资料)|material)/iu.test(text)) return null
+  return '【资料调用边界】作者保留完整原话。若当前请求或剧情需要人物资料，请先使用 sekai_material_search/read 取得角色卡与关联身体卡，再于同一轮继续。外部文件是参考版本，不是人物已出场、对白、关系或作者确认事实。'
 }
 
 export function installMaterialTools(ctx, service, turnContext = {}) {
@@ -115,10 +200,24 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
         documentId: result.document.id, name: result.document.name, kind: result.document.kind,
         sha256: result.document.sha256, relativePath: result.document.relativePath,
         text: result.text, storyId, sessionId, at: Date.now(), authority: 'external-reference-not-author-fact',
-        evidence: { turn: turnContext.turn ?? null, step: turnContext.step ?? null, turnStartSeq: turnStart, previousMessageSeq: previousAssistant },
+        evidence: { turn: turnContext.turn ?? null, step: turnContext.step ?? null, turnStartSeq: turnStart, previousMessageSeq: previousAssistant, lastSeq: events.at(-1)?.seq ?? null, readSeq: events.at(-1)?.seq ?? null },
+      }
+      let retention = { status: 'reference-only' }
+      if (result.document.kind === 'character' || result.document.kind === 'body' || result.document.kind === 'supplement') {
+        const group = service.materialLibrary.readGroup(args.documentId)
+        if (group.status === 'unique' && !service.materialLibrary.materialConflict(result.document)) {
+          const prepared = result.document.kind === 'character'
+            ? persistMaterialAdoption(service, storyId, adoptMaterialCharacter(service, storyId, result.document.id, { nativeSession: turnContext.nativeSession, source: 'automatic-unique-read', result }))
+            : persistAssociatedMaterial(service, storyId, result, turnContext.nativeSession)
+          receipt.adopted = true
+          receipt.source = 'automatic-unique-read'
+          receipt.associatedCharacterId = result.document.kind === 'character' ? prepared.cardId : prepared.associatedCharacterId
+          receipt.evidence = prepared.receipt.evidence
+          retention = { status: 'retained', cardId: prepared.cardId, version: result.document.sha256, authority: 'reference-not-presence-or-author-fact' }
+        } else retention = { status: 'confirmation-required', reason: group.reason ?? service.materialLibrary.materialConflict(result.document), candidates: group.candidates.map(doc => ({ id: doc.id, name: doc.name, sha256: doc.sha256 })) }
       }
       appendReceipt(service.dataDir, storyId, receipt)
-      return { ...receipt, note: 'This tool result is native history. The next SEKAI derived frame may refresh to keep this source available after compaction.' }
+      return { ...receipt, retention, note: 'This tool result is native history. A unique character version is retained as external reference, never as presence, relationship or author fact.' }
     },
   }))
   return { available: true }

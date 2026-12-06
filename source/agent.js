@@ -64,6 +64,7 @@ export function apply(ctx) {
           nativeSession,
           deferEvidence: ctx.roleplayLab.contextLifecycleEnabled(),
           query: claimedAuthor.get(nativeSession)?.text,
+          nativeSession, turn: claimedAuthor.get(nativeSession)?.turn ?? null,
         })
       }
     } catch (error) {
