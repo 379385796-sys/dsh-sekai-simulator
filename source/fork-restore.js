@@ -1,5 +1,6 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { readDynamicCards, readReceipts } from './material-tools.js'
 import { readLedger } from './store.js'
@@ -61,6 +62,7 @@ function receiptCutoff(receipt, prefixLedger, parentSessionId) {
   const last = prefixLedger.filter(event => cutoffFor(event, parentSessionId) !== null).at(-1)
   const next = prefixLedger.filter(event => cutoffFor(event, parentSessionId) !== null).at(-2)
   if (receipt.adopted === true) {
+    if (receipt.kind === 'body' || receipt.kind === 'supplement') return true
     const boundary = receipt.evidence?.lastSeq
     if (Number.isInteger(boundary)) {
       const cutoff = Number(prefixLedger.at(-1)?.evidence?.turnSeq)
@@ -121,7 +123,14 @@ export function inspectOfficialFork(service, input = {}) {
   if (missing.length && input.confirmMissing === true) {
     if (input.confirmedStateText !== true || typeof input.stateText !== 'string' || !input.stateText.trim() || input.sceneConfirmed !== true || !input.scene || typeof input.scene !== 'object' || Array.isArray(input.scene)) throw new Error('缺少历史快照时，必须提供并分别确认历史 State 与 Scene，不能创建空白状态继续。')
   }
-  return { status: 'ready', parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotStory, ledger: ledgerRead.events }
+  let scopedCardIds = null
+  if (snapshotStory && Array.isArray(snapshotStory.cardIds)) {
+    const dynamicIds = new Set(readDynamicCards(service.dataDir, parentStory.id).map(card => card.id))
+    const snapshotReceipts = json(join(snapshot, 'material-receipts.json'), { receipts: [] }).receipts
+    const historicalHashes = new Set(snapshotReceipts.filter(receipt => receipt.adopted).map(receipt => receipt.sha256))
+    scopedCardIds = new Set(snapshotStory.cardIds.filter(id => !dynamicIds.has(id) || readDynamicCards(service.dataDir, parentStory.id).some(card => card.id === id && historicalHashes.has(card.sha256))))
+  }
+  return { status: 'ready', parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotStory, scopedCardIds, ledger: ledgerRead.events }
 }
 
 export async function restoreOfficialFork(service, input = {}) {
@@ -141,11 +150,15 @@ export async function restoreOfficialFork(service, input = {}) {
   const prefixProposals = filterProposals(jsonlFile(join(parentDir, 'proposals.jsonl')), prefixLedger, parentSessionId)
   const prefixReceipts = readReceipts(service.dataDir, parentStory.id).filter(receipt => receiptCutoff(receipt, prefixLedger, parentSessionId))
   const adoptedHashes = new Set(prefixReceipts.filter(receipt => receipt.adopted).map(receipt => receipt.sha256))
-  const prefixCards = readDynamicCards(service.dataDir, parentStory.id).filter(card => adoptedHashes.has(card.sha256))
+  const historicalReceipts = snapshot ? (json(join(snapshot, 'material-receipts.json'), { receipts: [] }).receipts ?? []) : []
+  const historicalHashes = new Set(historicalReceipts.filter(receipt => receipt.adopted).map(receipt => receipt.sha256))
+  const historicalCardIds = new Set(snapshotStory?.cardIds ?? [])
+  const prefixCards = readDynamicCards(service.dataDir, parentStory.id).filter(card => adoptedHashes.has(card.sha256) || historicalCardIds.has(card.id) && historicalHashes.has(card.sha256))
   const now = Date.now()
   const story = {
-    ...parentStory, id: storyId, title: `${parentStory.title} · 分支`,
-    cardIds: prefixCards.map(card => card.id),
+    ...(snapshotStory ?? {}), id: storyId, title: `${parentStory.title} · 分支`,
+    mode: snapshotStory?.mode ?? parentStory.mode,
+    cardIds: snapshotStory?.cardIds ?? prefixCards.map(card => card.id),
     branchOf: parentStory.id, nativeForkOf: parentStory.id,
     nativeForkParentSessionId: parentSessionId, nativeForkChildSessionId: childSessionId,
     nativeFork: {
@@ -176,23 +189,41 @@ export async function restoreOfficialFork(service, input = {}) {
     if (snapshot) {
       const snapshotStory = json(join(snapshot, 'story.json'))
       if (!snapshotStory) throw new Error('历史快照元数据不可读。')
-      story.cardIds = snapshotStory.cardIds ?? []
-      story.cardId = snapshotStory.cardId ?? story.cardIds[0] ?? null
-      story.viewpointCardId = snapshotStory.viewpointCardId ?? null
-      story.playerCardId = snapshotStory.playerCardId ?? null
+      const allowed = new Set([...(snapshotStory.cardIds ?? []).filter(id => !inspected.scopedCardIds?.size || inspected.scopedCardIds.has(id)), ...prefixCards.map(card => card.id)])
+      story.cardIds = [...allowed]
+      story.cardId = allowed.has(snapshotStory.cardId) ? snapshotStory.cardId : story.cardIds[0] ?? null
+      story.viewpointCardId = allowed.has(snapshotStory.viewpointCardId) ? snapshotStory.viewpointCardId : null
+      story.playerCardId = allowed.has(snapshotStory.playerCardId) ? snapshotStory.playerCardId : null
       if (lstatSync(snapshot).isSymbolicLink()) throw new Error('历史快照是符号链接，拒绝复制。')
       for (const file of CARRY) if (existsSync(join(snapshot, file))) cpSync(join(snapshot, file), join(temp, file))
     } else {
-      for (const file of ['world.json', 'prologue.md', 'opening-materials.json']) if (existsSync(join(parentDir, file))) cpSync(join(parentDir, file), join(temp, file))
+      if (input.confirmedOpeningMaterials === true && input.openingMaterials && typeof input.openingMaterials === 'object' && !Array.isArray(input.openingMaterials)) {
+        const sealed = JSON.stringify(input.openingMaterials)
+        write(join(temp, 'opening-materials.json'), sealed)
+        story.openingHash = createHash('sha256').update(sealed).digest('hex')
+      } else {
+        story.cardIds = prefixCards.map(card => card.id)
+        story.cardId = prefixCards[0]?.id ?? null
+        story.viewpointCardId = null
+        story.playerCardId = null
+        story.openingHash = undefined
+        story.authorControl = { aliases: ['你', '我'], provenance: 'historical-opening-unavailable' }
+      }
+      for (const file of ['world.json', 'prologue.md']) {
+        const confirmed = file === 'world.json' ? input.confirmedWorld === true && input.world && typeof input.world === 'object' && !Array.isArray(input.world) : input.confirmedPrologue === true && typeof input.prologueText === 'string'
+        if (confirmed) write(join(temp, file), file === 'world.json' ? input.world : input.prologueText)
+      }
       write(join(temp, 'state.md'), String(input.stateText))
       write(join(temp, 'scene.json'), input.scene ?? { time: '', location: '', light: '', sound: '', present: [] })
+      marker.unavailableHistory = ['world.json', 'prologue.md', 'opening-materials.json'].filter(file => !existsSync(join(temp, file)))
     }
     for (const file of ['state.md', 'scene.json', 'world.json', 'prologue.md', 'opening-materials.json']) {
       if (existsSync(join(temp, file)) && lstatSync(join(temp, file)).isSymbolicLink()) throw new Error('快照含符号链接，拒绝恢复。')
     }
     writeJsonl(join(temp, 'ledger.jsonl'), prefixLedger)
     writeJsonl(join(temp, 'proposals.jsonl'), prefixProposals)
-    write(join(temp, 'material-receipts.json'), { schema: 'sekai-material-receipts/1', receipts: prefixReceipts })
+    const receiptMap = new Map([...prefixReceipts, ...historicalReceipts.filter(receipt => receiptCutoff(receipt, prefixLedger, parentSessionId))].map(receipt => [`${receipt.documentId}:${receipt.sha256}`, receipt]))
+    write(join(temp, 'material-receipts.json'), { schema: 'sekai-material-receipts/1', receipts: [...receiptMap.values()] })
     write(join(temp, 'dynamic-cards.json'), { schema: 'sekai-dynamic-cards/1', cards: prefixCards })
     write(join(temp, 'story.json'), story)
     write(join(temp, 'fork-restore.json'), marker)

@@ -12,36 +12,50 @@ const read = dir => {
 const write = (dir, jobs) => {
   mkdirSync(dir, { recursive: true })
   const temp = `${file(dir)}.${process.pid}.${randomUUID()}.tmp`
-  writeFileSync(temp, JSON.stringify({ schema: 'sekai-deletion-jobs/1', jobs }, null, 2) + '\n')
+  writeFileSync(temp, JSON.stringify({ schema: 'sekai-deletion-jobs/2', jobs }, null, 2) + '\n')
   renameSync(temp, file(dir))
 }
 const running = new WeakMap()
+const readJsonSafe = path => { try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null } }
 
 export function deletionJobs(service) { return read(service.dataDir) }
 
+/** Only the target story and its explicitly selected native sessions. Never other plugins. */
 export function prepareDeletion(service, input = {}) {
   const storyId = String(input.storyId ?? '')
+  if (input.mode !== 'story-and-native') throw new Error('删除范围必须为 SEKAI 故事及明确选择的原生对话。')
   const story = service.storyMeta(storyId) ?? readJsonSafe(join(service.storyDir(storyId), 'story.json'))
-  if (!story?.deletedAt) throw new Error('彻底删除前必须先归档故事。')
+  if (!story?.deletedAt) throw new Error('删除前必须先归档故事。')
   if (story.title !== input.confirmedTitle) throw new Error('故事名称确认不一致。')
-  const sessionIds = service.listBindings().filter(binding => binding.storyId === storyId).map(binding => binding.sessionId)
+  const existing = read(service.dataDir).find(item => item.storyId === storyId && item.mode === input.mode && ['prepared', 'failed-retryable', 'blocked-capabilities'].includes(item.status))
+  if (existing) {
+    if (existing.status === 'blocked-capabilities' && existing.resources.every(resource => (input.capabilities ?? {})[resource.capability] === true)) {
+      existing.status = 'prepared'; existing.missing = []; existing.updatedAt = Date.now()
+      const jobs = read(service.dataDir).map(job => job.id === existing.id ? existing : job)
+      write(service.dataDir, jobs)
+    }
+    return { ...existing, reused: true }
+  }
+  const sessionIds = [...new Set([
+    ...service.listBindings().filter(binding => binding.storyId === storyId).map(binding => binding.sessionId),
+    ...(service.pendingBindings?.get?.(storyId) ? [service.pendingBindings.get(storyId)] : []),
+  ])]
   const children = service.listStories(true).filter(story => story.branchOf === storyId).map(story => story.id)
   if (children.length) throw new Error('存在独立子分支，不能随父故事级联删除。')
   const capabilities = input.capabilities ?? {}
   const resources = [
     ...sessionIds.map(sessionId => ({ kind: 'native-session', id: sessionId, capability: 'nativeDelete' })),
-    ...sessionIds.map(sessionId => ({ kind: 'memory-session-scope', id: sessionId, capability: 'memoryDelete' })),
-    ...sessionIds.map(sessionId => ({ kind: 'billion-session', id: sessionId, capability: 'billionDelete' })),
     { kind: 'sekai-story', id: storyId, capability: 'storyDelete' },
   ]
   const missing = resources.filter(resource => capabilities[resource.capability] !== true)
   const job = {
     id: `delete-${randomUUID()}`, storyId, confirmedTitle: story.title, sessionIds, status: missing.length ? 'blocked-capabilities' : 'prepared',
-    mode: 'full', resources, missing, createdAt: Date.now(), updatedAt: Date.now(), attempts: 0,
-    note: missing.length ? 'No destructive step has run. Install or authorize the missing formal capabilities, then retry.' : 'All required formal capabilities were confirmed before deletion.',
+    mode: input.mode, resources, missing, createdAt: Date.now(), updatedAt: Date.now(), attempts: 0,
+    scope: 'Only this SEKAI story and the listed native sessions. Never external plugin data or user source materials.',
+    note: missing.length ? 'No destructive step has run. The formal native-session deletion capability is unavailable.' : 'The native-session deletion capability was confirmed before deletion.',
   }
-  const jobs = read(service.dataDir).filter(item => item.storyId !== storyId || item.status === 'completed')
-  jobs.push(job); write(service.dataDir, jobs)
+  const jobs = [...read(service.dataDir), job]
+  write(service.dataDir, jobs)
   return job
 }
 
@@ -61,7 +75,7 @@ async function executeLocked(service, jobId, handlers) {
   if (!job) throw new Error('删除任务不存在。')
   if (job.status === 'blocked-capabilities') return job
   if (job.status === 'completed') return job
-  if (job.mode !== 'full' || job.confirmedTitle !== readJsonSafe(join(service.storyDir(job.storyId), 'story.json'))?.title) throw new Error('故事已变化，请重新核对后再删除。')
+  if (job.mode !== 'story-and-native' || job.confirmedTitle !== readJsonSafe(join(service.storyDir(job.storyId), 'story.json'))?.title) throw new Error('故事已变化，请重新核对后再删除。')
   job.attempts += 1
   try {
     for (const resource of job.resources) {
@@ -84,8 +98,4 @@ async function executeLocked(service, jobId, handlers) {
     write(service.dataDir, jobs)
     return job
   }
-}
-
-function readJsonSafe(path) {
-  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
 }

@@ -9,10 +9,10 @@
 
 - `deploy-production-rules.mjs` / `index.js`：首启规则缺失诊断；显式部署到不存在或空目录；完整性校验后重载。非空目录、链接和未知规则不覆盖。
 - `opening-materials.js` / `client.js`：单界面分区与综合 Prompt、原生图片内容块、预览/排序/移除、Placeholder 和 reduced-motion。图片真实 Provider 效果留待第三阶段。
-- `material-library.js` / `material-tools.js` / `agent.js`：持久授权目录、受限检索/读取、同回合工具注册、版本回执与派生帧 revision。身份和版本唯一时自动保存核心参考资料；歧义、权限或作者控制权问题才手动纠正。读取不等于人物出场或作者确认事实。
+- `material-library.js` / `material-tools.js` / `agent.js`：持久授权目录、受限检索/读取、同回合工具注册、版本回执与派生帧 revision。身份和版本唯一时自动保存核心参考资料；关联角色/身体/补充正文实际读取并持续装配。读取不等于人物出场或作者确认事实。
 - `memory-visibility.js`：pure 无固定视角使用第三人称公共连续历史；秘密与角色受限信息继续 fail-closed。formal 作者角色与视角保持独立。
 - `fork-restore.js` / `native-fork.js` / `session-send-boundary.js`：官方 UI Fork 精确前缀、助手 `messageSeq` 见证、生成前 State/Scene 快照、账本/资料切点隔离、恢复完成后绑定。缺少证据必须确认，不能用父故事最新状态冒充切点。
-- `deletion.js` / `deletion-adapters.js`：保留“仅删 SEKAI 资料”，新增两阶段彻底删除任务。只调用公开 `workspaceRegistry.deleteSession`、Memory 和可选 Billion 能力；缺任一必要能力则在破坏前停止。不得直接改外部插件数据库或文件。
+- `deletion.js` / `deletion-adapters.js`：保留“仅删 SEKAI 资料”，另有“删除 SEKAI 故事及明确选择的原生对话”。仅调用公开 `workspaceRegistry.deleteSession`，逐项强制核验；不主动处理外部 Memory/Billion 或用户源资料。
 
 ## 2. 明确不做
 
@@ -27,9 +27,9 @@
 - 合成服务/假模型接口验证不证明真实官方 UI 已点击通过，也不证明真实视觉模型已理解图片。
 - 第三阶段须执行 formal 父线 18 + formal 官方分支 12 + pure 独立故事 10 共 40 个作者驱动剧情回合；底层工具、标题、压缩和重试另计。
 
-## 4. 删除限制
+## 4. 删除边界
 
-archive-manager 1.4.1 提供公开会话删除能力。Memory 会话作用域可逐条删除并复核，但归档作用域的公开枚举/删除能力不确定时必须停止。所查 Billion Context 0.1.218 未向 SEKAI 暴露稳定 Cordis 删除服务，因此默认彻底删除会 `blocked-capabilities`，保留“仅删 SEKAI 资料”作为明确不同的操作。只有合成数据可进入实际删除测试。
+只负责 SEKAI 数据与用户明确选择的对应原生会话。archive-manager 正式 `deleteSession` 不可用时阻断故事＋原生会话任务；“仅删 SEKAI 资料”仍独立可用。其他插件数据由其自身生命周期负责，不得主动删除；授权目录、原始卡片、图片、公共规则、其他故事和独立分支必须保留。退休身份墓碑不是活跃绑定，核验允许保留。只有合成数据可进入实际删除测试。
 
 ## 5. 安装与回退
 

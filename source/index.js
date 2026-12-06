@@ -44,7 +44,8 @@ import { buildSettlementPrompt, parseSettlementReply } from './settlement.js'
 import { OPENING_FILE, OPENING_TEXT_LIMIT, journeyUserMessage, materialCardId, normalizeOpening } from './opening-materials.js'
 import { deploy as deployRulesTo } from './deploy-production-rules.mjs'
 import { MaterialLibrary } from './material-library.js'
-import { installMaterialTools as installMaterialToolsInAgent, adoptMaterialCharacter, persistMaterialAdoption, materialProjection, readDynamicCards, readReceipts, authorMaterialIntent } from './material-tools.js'
+import { installMaterialTools as installMaterialToolsInAgent, adoptMaterialCharacter, persistMaterialAdoption, materialProjection, nativeHistoryMaterials, readDynamicCards, readReceipts, authorMaterialIntent } from './material-tools.js'
+
 import { AssetStore, assetHeader, loadAsset, loadImageAsset, verifyAsset } from './assets.js'
 import { MEMORY_BUDGET_CHARS, MEMORY_LIMIT, MEMORY_SELECTION_VERSION, MemoryIndex, buildMemoryIndex, formatMemoryFrame, selectMemory } from './memory.js'
 import { buildCognitionView } from './cognition.js'
@@ -4678,8 +4679,15 @@ export class RoleplayLabService extends Service {
       : cardIds
     const materials = this.storyMaterials(story)
     const scopedCards = this.storyCards(story, materials)
-    const cards = orderedCardIds.map(id => scopedCards.get(id)).filter(Boolean)
-    if (materials && cards.length !== orderedCardIds.length) throw new Error('故事引用快照缺少已绑定角色。')
+    const allCards = orderedCardIds.map(id => scopedCards.get(id)).filter(Boolean)
+    if (materials && allCards.length !== orderedCardIds.length) throw new Error('故事引用快照缺少已绑定角色。')
+    const dynamicCardById = new Map(readDynamicCards(this.dataDir, storyId).map(card => [card.id, card]))
+    const currentMaterialIds = nativeHistoryMaterials(nativeSession, turn)
+    const currentCardIds = new Set(orderedCardIds.filter(id => {
+      const card = dynamicCardById.get(id)
+      return card && currentMaterialIds.has(`${card.documentId}:${card.sha256}`)
+    }))
+    const cards = allCards.filter(card => !currentCardIds.has(card.id))
     let cardText = cards.map(card => `${cardHeader(card)}\n${card.raw}`).join('\n\n')
     const rules = this.rulesForMode(story.mode ?? 'formal')
     const stateText = `${stateHeader(story, bundle.state)}\n${bundle.state.raw}`
@@ -4744,7 +4752,7 @@ export class RoleplayLabService extends Service {
       ? (Array.isArray(bundle.scene?.present) ? bundle.scene.present : [])
       : cards.map(card => card.name)
     const standingView = buildStandingView({
-      cards: cards.map(card => ({ id: card.id, name: card.name, raw: card.raw })),
+      cards: allCards.filter(card => !currentCardIds.has(card.id)).map(card => ({ id: card.id, name: card.name, raw: card.raw })),
       present: standingNames,
       budgetChars: STANDING_BUDGET_CHARS,
       excludeIds: story.playerCardId ? [story.playerCardId] : [],
@@ -4759,6 +4767,17 @@ export class RoleplayLabService extends Service {
         const role = scopedCards.get(materialCardId(file.role))?.name
         return '【故事引用：' + (file.kind === 'body' ? '身体卡' : '补充资料') + '｜' + role + '｜sha256:' + file.sha256 + '】\n' + file.normalizedText
       }) ?? []
+    const bodyHashes = new Set([
+      ...(materials?.files ?? []).filter(file => ['body', 'supplement'].includes(file.kind)).map(file => file.sha256),
+      ...bodyCards.meta.statuses.filter(item => item.included).map(item => item.sha256),
+      ...currentMaterialIds,
+    ])
+    const dynamicBodyExtras = readReceipts(this.dataDir, storyId)
+      .filter(file => file.adopted === true && ['body', 'supplement'].includes(file.kind) && orderedCardIds.includes(file.associatedCharacterId) && !bodyHashes.has(file.sha256) && !currentMaterialIds.has(`${file.documentId}:${file.sha256}`))
+      .map(file => {
+        const role = scopedCards.get(file.associatedCharacterId)?.name ?? file.associatedCharacterId
+        return '【故事引用：' + (file.kind === 'body' ? '身体卡' : '补充资料') + '｜' + role + '｜sha256:' + file.sha256 + '】\n' + file.text
+      })
     const texture = this.texturePart(story)
     // M9：先按稳定地点 ID 把当前地点映射回**场景设计资料键**，再取资料。
     // `sceneDesignParts()` 只按 `scene.location` 精确匹配（作者改名后旧资料会失联），
@@ -4834,7 +4853,7 @@ export class RoleplayLabService extends Service {
       prologue,
       standing,
       cognition,
-      bodyCards: [bodyCards.text, ...pinnedExtras].filter(Boolean).join('\n\n'),
+      bodyCards: [bodyCards.text, ...pinnedExtras, ...dynamicBodyExtras].filter(Boolean).join('\n\n'),
       worldContext,
       materialContext: dynamicSupplements,
       sceneDesign: sceneDesign.text,
@@ -4906,7 +4925,7 @@ export class RoleplayLabService extends Service {
         standingDisplayed: standingView.displayedCardIds,
         standingExcluded: standingView.excluded,
         cognitionDisplay: { displayed: cognitionView.displayed, excluded: cognitionView.excluded, conflicts: cognitionView.conflicts, diagnostics: cognitionView.diagnostics },
-        bodyCardChars: [bodyCards.text, ...pinnedExtras].filter(Boolean).join('\n\n').length,
+        bodyCardChars: [bodyCards.text, ...pinnedExtras, ...dynamicBodyExtras].filter(Boolean).join('\n\n').length,
         bodyCardIds: bodyCards.meta.ids,
         bodyCardStatuses: bodyCards.meta.statuses,
         bodyCardBudget: bodyCards.meta.budgetChars,
@@ -5181,7 +5200,7 @@ async function route(req, res, service) {
 
   if (path === '/deletion-jobs' && method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-    if (body.confirm !== true || body.mode !== 'full') throw new Error('彻底删除需要单独明确确认。')
+    if (body.confirm !== true || body.mode !== 'story-and-native') throw new Error('删除 SEKAI 故事及其原生对话需要单独明确确认。')
     sendJson(res, 200, prepareDeletion(service, { ...body, capabilities: deletionCapabilities(service.ctx) }))
     return
   }

@@ -19,6 +19,8 @@ export function readReceipts(dir, storyId) {
 export function appendReceipt(dir, storyId, receipt) {
   const file = receiptFile(dir, storyId)
   mkdirSync(join(file, '..'), { recursive: true })
+  const existing = readReceipts(dir, storyId).find(item => item.documentId === receipt.documentId && item.sha256 === receipt.sha256 && item.adopted === true)
+  if (existing && receipt.adopted === true) receipt = { ...receipt, evidence: existing.evidence ?? receipt.evidence, at: existing.at ?? receipt.at }
   const receipts = readReceipts(dir, storyId).filter(item => !(item.documentId === receipt.documentId && item.sha256 === receipt.sha256))
   receipts.push(receipt)
   const temp = `${file}.${process.pid}.tmp`
@@ -36,6 +38,7 @@ export function materialProjection(receipts = [], { coreCardIds = [], nativeSess
   for (const receipt of receipts) {
     if (!receipt || typeof receipt.text !== 'string' || !receipt.text.trim()) continue
     if (receipt.adopted === true || core.has(materialCardId(receipt.sha256))) continue
+    if (receipt.associatedCharacterId && ['body', 'supplement'].includes(receipt.kind)) continue
     if (current.has(`${receipt.documentId}:${receipt.sha256}`)) continue
     const key = `${receipt.documentId}:${receipt.sha256}`
     if (seen.has(key)) continue
@@ -58,19 +61,13 @@ export function nativeHistoryMaterials(nativeSession, turn = null) {
   const ids = new Set()
   if (!nativeSession) return ids
   try {
-    const messages = typeof nativeSession.deriveMessages === 'function' ? nativeSession.deriveMessages() : null
-    const events = nativeSession.snapshotEvents?.() ?? []
-    for (const event of events) {
-      if (turn !== null && event.data?.turn !== turn) continue
-      for (const type of ['tool/result', 'tool-result']) {
-        if (event.type !== type) continue
-        if (messages) {
-          const message = messages.find(item => item.id === event.data?.id || item.id === event.data?.resultId || item.id === event.data?.messageId)
-          if (!message) continue
-        }
-        const payload = JSON.stringify(event.data ?? {})
-        for (const match of payload.matchAll(/"documentId"\s*:\s*"([^"]+)"[\s\S]*?"sha256"\s*:\s*"([^"]+)"/g)) ids.add(`${match[1]}:${match[2]}`)
-      }
+    if (typeof nativeSession.deriveMessages !== 'function') return ids
+    const messages = nativeSession.deriveMessages()
+    if (!Array.isArray(messages)) return ids
+    for (const message of messages) {
+      if (message?.role !== 'tool') continue
+      const payload = typeof message.content === 'string' ? message.content : Array.isArray(message.content) ? message.content.map(block => typeof block?.text === 'string' ? block.text : '').join('\n') : ''
+      for (const match of payload.matchAll(/"documentId"\s*:\s*"([^"]+)"[\s\S]*?"sha256"\s*:\s*"([^"]+)"/g)) ids.add(`${match[1]}:${match[2]}`)
     }
   } catch { /* unknown history is never evidence that a document is already present */ }
   return ids
@@ -101,10 +98,12 @@ export function adoptMaterialCharacter(service, storyId, documentId, { confirm =
     at: adoptedAt, adopted: true, source, authority: 'external-reference-not-author-fact',
     evidence: witness ? { ...witness, adoptedAt } : { adoptedAt },
   }
-  const receipts = [...readReceipts(service.dataDir, storyId).filter(item => !(item.documentId === documentId && item.sha256 === result.document.sha256 && item.adopted === true)), receipt]
+  const previous = readReceipts(service.dataDir, storyId).find(item => item.documentId === documentId && item.sha256 === result.document.sha256 && item.adopted === true)
+  if (previous?.evidence) receipt.evidence = previous.evidence
+  const receipts = [...readReceipts(service.dataDir, storyId).filter(item => !(item.documentId === documentId && item.sha256 === result.document.sha256)), receipt]
   const cardIds = [...new Set([...(story.cardIds ?? []), cardId])]
   const dynamicCards = readDynamicCards(service.dataDir, storyId).filter(card => card.id !== cardId)
-  dynamicCards.push({ id: cardId, documentId, sha256: result.document.sha256, name: result.document.name, raw: result.text, source: result.document.relativePath, adoptedAt, evidence: receipt.evidence })
+  dynamicCards.push({ id: cardId, documentId, sha256: result.document.sha256, name: result.document.name, raw: result.text, source: result.document.relativePath, adoptedAt: previous?.at ?? adoptedAt, evidence: receipt.evidence })
   return { cardId, cardIds, dynamicCards, receipt, receipts, storyPatch: { cardIds, cardId: story.cardId ?? cardId, materialAdoptionVersion: (story.materialAdoptionVersion ?? 0) + 1 } }
 }
 
@@ -119,14 +118,6 @@ export function persistMaterialAdoption(service, storyId, prepared) {
   service.openingCardsByStory = new WeakMap()
   service.memoryCache.delete(storyId)
   return { cardId: prepared.cardId, cardIds: prepared.cardIds, receipt: prepared.receipt }
-}
-
-export function persistAssociatedMaterial(service, storyId, result, nativeSession) {
-  const group = service.materialLibrary.readGroup(result.document.id)
-  const character = group.documents[0]
-  const prepared = adoptMaterialCharacter(service, storyId, character.id, { nativeSession, source: 'automatic-unique-association' })
-  persistMaterialAdoption(service, storyId, prepared)
-  return { cardId: prepared.cardId, associatedCharacterId: prepared.cardId, receipt: prepared.receipt }
 }
 
 export function writeReceipts(dir, storyId, receipts) {
@@ -184,7 +175,7 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
   }))
   ctx.tools.register(defineTool({
     name: 'sekai_material_read',
-    description: 'Read an authorized SEKAI document by documentId. The text is an external reference, never automatically an author-confirmed story fact or a formal rule.',
+    description: 'Read an authorized document by documentId. Character/body/supplement reads also read and persist all uniquely associated character, body and supplement texts for this story. References never assert presence, relationships or author facts.',
     parameters: {
       documentId: { type: 'string', required: true },
       expectedSha256: { type: 'string', description: 'Optional version returned by search.' },
@@ -203,21 +194,39 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
         evidence: { turn: turnContext.turn ?? null, step: turnContext.step ?? null, turnStartSeq: turnStart, previousMessageSeq: previousAssistant, lastSeq: events.at(-1)?.seq ?? null, readSeq: events.at(-1)?.seq ?? null },
       }
       let retention = { status: 'reference-only' }
-      if (result.document.kind === 'character' || result.document.kind === 'body' || result.document.kind === 'supplement') {
-        const group = service.materialLibrary.readGroup(args.documentId)
-        if (group.status === 'unique' && !service.materialLibrary.materialConflict(result.document)) {
-          const prepared = result.document.kind === 'character'
-            ? persistMaterialAdoption(service, storyId, adoptMaterialCharacter(service, storyId, result.document.id, { nativeSession: turnContext.nativeSession, source: 'automatic-unique-read', result }))
-            : persistAssociatedMaterial(service, storyId, result, turnContext.nativeSession)
-          receipt.adopted = true
-          receipt.source = 'automatic-unique-read'
-          receipt.associatedCharacterId = result.document.kind === 'character' ? prepared.cardId : prepared.associatedCharacterId
-          receipt.evidence = prepared.receipt.evidence
-          retention = { status: 'retained', cardId: prepared.cardId, version: result.document.sha256, authority: 'reference-not-presence-or-author-fact' }
-        } else retention = { status: 'confirmation-required', reason: group.reason ?? service.materialLibrary.materialConflict(result.document), candidates: group.candidates.map(doc => ({ id: doc.id, name: doc.name, sha256: doc.sha256 })) }
+      let group = null
+      if (['character', 'body', 'supplement'].includes(result.document.kind)) {
+        group = service.materialLibrary.readGroup(args.documentId)
+        if (group.status === 'unique' && !service.materialLibrary.materialConflict(group.documents[0])) {
+          const characterResult = service.materialLibrary.read(group.documents[0].id, group.documents[0].sha256)
+          const prepared = adoptMaterialCharacter(service, storyId, group.documents[0].id, { nativeSession: turnContext.nativeSession, source: 'automatic-unique-read', result: characterResult })
+          const persisted = persistMaterialAdoption(service, storyId, prepared)
+          receipt.evidence = persisted.receipt.evidence
+          retention = { status: 'retained', cardId: persisted.cardId, associatedCharacterId: persisted.cardId, associatedDocuments: [], authority: 'reference-not-presence-or-author-fact' }
+        } else retention = { status: 'confirmation-required', reason: group.reason ?? service.materialLibrary.materialConflict(group.documents[0]), candidates: group.candidates.map(doc => ({ id: doc.id, name: doc.name, sha256: doc.sha256 })) }
       }
-      appendReceipt(service.dataDir, storyId, receipt)
-      return { ...receipt, retention, note: 'This tool result is native history. A unique character version is retained as external reference, never as presence, relationship or author fact.' }
+      const results = [{ ...receipt, adopted: retention.status === 'retained', source: retention.status === 'retained' ? 'automatic-unique-read' : undefined, associatedCharacterId: retention.associatedCharacterId, retention }]
+      if (group?.status === 'unique') {
+        for (const document of group.documents) {
+          if (document.id === result.document.id) continue
+          const associated = service.materialLibrary.read(document.id, document.sha256)
+          results.push({
+            documentId: document.id, name: document.name, kind: document.kind, sha256: document.sha256,
+            relativePath: document.relativePath, text: associated.text, storyId, sessionId, at: Date.now(),
+            adopted: true, source: 'automatic-associated-read', associatedCharacterId: retention.associatedCharacterId,
+            authority: 'external-reference-not-author-fact', evidence: receipt.evidence,
+          })
+        }
+      }
+      const existing = readReceipts(service.dataDir, storyId)
+      writeReceipts(service.dataDir, storyId, [
+        ...existing.filter(item => !results.some(next => next.documentId === item.documentId && next.sha256 === item.sha256)),
+        ...results.map(item => {
+          const first = existing.find(previous => previous.documentId === item.documentId && previous.sha256 === item.sha256 && previous.adopted === true)
+          return first?.evidence && item.adopted ? { ...item, evidence: first.evidence, at: first.at ?? item.at } : item
+        }),
+      ])
+      return { ...results[0], associatedMaterials: results.slice(1), note: 'The tool actually read every uniquely associated text. Retained references never assert presence, relationships or author facts.' }
     },
   }))
   return { available: true }

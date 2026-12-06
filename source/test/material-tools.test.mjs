@@ -79,14 +79,16 @@ test('BETA2-T4 started story adopts through native binding with snapshot, Standi
 })
 
 test('BETA2-T5 projection distinguishes current tool result, adopted card and bounded historical rereads', () => {
-  const receipts = Array.from({ length: 8 }, (_, index) => ({ documentId: `doc-${index}`, sha256: `hash-${index}`, kind: 'supplement', name: `资料${index}`, text: `UNIQUE_${index}` }))
-  const nativeSession = { snapshotEvents: () => [{ type: 'tool/result', data: { turn: 7, result: { documentId: 'doc-7', sha256: 'hash-7' } } }] }
+  const receipts = Array.from({ length: 8 }, (_, index) => ({ documentId: `doc-${index}`, sha256: `${index}`.repeat(64), kind: 'supplement', name: `资料${index}`, text: `UNIQUE_${index}` }))
+  const nativeSession = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify({ documentId: 'doc-7', sha256: '7'.repeat(64) }) }] }] }
   const projected = materialProjection(receipts, { nativeSession, turn: 7 })
   assert.equal(projected.text.includes('UNIQUE_7'), false, 'current native tool result is not duplicated')
   assert.equal(projected.text.includes('UNIQUE_0'), false, 'old history is bounded')
   assert.equal(projected.text.includes('UNIQUE_6'), true)
   assert.match(projected.text, /重新取得/)
-  const compacted = materialProjection(receipts, { nativeSession: { deriveMessages: () => [], snapshotEvents: () => [{ type: 'tool/result', data: { turn: 7, result: { documentId: 'doc-7', sha256: 'hash-7' } } }] } })
+  const compacted = materialProjection(receipts, { nativeSession: { deriveMessages: () => [], snapshotEvents: () => [{ type: 'tool/result', data: { turn: 7, result: { documentId: 'doc-7', sha256: '7'.repeat(64) } } }] } })
+  const unavailable = materialProjection(receipts, { nativeSession: { snapshotEvents: () => [{ type: 'tool/result', data: { turn: 7, result: { documentId: 'doc-7', sha256: '7'.repeat(64) } } }] }, turn: 7 })
+  assert.ok(unavailable.text.includes('UNIQUE_7'), 'a persisted tool event without derived messages is not outbound proof')
   assert.ok(compacted.text, 'unknown/compacted native history never proves that full text is still present')
   const adopted = materialProjection([{ ...receipts[0], adopted: true }])
   assert.equal(adopted.text, '')
@@ -119,9 +121,42 @@ test('BETA2-T8 body read automatically links its unique character without presen
   assert.ok(result.associatedCharacterId)
   const cards = service.storyCards(service.storyMeta(story.id))
   assert.ok([...cards.values()].some(card => card.raw.includes('主动面对关系')))
+  const parts = service.promptPartsForStory(story.id)
+  assert.match(parts.bodyCards, /黑色长发/)
+  assert.equal(parts.materialContext.includes('黑色长发'), false)
+  const receipts = readReceipts(service.dataDir, story.id)
+  assert.equal(receipts.filter(item => item.kind === 'body').length, 1)
+  assert.equal(receipts.filter(item => item.kind === 'character').length, 1)
   assert.equal(service.getStory(story.id).scene.present.length, 0)
   assert.equal(service.storyMaterials(story).files.length, 0)
 })
+test('BETA2-T10 character read actually reads associated body, preserves its first boundary and survives source unavailability', async t => {
+  const { service, story, root } = await setup(t)
+  writeFileSync(join(root, 'source', '丽奈_身体卡.md'), '# 身体资料\n- 黑色长发。\n')
+  service.materialLibrary.index()
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const doc = service.materialLibrary.search({ query: '丽奈_角色卡' })[0]
+  const read = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  assert.equal(read.associatedMaterials.length, 1)
+  assert.match(read.associatedMaterials[0].text, /黑色长发/)
+  const firstBody = readReceipts(service.dataDir, story.id).find(item => item.kind === 'body')
+  const again = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  const secondBody = readReceipts(service.dataDir, story.id).find(item => item.kind === 'body')
+  assert.deepEqual(secondBody.evidence, firstBody.evidence)
+  rmSync(join(root, 'source', '丽奈_身体卡.md'))
+  const parts = service.promptPartsForStory(story.id)
+  assert.match(parts.bodyCards, /黑色长发/)
+  assert.equal(parts.bodyCards.split('黑色长发').length - 1, 1)
+  assert.equal(materialProjection(readReceipts(service.dataDir, story.id)).text.includes('黑色长发'), false)
+  const nativeCurrent = { deriveMessages: () => [{ role: 'tool', content: [{ type: 'text', text: JSON.stringify(again) }] }] }
+  const deduped = service.promptPartsForStory(story.id, { nativeSession: nativeCurrent, turn: 1 })
+  assert.equal(deduped.card.includes('主动面对关系'), false)
+  assert.equal(deduped.bodyCards.includes('黑色长发'), false)
+  const compacted = service.promptPartsForStory(story.id, { nativeSession: { deriveMessages: () => [] }, turn: 2 })
+  assert.match(compacted.card, /主动面对关系/)
+  assert.match(compacted.bodyCards, /黑色长发/)
+})
+
 test('BETA2-T9 ambiguous character remains reference-only and never silently joins the core cast', async t => {
   const { service, story, root } = await setup(t)
   const { createHash } = await import('node:crypto')
