@@ -1,0 +1,29 @@
+# Validation profile layer. Contains no credentials or production data.
+# Replace absolute paths through prepare-validation.mjs, never by editing production config.
+- id: dsh-memory
+  name: '@restregular/dsh-memory'
+  config:
+    storeDir: '__MEMORY_STORE_DIR__'
+    scopes:
+      global: true
+      project: true
+      session: true
+      custom: { enabled: true, max: 200 }
+    retrieval:
+      vector:
+        enabled: false
+      llm: { enabled: false }
+    inject:
+      enabled: true
+      recall: { enabled: true }
+      digest: { enabled: true }
+      policy: { enabled: true }
+      rules: { enabled: true }
+    secrets: { enabled: true, mode: refuse }
+- id: compaction-basic
+  config:
+    auto: false
+# The rc5 Billion Context runtime gate also wraps custom preset registration.
+# This row makes host-plane precedence explicit; do not disable bili-compaction-gate.
+- id: preset-roleplay-lab
+  inject: [biliBasicCompactionPolicy]

@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { loadRulePack, requireValidRules, ruleRequestRefusal } from '../rule-pack.js'
+import { compatibleRulePack, loadRulePack, requireValidRules, ruleRequestRefusal } from '../rule-pack.js'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const current = join(root, 'production-rules')
-const legacy = join(root, 'production-rule-fixture')
+const legacy = join(root, 'legacy-production-rules')
 const cli = fileURLToPath(new URL('../deploy-production-rules.mjs', import.meta.url))
 const names = ['manifest.json', ...JSON.parse(readFileSync(join(current, 'manifest.json'), 'utf8')).files.map(file => file.path)]
 
@@ -73,7 +73,23 @@ test('BETA1-R3 新包部署不覆盖旧用户规则，重复部署保持原子�
   assert.equal(pack.modes.formal.includes('同一节点的跨轮处理'), false)
 })
 
-test('BETA1-R4 formal 请求包含新规则原文，篡改仍拒发', t => {
+test('BETA1-R4 旧默认配置升级后沿用完整旧包，显式新策略与损坏规则不放松', t => {
+  const dir = join(isolated(t), 'rules')
+  copyPack(legacy, dir)
+  const upgraded = compatibleRulePack(dir, 'production-beta1')
+  assert.equal(upgraded.policy, 'production')
+  requireValidRules(upgraded.pack, 'formal', true)
+  const explicit = compatibleRulePack(dir, 'production')
+  assert.equal(explicit.policy, 'production')
+  requireValidRules(explicit.pack, 'pure', true)
+  writeFileSync(join(dir, names[1]), 'tampered')
+  const damaged = compatibleRulePack(dir, 'production-beta1')
+  assert.equal(damaged.policy, 'production')
+  assert.equal(damaged.pack.modeIssues.formal.problem, 'file-hash-mismatch')
+  assert.throws(() => requireValidRules(damaged.pack, 'formal', true), /E_RULE_INTEGRITY|file-hash-mismatch/)
+})
+
+test('BETA1-R5 formal 请求包含新规则原文，篡改仍拒发', t => {
   const pack = loadRulePack(current, 'production-beta1')
   const messages = [{ role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: pack.modes.formal }] }]
   assert.equal(ruleRequestRefusal(pack, 'formal', false, messages), null)

@@ -18,6 +18,7 @@
 - [1.0.1 历史测试报告](docs/TEST-REPORT-1.0.1.md)
 - [1.0.1 与 Beta 1 差异记录](docs/CHANGES-1.0.1.md)
 - [Codex 与维护者接续说明](AGENTS.md)
+- [100 轮独立真实运行验收手册](validation/README.md)
 - [插件自身架构与数据格式](source/README.md)
 
 ## 校验与构建
@@ -37,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 
 ## 仓库说明
 
-本仓库同时保存 1.0.0 的恢复备份（`source/`、`release-lock.json`、`verify.ps1`、旧 tgz）与后续可安装包装。Beta 1 已修改推演内核与公共默认规则，不再符合“source/规则逐字未改”的旧 1.0.1 描述；旧校验脚本只用于 1.0.0 恢复基线，不用于本候选。`production-rule-fixture/` 保留旧规则，`production-rules/` 是 Beta 1 默认规则。
+本仓库同时保存 1.0.0 的恢复备份（`source/`、`release-lock.json`、`verify.ps1`、旧 tgz）与后续可安装包装。Beta 1 已修改推演内核与公共默认规则，不再符合“source/规则逐字未改”的旧 1.0.1 描述；旧校验脚本只用于 1.0.0 恢复基线，不用于本候选。`legacy-production-rules/` 保留旧规则并随发行包提供，`production-rules/` 是 Beta 1 默认规则。
 
 Beta 1 重点：作者查询派生的世界/记忆帧正确失效；新增 formal 的同一节点跨轮处理候选；旧规则兼容与显式回退；Inspector/实验路径与生产同源。长期人物表现尚未经真实使用验收，不包含 Beta 2 UI/UX。
 

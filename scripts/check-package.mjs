@@ -48,6 +48,10 @@ if (!pkg.peerDependencies?.['@deepseek-ai/dsh-llm']) fail('缺少 @deepseek-ai/d
 if (!pkg.peerDependencies?.['@deepseek-ai/dsh-home-paths']) fail('缺少 @deepseek-ai/dsh-home-paths peerDependency（运行时实际 import）');
 else ok('peerDependencies 含 cordis / dsh-llm / dsh-home-paths');
 if (pkg.dependencies?.zod !== '4.4.3') fail(`zod 依赖应固定 4.4.3，实际 ${pkg.dependencies?.zod}`);
+for (const required of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES/zod-LICENSE', 'legacy-production-rules/manifest.json']) {
+  if (!existsSync(join(root, required))) fail(`发布/回退必需文件缺失：${required}`);
+  else ok(`存在 ${required}`);
+}
 
 // 2) 入口与 exports 目标必须存在
 const targets = [];
@@ -188,7 +192,13 @@ if (tarballFlag > 0) {
       entries.push(prefix ? `${prefix}/${name}` : name);
       offset += 512 + Math.ceil(size / 512) * 512;
     }
-    const must = ['package/package.json', 'package/source/index.js', 'package/source/client.js', 'package/source/cordis.patch.yml', 'package/production-rules/manifest.json'];
+    const must = [
+      'package/package.json', 'package/source/index.js', 'package/source/client.js',
+      'package/source/cordis.patch.yml', 'package/production-rules/manifest.json',
+      'package/legacy-production-rules/manifest.json', 'package/LICENSE',
+      'package/THIRD_PARTY_NOTICES.md', 'package/THIRD_PARTY_LICENSES/zod-LICENSE',
+      'package/validation/README.md',
+    ];
     for (const name of must) if (!entries.includes(name)) fail(`tarball 缺少 ${name}`);
     if (entries.some((name) => name.includes('node_modules/'))) fail('tarball 不应包含 node_modules');
     if (entries.some((name) => name.includes('/source/test/'))) fail('tarball 不应包含 source/test');

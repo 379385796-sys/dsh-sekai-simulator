@@ -42,6 +42,22 @@ export function ruleIntegrityPolicy(config) {
     : null
 }
 
+// A bundle upgrade can replace an implicit `production` patch value with the new
+// default. Preserve only a byte-verified official legacy deployment; corruption,
+// unknown packs and explicit user policy choices never enter this fallback.
+export function compatibleRulePack(dir, configuredPolicy) {
+  const primary = loadRulePack(dir, configuredPolicy)
+  if (configuredPolicy !== 'production-beta1' || primary.issue?.problem !== 'wrong-pack') {
+    return { pack: primary, policy: configuredPolicy }
+  }
+  const legacy = loadRulePack(dir, 'production')
+  if (legacy.issue) return { pack: primary, policy: configuredPolicy }
+  // Once the official legacy manifest is identified, retain its detailed file
+  // diagnostics. A damaged official pack must not be misreported as an unknown
+  // pack under the new policy, and it remains blocked by normal mode checks.
+  return { pack: legacy, policy: 'production' }
+}
+
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 

@@ -4,7 +4,8 @@
 
 - 修复作者查询派生世界资料与记忆检索的上下文帧缓存失效：有效视图变化才退休旧帧，相同有效结果继续复用，revision 不保存作者原文。
 - formal 公共默认规则新增“同一节点的跨轮处理”候选，保留首次与新增重大刺激截回、沉默/拒绝/暂缓、真回球即停及不可逆关系边界。
-- 新 `production-beta1` 与旧 `production` 并存；旧用户规则不被自动覆盖，支持显式回退。
+- 新 `production-beta1` 与旧 `production` 并存；旧用户规则不被自动覆盖，支持显式回退。发行包实际包含 `legacy-production-rules/`。
+- 新版默认配置识别完整旧官方包后自动沿用 `production`，损坏、篡改或未知包仍拒绝；`effectiveProfile` 显示实际策略。
 - Inspector 与实验接口补齐人物目标和世界资料，与生产装配一致。
 - 修复构建脚本在 `DSH_HOME` 未设置时无法回退到系统 Node/pnpm 的问题。
 
@@ -23,12 +24,13 @@
 
 ## 验证
 
-- 全量回归：702 项，685 通过，17 个失败均来自 7 个缺失历史外部夹具的文件；新增 8 项全部通过。
+- 全量回归：703 项，686 通过，17 个失败均来自 7 个缺失历史外部夹具的文件；相对基线新增 9 项全部通过。
 - 新增世界/记忆 revision、规则新包/旧包/部署/回退/请求完整性测试通过。
 - 发行包结构与 42 个服务端模块、119 条 import 检查通过。
 - 在干净隔离 DSH Home 安装、挂载 preset、部署规则、`/x-rp-lab/status` 200、规则完整性正常。
 - 另完成合成故事创建、场景保存、原生会话绑定、禁用 404、恢复后数据保留验证。
 - 未做真实模型生成、跨人物长期使用、rc.1/rc.3、非 Windows 与生产 1M 高占用压缩验证。
+- 提供 `validation/README.md` 及隔离准备/检查/采集脚本，供 DSH 独立执行 100 轮 SEKAI + Billion Context 0.1.218 + Memory 0.47.0 验收；本次未代跑。
 
 缺失历史夹具：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`。未伪造。
 
@@ -36,8 +38,8 @@
 
 `local-dsh-sekai-simulator-1.0.1-beta.1.tgz`
 
-- 字节：745,685
-- SHA-256：`38a1bb0a6d3aea65b0bf95cced87d0a08ee360654e6c1e5b556e8ebf156d7c7e`
+- 字节：778,755
+- SHA-256：`fdb8ca6f17296b4dd6bd522e5fbd682b8197a3a41da8f6bf412d27a480ad9758`
 - 规则 manifest SHA-256：`9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2`
 
 安装与回退见 `docs/INSTALL.zh-CN.md` 和 `AGENTS.md`。
@@ -46,4 +48,4 @@
 
 - 真实人物主动性、表现力和剧情推进改善尚需真实自然使用验收，不能以单元/集成测试或字数替代。
 - 部分历史测试夹具未包含在公开仓库，相关测试无法原样执行。
-- 发布前仍需负责人批准远程 Push、Tag、Release 和生产安装。当前仅本地候选。
+- 100 轮真实验收及外部审查通过前不得 Push、远程 Tag、Release 或生产安装。当前仅本地候选。

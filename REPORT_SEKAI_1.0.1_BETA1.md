@@ -41,6 +41,8 @@ SEKAI 已不是 Prompt 管理器，而是“权威故事状态 + DSH 原生会�
 
 影响：当前有效资料没有稳定进入生成前景，形成长期连续性风险。它不是“模型疲劳”，也不需要新增人物状态机。
 
+**历史来源：** 公开 1.0.0 提交 `4ec3f30` 已有同一缺陷：世界 revision 只含 `world.json` 版本/哈希，记忆没有 revision；作者查询驱动派生已存在。后续三次 1.0.1 提交只改安装包装，未引入或修复该业务缺陷。更早逐提交来源无法由现有 Git 历史继续拆分。
+
 ### 3.2 默认规则升级缺少新旧并存路径
 
 直接替换默认总则会使旧用户已部署规则在新白名单下失效。需要版本化策略和回退，而不是静默迁移。
@@ -72,10 +74,11 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 
 - `production-rules/角色推演总则 v6.1.3.txt`：只追加 D 版“同一节点的跨轮处理”。
 - `production-rules/manifest.json`：新 ID/version/hash。
-- `source/rule-pack.js`：新 `production-beta1`，旧 `production` 完整保留。
+- `source/rule-pack.js`：新 `production-beta1`，旧 `production` 完整保留；新版默认配置对完整旧官方包自动沿用旧策略，损坏或未知包不放松。
+- `source/index.js`：`rulePack.effectiveProfile` 显示实际策略，运行中重载同步更新有效策略。
 - `source/cordis.patch.yml`：新 bundle 默认新策略。
 - `source/deploy-production-rules.mjs`：默认新包，支持 `--policy production` 回退，已有不同版本不覆盖。
-- `production-rule-fixture/`（本地、Git 忽略）：旧公共包回退/测试副本。
+- `legacy-production-rules/`：随 Git 和 tgz 发行的旧公共包回退副本，不依赖 Git 忽略的开发 fixture。
 
 ### 构建与文档
 
@@ -85,6 +88,8 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 - `README.md`、`source/README.md`、`docs/CHANGES-1.0.1.md`、`docs/INSTALL.zh-CN.md`：当前行为、兼容、回退与限制。
 - `AGENTS.md`：Codex 接续、测试、发布和 Beta 2 边界。
 - `RELEASE_NOTES_1.0.1-beta.1.md`：候选 Release Notes。
+- `LICENSE`、`THIRD_PARTY_NOTICES.md`、`THIRD_PARTY_LICENSES/zod-LICENSE`：发行许可与固定 Zod 4.4.3 的第三方许可。
+- `validation/`：DSH 独立 100 轮验收手册、三插件固定版本模板、隔离准备/检查/采集脚本。
 
 ## 5. 修改前后的实际差异
 
@@ -93,7 +98,7 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 | 作者查询改变世界激活结果 | world 文本变了，revision 可能不变，旧帧复用 | 投影哈希变化，退休旧帧并重新准入 |
 | 作者查询改变记忆命中 | 新命中可能仍用旧帧 | 实际帧/命中变化才更新 |
 | 查询文字不同但有效结果相同 | 应复用，但缺少明确契约 | 保持 revision，避免无意义重建 |
-| 用户已有旧规则 | 替换默认包会 wrong-pack | 旧策略继续有效，可显式回退 |
+| 用户已有旧规则 | 替换默认包会 wrong-pack | 完整旧官方包自动沿用旧策略，损坏仍拒发，可显式回退 |
 | 新安装 | 原公共包无跨轮语义 | formal 新包含候选，pure 不变 |
 | 检查与实验 | standing/world 缺失 | 与生产装配一致 |
 | 构建无 DSH_HOME | Join-Path 报错 | 正确回退到系统/显式工具 |
@@ -126,8 +131,10 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 工具：DSH Node 24.21.0、pnpm 11.28.5；rc5 归档依赖，仅测试用，Git 忽略。
 
 - 修改前：694 项，678 通过，16 失败。
-- 最终：702 项，685 通过，17 失败；新增 8 项全部通过。
-- 失败均来自缺失历史外部夹具的 7 个测试文件，没有新增产品断言失败。
+- 初次候选：702 项，685 通过，17 失败。
+- 最终：703 项，686 通过，17 失败；相对基线新增 9 项全部通过。
+- 最终失败的文件集合与基线完全相同，均来自缺失历史外部夹具的 7 个测试文件，没有新增产品断言失败。新增第 17 项来自 `m14-rule-integrity` 中同样依赖缺失 `probes/lib/bound.mjs` 的语义测试；测试总数增长使该项被单独计数，并非新回归。
+- 旧规则测试仍覆盖缺文件、哈希篡改、错误 manifest/版本、错误模式请求零网络、合成策略隔离、冷启动不后退、场景 seed 边界、既有目录逐字节保留。已开始故事的初始模式锁定保留，formal/pure 在各自未开始故事中独立验证。
 - 缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`。未伪造。
 - 受影响：`autopilot`、`communication`、`dialogue`、`elastic`、`m8k-scene-credibility`、`scene-presentation`、`semantic`；`m14-rule-integrity` 的一个语义测试也依赖 bound.mjs。
 
@@ -136,7 +143,8 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 - 世界与记忆 revision 正反测试：通过。
 - 新旧规则、部署、回退、请求完整性：通过。
 - 规则相关可执行旧测试：通过（仅 probes 依赖的语义测试除外）。
-- 发行包：78 项，42 个服务端模块、119 条 import 全部可解析，无 node_modules/source/test。
+- 发行包：101 项，42 个服务端模块、119 条 import 全部可解析，无 node_modules/source/test。
+- 从实际 tgz 解包后，旧规则 formal/pure 校验和独立回退部署通过。
 
 ### 隔离安装与宿主
 
@@ -144,6 +152,9 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 - 部署规则后 `/x-rp-lab/status` 200，新规则包 `author-production-beta1-2026-12-06`，`issue:null`。
 - 另完成合成故事创建、场景保存、原生会话绑定；禁用 404；恢复后故事/场景/绑定/规则保留。
 - 未复制真实故事、角色卡、Session 或生产 profile。
+- 从 tgz 的验收脚本在 J 盘 exFAT 新 Home 安装 SEKAI + Billion Context 0.1.218 + Memory 0.47.0 并部署规则成功；显式 hoisted 解决 exFAT 无 symlink 限制。
+- 三插件隔离宿主实际加载：SEKAI status 200、Memory 路由已注册且未授权 API 401、Billion Context 隔离日志/SQLite 生成；组合配置含 gate，更新通道关闭；隔离检查通过。
+- 验收采集器生成 25 文件、三插件版本清单与 SHA-256。未执行真实模型请求或 100 轮。
 
 ### 未验证
 
@@ -164,12 +175,12 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 - 拟 Tag：`v1.0.1-beta.1`
 - 拟 Release：`SEKAI Simulator 1.0.1 Beta 1 — Simulation Core Update`（Pre-release）
 - 发行包：`release-beta1/local-dsh-sekai-simulator-1.0.1-beta.1.tgz`
-- 字节：745,685
-- SHA-256：`38a1bb0a6d3aea65b0bf95cced87d0a08ee360654e6c1e5b556e8ebf156d7c7e`
+- 字节：778,755
+- SHA-256：`fdb8ca6f17296b4dd6bd522e5fbd682b8197a3a41da8f6bf412d27a480ad9758`
 - 规则 manifest：`9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2`
 - Release Notes：`RELEASE_NOTES_1.0.1-beta.1.md`
 
-远程当前仅 1.0.0 `main`，无 Tag/Release。origin 已核验，不推送。研究档案、`.sandbox`、测试依赖、日志与旧回退副本均不进入公开提交。
+远程当前仅 1.0.0 `main`，无 Tag/Release。origin 已核验，不推送。研究档案、`.sandbox`、测试依赖、日志与本地 fixture 不进入公开提交；`legacy-production-rules/` 是需要公开发行的旧规则实体，明确纳入包和 Git。100 轮验收及外部审查通过前不远程发布或生产安装。
 
 ## 11. Codex 接续方式
 
@@ -177,16 +188,17 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 
 - E 盘仅作历史来源，不建立正式依赖。
 - 研究档案只读，不进入 Git。
-- `production-rules/` 是当前默认；`production-rule-fixture/` 是旧包回退。
-- 真实长期使用验收先行；未验收前不进入 pending_beat 或 Beta 2。
+- `production-rules/` 是当前默认；`legacy-production-rules/` 是随包旧规则回退。
+- DSH 按包内 `validation/README.md` 独立执行 100 轮；未验收前不进入 pending_beat 或 Beta 2。
 - 远程 Push、Tag、Release、生产安装和规则替换须负责人批准。
 
 ## 12. 已知风险与需批准事项
 
 1. 规则候选跨人物/长期稳定性未知，可能仍有重复截回、解释化和停轮代价。
 2. 旧历史夹具缺失使部分语义/恢复测试不可执行，需原夹具恢复后补验。
-3. 当前 pnpm/DSH 插件包装器在本机路径转发上有工具链限制，隔离安装采用等价 pnpm 命令完成；不是生产配置变更。
-4. 生产规则更新必须保留旧包与备份，不能直接覆盖用户 dataDir。
-5. 发布前需再次审查 Git 历史与 Release 附件；本报告不包含任何凭据值。
+3. 当前 pnpm/DSH 插件包装器在本机路径转发上有工具链限制；验收脚本显式使用 `file:J:/...` 与 hoisted，已在中文 exFAT 路径实测。其他文件系统/pnpm 版本未验证。
+4. Memory 初始验收使用词法检索，BGE-M3 向量模式需另行隔离安装并记录版本；三插件协作只完成无模型预检，真实压缩/召回效果待 100 轮。
+5. 生产规则更新必须保留旧包与备份，不能直接覆盖用户 dataDir。
+6. 发布前需再次审查 Git 历史与 Release 附件；本报告不包含任何凭据值。
 
 **批准前停止：不 Push、不远程 Tag、不 Release、不生产安装、不进入 Beta 2。**

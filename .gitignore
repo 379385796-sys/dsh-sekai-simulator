@@ -9,4 +9,5 @@ runtime/
 userdata/
 .sandbox/
 release-beta1/
+# 本地测试备份；公开发行使用已跟踪的 legacy-production-rules/。
 production-rule-fixture/

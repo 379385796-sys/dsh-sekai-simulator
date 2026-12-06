@@ -10,7 +10,7 @@
 
 1. **修复作者查询派生帧的缓存失效。** 世界资料和记忆检索不仅取决于 world.json/ledger/scene，也取决于当前原生作者查询。旧实现会让这些派生变化复用旧上下文帧，导致作者已经改道或推进时间，模型仍收到上一输入的信息。
 2. **提供带跨轮语义的公共默认规则副本。** 候选条款来自 44 次最小修复验证中的 D 版；只用于 formal，不进入 pure。它不是已证明长期稳定的修复。
-3. **规则升级可回退。** 新 `production-beta1` 与旧 `production` 并存。旧用户的规则目录和配置不被隐式迁移，部署器拒绝覆盖不同版本。
+3. **规则升级可回退。** 新 `production-beta1` 与旧 `production` 并存。旧用户的规则目录和配置不被隐式迁移，部署器拒绝覆盖不同版本。新版默认配置遇到完整旧官方包时沿用旧策略；损坏或未知包不放松。发行包同时携带 `legacy-production-rules/`。
 4. **检查与实验路径同源。** Inspector 和 `abTurn` 现在包含 standing/world，避免生产主链有目标/世界段而检查与实验路径缺失。
 
 不包含 UI/UX、Beta 2 产品功能、pending_beat、动态人物意图状态机、DSH 请求构建重写、Memory/Billion Context 修改。
@@ -34,6 +34,8 @@
 - 新默认策略 `production-beta1`：包 ID `author-production-beta1-2026-12-06`。
 - 总则只追加“同一节点的跨轮处理”条款；其他四份规则原文不变。
 - 旧策略 `production` 与旧 manifest/hash 完整保留。
+- `compatibleRulePack()` 只对新版默认配置下的完整旧官方包选择 `production`；`status.rulePack.effectiveProfile` 显示实际策略。
+- `legacy-production-rules/` 是随 tgz 和 Git 分发的旧包实体；`production-rule-fixture/` 仅为本地测试备份。
 
 ### `source/deploy-production-rules.mjs`
 
@@ -45,7 +47,7 @@
 
 - 新增世界/记忆 revision 正反测试、规则新包/旧包/部署/回退/请求完整性测试。
 - 修复旧规则测试的夹具组织，不改变生产锁定或准入语义。
-- `production-rule-fixture/` 固定旧版，`production-rules/` 是当前默认新版，不再混用。
+- `legacy-production-rules/` 固定旧版并随发行包提供，`production-rules/` 是当前默认新版，不再混用。
 
 ## 3. 研究结果如何采用
 
@@ -64,12 +66,12 @@ node --test "J:/Agent工作区/sekai-simulator-1.0.1-beta1/source/test/*.test.mj
 ```
 
 - 修改前可执行基线：694 项，678 通过，16 失败。
-- 当前：702 项，685 通过，17 失败；新增 8 项均通过。
+- 最终：703 项，686 通过，17 失败；相对基线新增 9 项均通过。
 - 两组失败都来自缺少历史外部夹具的 7 个测试文件，不是新增产品断言失败。
 - 缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`。未伪造。
 - 受影响文件：`autopilot`、`communication`、`dialogue`、`elastic`、`m8k-scene-credibility`、`scene-presentation`、`semantic`。另 `m14-rule-integrity` 的语义测试也依赖 bound.mjs。
 
-`production-rule-fixture/` 已从仓库内同哈希旧 `production-rules` 恢复，专用于旧包回归。真实模型生成、跨人物长期使用、rc.1/rc.3、非 Windows 与生产 1M 高占用压缩未验证。
+`legacy-production-rules/` 已从仓库内同哈希旧 `production-rules` 恢复，随公开发行；`production-rule-fixture/` 仅作本地备份。真实模型生成、跨人物长期使用、rc.1/rc.3、非 Windows 与生产 1M 高占用压缩未验证。
 
 ## 5. 安装、升级与回退
 
@@ -85,7 +87,7 @@ node source/deploy-production-rules.mjs \
 
 ```bash
 node source/deploy-production-rules.mjs \
-  --source "J:/Agent工作区/sekai-simulator-1.0.1-beta1/production-rule-fixture" \
+  --source "J:/Agent工作区/sekai-simulator-1.0.1-beta1/legacy-production-rules" \
   --isolated-data-dir "J:/path/to/isolated/home/roleplay-lab" \
   --policy production
 ```
@@ -93,6 +95,7 @@ node source/deploy-production-rules.mjs \
 - 已有不同版本会拒绝部署，原目录保留。
 - 正式升级/回退/生产安装都需要负责人批准；不得直接操作用户 dataDir。
 - 旧 `ruleIntegrity: production` 配置仍有效；新 bundle 默认 `production-beta1`。
+- 旧版默认配置升级后，完整旧官方包自动按 `production` 使用；`status.rulePack.profile` 是配置值，`effectiveProfile` 是实际校验策略。
 - 用户私人总则不在 E 盘或外部资料中被修改。
 
 ## 6. Codex 接续
@@ -106,4 +109,4 @@ node source/deploy-production-rules.mjs \
 
 开发根目录固定：`J:\Agent工作区\sekai-simulator-1.0.1-beta1`。不得把 E 盘研究工程当正式依赖。研究档案只读，不进入 Git。正式 origin 是公开 GitHub；不得远程 Push/Tag/Release，除非负责人批准。
 
-未开始：UI/UX、Beta 2、pending_beat、动态意图、真实长期模型验收。下一步应先验收当前候选，再决定是否仅做修复性 Beta 1 维护。
+未开始：UI/UX、Beta 2、pending_beat、动态意图、真实长期模型验收。下一步由 DSH 按发行包内 `validation/README.md` 独立执行 100 轮验收；验收及外部审查通过前不得远程发布或生产安装。

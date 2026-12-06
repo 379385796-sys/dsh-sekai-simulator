@@ -78,7 +78,7 @@ import { readHostSessionEvidence, isHostEvidenceVerified, snapshotFingerprint } 
 import { resolveAuthorInput } from './author-input-binding.js'
 import { resolveForkHistoryView } from './fork-history-view.js'
 import {
-  installRuleIntegrityBoundary, loadRulePack, requireValidRules, ruleIntegrityPolicy, ruleRefusal,
+  compatibleRulePack, installRuleIntegrityBoundary, loadRulePack, requireValidRules, ruleIntegrityPolicy, ruleRefusal,
   ruleRequestRefusal, RULE_INTEGRITY_CODE,
 } from './rule-integrity.js'
 import { admitRequest as admitRequestAtBoundary, ADMISSION_REFUSAL, REQUEST_ADMISSION_SCHEMA } from './request-admission.js'
@@ -1334,11 +1334,14 @@ export class RoleplayLabService extends Service {
   }
 
   readRulePack() {
-    return loadRulePack(join(this.dataDir, 'rules'), this.rulePolicy)
+    return compatibleRulePack(join(this.dataDir, 'rules'), this.rulePolicy)
   }
 
   reloadRules() {
-    this.rulePack = this.readRulePack()
+    const { pack, policy } = this.readRulePack()
+    this.rulePolicy = policy
+    this.rulePack = pack
+    this.effectiveRulePolicy = policy
   }
 
   reloadCards() {
@@ -1903,7 +1906,7 @@ export class RoleplayLabService extends Service {
       }
       catch (error) { throw new Error('无法解析「' + name + '」：' + error.message) }
     }) : null
-    if (materials && ruleRefusal(this.readRulePack(), mode, true)) throw new Error('生产规则或场景种子文件无法核验。请检查规则安装后再开始。')
+    if (materials && ruleRefusal(this.readRulePack().pack, mode, true)) throw new Error('生产规则或场景种子文件无法核验。请检查规则安装后再开始。')
     if (materials && materials.files.filter(file => file.kind === 'body' || file.kind === 'supplement')
       .reduce((size, file) => size + file.normalizedText.length, 0) > BODY_CARD_BUDGET_CHARS) {
       throw new Error('身体卡与补充资料超过合计 ' + BODY_CARD_BUDGET_CHARS + ' 字符上限。')
@@ -4362,7 +4365,7 @@ export class RoleplayLabService extends Service {
     if (!binding) return null
     const story = this.storyMeta(binding.storyId)
     const mode = story ? story.mode ?? 'formal' : 'unknown'
-    const pack = this.readRulePack()
+    const { pack } = this.readRulePack()
     const identity = this.requestIdentity(options)
     this.ruleIdentity = { ...identity, at: new Date().toISOString() }
     const failure = ruleRefusal(pack, mode)
@@ -4394,7 +4397,7 @@ export class RoleplayLabService extends Service {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     const mode = story.mode ?? 'formal'
-    const pack = this.readRulePack()
+    const { pack } = this.readRulePack()
     requireValidRules(pack, mode, seedRequired)
     return { rules: pack.modes[mode], seed: seedRequired ? pack.seedText : '' }
   }
@@ -4913,6 +4916,7 @@ export class RoleplayLabService extends Service {
         modes: Object.keys(this.rulePack?.modes ?? {}),
         modeList: this.rulePack?.modeList ?? [],
         profile: this.rulePolicy,
+        effectiveProfile: this.effectiveRulePolicy ?? this.rulePolicy,
         manifestSha256: this.rulePack?.manifestSha256 ?? null,
         expectedManifestSha256: this.rulePack?.expectedManifestSha256 ?? null,
         expectedPack: this.rulePack?.expectedId ?? null,

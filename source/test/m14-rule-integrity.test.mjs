@@ -12,7 +12,7 @@ import { RoleplayLabService, registerRoutes } from '../index.js'
 import { installRuleIntegrityBoundary, lastRuleIntegrityException } from '../rule-integrity.js'
 import { seedBinding } from './fixtures/seed-binding.mjs'
 
-const sources = join(import.meta.dirname, '..', '..', 'production-rule-fixture')
+const sources = join(import.meta.dirname, '..', '..', 'legacy-production-rules')
 const synthetic = join(import.meta.dirname, '..', 'rules')
 const expectedManifest = 'b13f5b1ba4cbde23a0e89f6840921ecab6ccafda716fb8a04dd4164e295f0ece'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')

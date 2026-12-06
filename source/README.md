@@ -66,7 +66,7 @@ bindings.json               会话 ↔ 故事绑定
 
 ### 生产规则部署
 
-当前默认公共包为 `author-production-beta1-2026-12-06`，只给 formal 追加“同一节点的跨轮处理”语义；旧包 `author-production-2026-11-03` 作为回退与旧配置兼容策略保留。仓库 `production-rules/` 为当前默认，`production-rule-fixture/` 为旧版测试/回退副本。包内 `source/rules/` 仍是合成夹具，用户 dataDir 的规则不被自动覆盖。
+当前默认公共包为 `author-production-beta1-2026-12-06`，只给 formal 追加“同一节点的跨轮处理”语义；旧包 `author-production-2026-11-03` 作为回退与旧配置兼容策略保留。仓库 `production-rules/` 为当前默认，`legacy-production-rules/` 为随包发行的旧版回退副本。新版默认配置遇到完整旧官方包时自动沿用旧策略，损坏或未知包仍拒绝。包内 `source/rules/` 仍是合成夹具，用户 dataDir 的规则不被自动覆盖。
 
 在停用目标隔离实例期间，创建独立的插件数据目录。在默认配置下，该目录是隔离 `DSH_HOME` 下的 `roleplay-lab`；若配置了 `dataDir`，则使用配置的目录。以 PowerShell 为例：
 

@@ -135,8 +135,8 @@ Get-FileHash .\local-dsh-sekai-simulator-1.0.1-beta.1.tgz -Algorithm SHA256
 - **tgz 方式**：直接用新版本 tgz 重新安装覆盖；profile 依赖记录会更新，数据目录保持不变。
 - **GitHub 方式**：把依赖固定到新提交后执行更新（DSH 要求 40 位完整提交哈希）。
 - 升级后重新确认 `/x-rp-lab/status` 的 `rulePack.id` 与 `issue` 字段。
-- **规则不会自动迁移**：旧 `production` 与 Beta 1 的 `production-beta1` 均可校验。新 bundle 默认使用新包，但已有 `rules` 不被覆盖。
-- 如需回退到旧公共规则，先批准备份并移开当前 `rules`，再使用包内旧副本 `production-rule-fixture/` 与 `--policy production` 部署。不要直接删除或覆盖用户规则。详细命令见 `AGENTS.md`。
+- **规则不会自动迁移**：旧 `production` 与 Beta 1 的 `production-beta1` 均可校验。新 bundle 默认使用新包，但已有 `rules` 不被覆盖。旧版默认配置升级后，如果检测到完整且逐字节匹配的旧官方包，运行时会沿用 `production`；损坏、篡改或未知包不会借兼容路径放行。状态中的 `rulePack.profile` 是配置值，`effectiveProfile` 是实际校验策略。
+- 如需回退到旧公共规则，先批准备份并移开当前 `rules`，再使用发行包内旧副本 `legacy-production-rules/` 与 `--policy production` 部署。不要直接删除或覆盖用户规则。详细命令见包内 `AGENTS.md`。
 - 候选条款只影响 formal，不影响 pure；跨人物和长期效果须另行真实使用验收。
 
 ## 七、卸载

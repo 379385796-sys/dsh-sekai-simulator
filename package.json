@@ -25,9 +25,15 @@
     "source/**/*.webp",
     "source/cordis.patch.yml",
     "production-rules/**",
+    "legacy-production-rules/**",
     "docs/**/*.md",
     "README.md",
+    "AGENTS.md",
+    "RELEASE_NOTES_1.0.1-beta.1.md",
+    "LICENSE",
     "THIRD_PARTY_NOTICES.md",
+    "THIRD_PARTY_LICENSES/**",
+    "validation/**",
     "!source/test/**"
   ],
   "dsh": {
