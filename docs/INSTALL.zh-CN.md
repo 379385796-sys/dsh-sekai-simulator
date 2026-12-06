@@ -1,174 +1,188 @@
-# DSH Sekai Simulator 1.0.1 Beta 1 安装 / 升级 / 卸载说明
+# SEKAI Simulator 1.0.1 Beta 1：安装、升级、回退与排障
 
-> 包名：`@local/dsh-sekai-simulator`　版本：`1.0.1-beta.1`
-> 验证宿主：DeepSeek Harness Desktop `0.2.2-rc.5`（兼容声明 `0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5`）
-> 平台：Windows 10/11（本版仅在 Windows + DSH Desktop 0.2.2-rc.5 上实测）
+> 包名：`@local/dsh-sekai-simulator`
+> 发行类型：Pre-release
+> 实测宿主：DeepSeek Harness Desktop `0.2.2-rc.5`
+> 实测平台：Windows 10/11
+> 兼容声明：`0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5`；rc.1/rc.3 未实测。
 
-1.0.1 Beta 1 是推演内核更新：修复派生上下文帧失效、提供可回退的跨轮规则候选，并统一检查/实验装配。旧 1.0.1 仅修复安装与集成方式，其业务基线见历史文档。
+## 一、固定下载入口
 
----
+从以下固定 Release 下载，不使用开发机路径、历史研究档案或旧补丁：
 
-## 一、安装前准备
+**https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1-beta.1**
 
-1. 安装并启动 DeepSeek Harness Desktop（0.2.2-rc.5）。
-2. 本插件是**组合包（bundle）**，通过 DSH 插件管理器安装，不需要手工编辑 profile 配置，也不需要在插件目录里 `pnpm install`。
-3. 插件**不需要构建**：客户端 `client.js` 已是预构建产物，GitHub 安装时不会运行 build/prepare 脚本，因此**不需要** pnpm 的 `allowBuilds` 构建授权。
+需要三个附件：
 
----
+- `local-dsh-sekai-simulator-1.0.1-beta.1.tgz`
+- `SHA256SUMS.txt`
+- `release-lock-1.0.1-beta.1.json`
 
-## 二、方式 A：从 GitHub 仓库直接安装
+本版是推演内核更新：修复派生上下文帧失效、提供可回退的跨轮规则候选，并加入 State 来源提示与诊断修复。它不是 Stable Release。
 
-### 2.1 Desktop 图形界面
+## 二、运行依赖
 
-1. 打开 DSH Desktop → 设置 → 插件（插件管理器）。
-2. 在安装输入框中填入仓库地址：
+1. 安装并启动 DeepSeek Harness Desktop `0.2.2-rc.5`。
+2. 本插件是组合包（bundle），通过 DSH 插件管理器安装；不需要在插件目录手工 `pnpm install`。
+3. 客户端 `client.js` 已预构建；安装不需要执行项目构建，也不需要 `allowBuilds`。
+4. 模型 Provider 与凭据由用户另行配置，不随发行包提供。
+5. Billion Context 和 Memory 是可选的独立插件，不随本包捆绑；需要时从各自授权来源安装。
 
-   ```
-   https://github.com/379385796-sys/dsh-sekai-simulator
-   ```
+## 三、校验安装包
 
-3. 确认安装。管理器会识别仓库根目录的 `package.json`（`dsh.bundle.patch`）并完成安装、挂载与启用。
-
-> 说明：安装修复位于分支 `fix/dsh-installable-bundle`。若该分支尚未合并到 `main`，请先合并（或从该分支的 tarball 安装，见方式 B）。合并后 `main` 根目录即包含可安装的 `package.json`。
-
-### 2.2 命令行（等价方式）
-
-```powershell
-# 任意 profile 名称，例如 seka
-dsh plugin --profile seka add github:379385796-sys/dsh-sekai-simulator
-```
-
-或使用 HTTPS 形式：
+在下载目录执行：
 
 ```powershell
-dsh plugin --profile seka add "https://github.com/379385796-sys/dsh-sekai-simulator"
+$expected = (Get-Content .\SHA256SUMS.txt).Split()[0].Trim()
+$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.0.1-beta.1.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $expected) { throw "SHA-256 mismatch" }
 ```
 
-- git 安装记录的是**安装时的提交**；更新时需要固定到新的完整 40 位提交（DSH 对 git 来源的更新要求固定提交）。
-- 仓库没有 `prepare` 构建脚本，安装过程只做 clone + 链接，不触发构建授权。
+也可对照 `release-lock-1.0.1-beta.1.json` 的 `tarballBytes` 与 `tarballSha256`。验收值为：
 
----
-
-## 三、方式 B：本地 `.tgz` 安装包
-
-发行包位于仓库 `release/`：
-
-```
-release/local-dsh-sekai-simulator-1.0.1-beta.1.tgz
-release/SHA256SUMS.txt
-release/release-lock-1.0.1-beta.1.json
+```text
+780313 bytes
+2750416ab0122e976320abd9734321eadcb87bdf4ed6cddee8991cb22530e176
 ```
 
-### 3.1 Desktop 图形界面
+不要使用旧 1.0.0/1.0.1 包的哈希。
 
-插件管理器 → 选择「从本地文件安装」→ 选中 `local-dsh-sekai-simulator-1.0.1-beta.1.tgz` → 确认。
+## 四、安装
 
-### 3.2 命令行
+### 4.1 Desktop 图形界面
+
+1. 打开 DSH Desktop → 设置 → 插件。
+2. 选择“从本地文件安装”。
+3. 选中已校验的 `local-dsh-sekai-simulator-1.0.1-beta.1.tgz` 并确认。
+4. 新建或打开会话，将 agent preset 切换为 **DSH Sekai Simulator**（`roleplay-lab`）。普通 `standard` 会话不会加载故事工作台。
+
+### 4.2 命令行
+
+在 `dsh` 命令已可用时执行：
 
 ```powershell
-dsh plugin --profile seka add "E:\path\to\local-dsh-sekai-simulator-1.0.1-beta.1.tgz"
+dsh plugin --profile seka add ".\local-dsh-sekai-simulator-1.0.1-beta.1.tgz"
 ```
 
-安装前可校验哈希：
+`seka` 可替换为目标隔离 profile 名称。若 CLI 找不到 pnpm，优先使用 Desktop 安装，或安装/配置 pnpm 后重试；不要修改生产 profile 来绕过错误。
 
-```powershell
-Get-FileHash .\local-dsh-sekai-simulator-1.0.1-beta.1.tgz -Algorithm SHA256
-# 应与 release/SHA256SUMS.txt 中本次构建值一致；旧 1.0.1 包哈希不再适用
-```
+### 4.3 从固定源码 Commit 安装（维护者）
 
----
+源码基线为 Release Tag `v1.0.1-beta.1` 对应的 Commit。需要审计或开发时克隆该 Tag；普通用户优先使用 Release 附件，不必从历史开发分支拼接文件。
 
-## 四、首次启用
+## 五、首次部署规则
 
-1. **切换 preset**：新建或打开会话时，在 agent preset 中选择 **`DSH Sekai Simulator`**（id `roleplay-lab`）。
-   普通 `standard` 会话不会加载推演规则、角色卡与故事工作台。
-2. **部署生产规则**（首次必须做一次）。插件不会自动写入规则；未部署时 `/x-rp-lab/status` 显示 `rulePack.id = "missing"`，正式/纯角色模式不可用。
-   - 先确认 DSH 已退出，然后检查数据目录：
+插件不会自动覆盖或写入用户规则。首次安装需要部署一次公共生产规则。
 
-     ```powershell
-     # 默认数据目录（DSH_HOME 默认为 C:\Users\<你>\.dsh）
-     $data = Join-Path $env:USERPROFILE ".dsh\roleplay-lab"
-     Test-Path (Join-Path $data "rules")
-     ```
-
-   - 若 `rules` 目录**为空**（首次启动插件后自动创建），先删除该空目录；若目录里已有规则文件，**不要删除**，直接跳过下一步。
-   - 从安装后的插件包中部署规则（包内自带 `production-rules/`）：
-
-     ```powershell
-     # 安装位置示例：<DSH_HOME>\profiles\<profile>\node_modules\@local\dsh-sekai-simulator
-     $pkg = "<DSH_HOME>\profiles\seka\node_modules\@local\dsh-sekai-simulator"
-     node "$pkg\source\deploy-production-rules.mjs" --source "$pkg\production-rules" --isolated-data-dir $data
-     ```
-
-     输出 `{"status":"deployed",...}` 即成功；重复执行会得到 `unchanged`。
-3. 启动 DSH，打开会话，切换到 `DSH Sekai Simulator` preset，应出现故事世界工作台。
-4. 自检（可选，仅本机）：
+1. 正常退出 DSH，避免部署与运行时同时写入。
+2. 确认数据目录。默认 `DSH_HOME` 为 `%USERPROFILE%\.dsh`；自定义宿主使用其独立 `DSH_HOME`：
 
    ```powershell
-   curl.exe http://127.0.0.1:3080/x-rp-lab/status
+   $data = Join-Path $env:USERPROFILE ".dsh\roleplay-lab"
+   Test-Path (Join-Path $data "rules")
    ```
 
-   正常应返回 `ok:true`、`presetId:"roleplay-lab"`、`rulePack.id:"author-production-beta1-2026-12-06"`、`issue:null`。旧安装保留旧规则时显示 `author-production-2026-11-03` 同样合法。
+   若设置了自定义 `DSH_HOME`，把 `$data` 改为 `Join-Path $env:DSH_HOME "roleplay-lab"`。
+3. 若 `rules` 目录是首次启动自动创建的**空目录**，先将它重命名为备份；若已有任何规则文件，不要删除或覆盖。
+4. 从已安装插件包部署：
 
----
+   ```powershell
+   $pkg = "<DSH_HOME>\profiles\seka\node_modules\@local\dsh-sekai-simulator"
+   node "$pkg\source\deploy-production-rules.mjs" `
+     --source "$pkg\production-rules" `
+     --isolated-data-dir $data
+   ```
 
-## 五、数据位置与备份
+   首次成功输出 `status:"deployed"`，相同版本重复执行为 `unchanged`。部署器拒绝覆盖不同版本。
 
-- 故事、状态、场景、账本、角色卡与绑定都在：
+5. 重新启动 DSH。
 
-  ```
-  %USERPROFILE%\.dsh\roleplay-lab\
-  ├─ rules\          # 生产规则（由 deploy 工具写入）
-  ├─ cards\          # 角色卡
-  ├─ stories\        # 每个故事一个目录（story.json / state.md / scene.json / ledger.jsonl / snapshots …）
-  ├─ bindings.json   # 原生会话绑定
-  └─ lifecycle.json  # 生命周期记录
-  ```
+## 六、安装后状态检查
 
-- 升级或卸载**不会删除**该目录；备份只需复制整个 `roleplay-lab` 目录。
-- 请勿手工编辑 `rules/` 下任何文件：生产模式会按 SHA-256 校验，改动会导致请求被拒绝（`E_RULE_INTEGRITY`）。
+在本机 DSH Web 服务已运行时检查：
 
----
+```powershell
+curl.exe http://127.0.0.1:3080/x-rp-lab/status
+```
 
-## 六、升级与回退
+若宿主使用其他端口，以宿主显示的本机地址为准，不要把带 token 的 URL 公开分享。
 
-- **tgz 方式**：直接用新版本 tgz 重新安装覆盖；profile 依赖记录会更新，数据目录保持不变。
-- **GitHub 方式**：把依赖固定到新提交后执行更新（DSH 要求 40 位完整提交哈希）。
-- 升级后重新确认 `/x-rp-lab/status` 的 `rulePack.id` 与 `issue` 字段。
-- **规则不会自动迁移**：旧 `production` 与 Beta 1 的 `production-beta1` 均可校验。新 bundle 默认使用新包，但已有 `rules` 不被覆盖。旧版默认配置升级后，如果检测到完整且逐字节匹配的旧官方包，运行时会沿用 `production`；损坏、篡改或未知包不会借兼容路径放行。状态中的 `rulePack.profile` 是配置值，`effectiveProfile` 是实际校验策略。
-- 如需回退到旧公共规则，先批准备份并移开当前 `rules`，再使用发行包内旧副本 `legacy-production-rules/` 与 `--policy production` 部署。不要直接删除或覆盖用户规则。详细命令见包内 `AGENTS.md`。
-- 候选条款只影响 formal，不影响 pure；跨人物和长期效果须另行真实使用验收。
+正常结果应包括：
 
-## 七、卸载
+- `ok:true`
+- `presetId:"roleplay-lab"`
+- `rulePack.issue:null`
+- 新安装：`rulePack.id:"author-production-beta1-2026-12-06"`，`effectiveProfile:"production-beta1"`
+- 保留完整旧官方规则的升级安装：`rulePack.id:"author-production-2026-11-03"`，`effectiveProfile:"production"`，同样合法。
 
-- Desktop 插件管理器中选择该插件 → 移除/卸载；或：
+## 七、数据与备份
+
+故事、状态、场景、账本、角色卡和绑定保存在 `<DSH_HOME>\roleplay-lab\`：
+
+```text
+rules\          # 经完整性校验的生产规则
+cards\          # 角色卡
+stories\        # story.json / state.md / scene.json / ledger.jsonl 等
+bindings.json   # 原生会话绑定
+lifecycle.json  # 生命周期记录
+```
+
+升级、禁用或卸载不会自动删除该目录。操作前复制整个 `roleplay-lab` 目录备份。不要手工修改 `rules\` 内容；篡改会触发 `E_RULE_INTEGRITY` 并阻止请求。
+
+## 八、升级与旧规则回退
+
+- 新 bundle 默认配置为 `production-beta1`，但不会覆盖已有 `rules`。
+- 显式 `ruleIntegrity: production` 的旧配置继续有效。
+- 旧版默认配置升级后，完整且逐字节匹配的旧官方包会自动沿用 `production`；损坏、篡改或未知包仍拒绝。
+- `status.rulePack.profile` 是配置值，`effectiveProfile` 是实际校验策略。
+- 候选跨轮条款只影响 formal，不影响 pure。
+
+回退前必须退出 DSH、备份整个 `roleplay-lab`，并将当前 `rules` **重命名**为带日期的备份目录，不要直接删除。然后执行：
+
+```powershell
+$pkg = "<DSH_HOME>\profiles\seka\node_modules\@local\dsh-sekai-simulator"
+$data = "<DSH_HOME>\roleplay-lab"
+node "$pkg\source\deploy-production-rules.mjs" `
+  --source "$pkg\legacy-production-rules" `
+  --isolated-data-dir $data `
+  --policy production
+```
+
+`legacy-production-rules/` 实体同时随 tgz 和公开 Git 提供，不依赖开发工作区的 Git 忽略文件。
+
+## 九、常见错误
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| “这个包没有声明组合包” | 使用了旧 1.0.0 包或错误源码快照 | 改用本页固定 Release 附件 |
+| `engines.dsh` 不兼容 | 宿主不在声明范围 | 使用实测的 0.2.2-rc.5；其他版本不要视为已支持 |
+| `dsh: pnpm was not found` | CLI 找不到 pnpm | 使用 Desktop 安装，或正确配置 pnpm 后重试 |
+| 没有故事工作台 | 会话仍为 `standard` | 切换为 `DSH Sekai Simulator` preset |
+| `/x-rp-lab/status` 404 | 插件未加载或被禁用 | 检查插件状态并重启 DSH |
+| `rulePack.id = "missing"` | 尚未部署规则 | 按第五节部署 |
+| 422 `E_RULE_INTEGRITY` | 规则缺失、被篡改或模式不匹配 | 不手改规则；备份后按对应策略重新部署 |
+| 回退部署提示不同版本 | 当前 `rules` 仍存在 | 先备份并重命名，不允许覆盖 |
+| 非回环地址访问被拒 | HTTP 接口仅服务本机 | 使用 `127.0.0.1`，不要暴露到局域网 |
+
+## 十、验收范围与已知限制
+
+- 原候选完成单故事 100 轮真实连续验收；最终加固候选另完成 14 次真实模型请求的专项验收，**不是最终包重新完成 100 轮**。
+- 自动化测试：706 项，693 通过，13 项因历史外部夹具缺失无法原样运行。
+- State 仍需作者维护；系统只提供来源和老化提示，不自动改写事实。
+- 等长度地点名称可能被保守判为歧义而不激活世界资料。
+- Billion Context 显式工程折叠有 I2 `carrier-drift` 警告；本次未见消息丢失或恢复断裂，自然自动压缩仍未覆盖。
+- Memory 已验证词法召回和 scope 隔离；向量模式未覆盖。
+- 长时间多次老化、真实长程 Fork/Resume、其他 DSH 版本、非 Windows 和生产高占用未充分验证。
+- 无旧版同步 100 轮对照；长程人物质量改善不能外推到所有人物、模型和题材。
+
+## 十一、安全与卸载
+
+- `/x-rp-lab` 仅接受本机回环请求。
+- 不公开 API Key、Token、Cookie、带认证参数的 URL、私人角色卡/故事/Session 或原始请求响应。
+- 卸载可使用 DSH 插件管理器，或：
 
   ```powershell
   dsh plugin --profile seka remove @local/dsh-sekai-simulator
   ```
 
-- 卸载会从 profile 的 `dependencies` 与 `dsh.profile.bundles` 中移除插件，`roleplay-lab` preset 随之消失。
-- 数据目录 `%USERPROFILE%\.dsh\roleplay-lab` **保留**；确认不再需要后手动删除即可。
-
----
-
-## 八、故障排查
-
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| 安装时报「这个包没有声明组合包，不能作为插件管理」 | 仓库根目录缺少声明 `dsh.bundle` 的 `package.json`（1.0.0 即如此） | 使用 1.0.1（根目录已含 manifest） |
-| 安装被拒绝，提示 `engines.dsh` 不兼容 | 宿主版本不在 `0.2.2-rc.1 / rc.3 / rc.5` 范围 | 升级/降级到受支持宿主，或等待插件适配 |
-| `dsh: pnpm was not found` | CLI 找不到 pnpm | 使用 Desktop 安装，或把 pnpm 放到 PATH |
-| 安装后没有工作台 | 会话仍使用 `standard` preset | 切换到 `DSH Sekai Simulator` preset |
-| `/x-rp-lab/status` 返回 404 | 插件未加载（被禁用/未安装） | 检查插件管理器状态并重启 |
-| 推演请求返回 422 `E_RULE_INTEGRITY` | 规则文件被改动或未部署 | 重新部署生产规则，不要手改 `rules/` |
-| `rulePack.id = "missing"` | 未部署生产规则 | 按「四、首次启用」第 2 步部署 |
-| 端口/地址访问被拒 | 插件 HTTP 只接受本机回环访问 | 不要通过局域网地址访问 |
-
----
-
-## 九、安全说明
-
-- 插件只通过 `127.0.0.1` 回环提供 `/x-rp-lab` 接口，非回环请求一律 403。
-- 发行包不包含任何密钥、私人故事或开发机绝对路径。
-- 生产规则完整性：新 bundle 默认 `ruleIntegrity: production-beta1`，旧配置 `production` 继续支持；规则文件哈希与对应 manifest 绑定，篡改会在模型请求边界被拒绝（`synthetic-test` 仅用于隔离测试环境，不在本发行中启用）。
+- 卸载保留 `roleplay-lab` 数据；确认不再需要后由用户自行处理备份和数据。
