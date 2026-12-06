@@ -4,7 +4,7 @@
 基线：公开 `v1.0.1-beta.1`；上一候选源码 `517f621`  
 工程：`J:\Agent工作区\sekai-simulator-1.0.1-beta2`  
 分支：`feat/beta2-ux-lifecycle`  
-最终源码 Commit：`c4c4fa8 fix: close beta2 material and deletion boundaries`
+最终源码 Commit：`8a20923 fix: invalidate stale deletion and verify material evidence`
 状态：**第二阶段最终工程收尾完成；未发布；未进入第三阶段真实模型 40 轮验收。**
 
 ## 1. 范围与安全边界
@@ -147,7 +147,7 @@
 - 大小：**804,746 字节**。
 - SHA-256：`9844d435947c5aad53cf14f046da4c2dd2b4f673af09aa4b322c0fe92fec5f51`。
 - 规则 manifest：`9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2`。
-- 最终源码 Commit：`c4c4fa8`（`fix: close beta2 material and deletion boundaries`），取代上一候选 `f39c2a4`。
+- 最终源码 Commit：`8a20923`（`fix: invalidate stale deletion and verify material evidence`），取代上一候选 `c4c4fa8`。
 
 包结构、依赖、包内关键文件与源码一致性均在构建后核验。交付仍只展示报告、候选包、`SHA256SUMS.txt` 三份文件。
 
