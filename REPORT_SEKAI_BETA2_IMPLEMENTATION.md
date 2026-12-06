@@ -4,7 +4,7 @@
 基线：公开 `v1.0.1-beta.1`；上一候选源码 `517f621`  
 工程：`J:\Agent工作区\sekai-simulator-1.0.1-beta2`  
 分支：`feat/beta2-ux-lifecycle`  
-最终源码 Commit：见文末“冻结记录”，以本地提交命令实际输出为准。  
+最终源码 Commit：`f39c2a4 fix: complete beta2 lifecycle review hardening`
 状态：**第二阶段专项收尾完成；未发布；未进入第三阶段真实模型 40 轮验收。**
 
 ## 1. 范围与安全边界
@@ -110,7 +110,7 @@
 - 大小：**802,483 字节**。
 - SHA-256：`529d990b27731fa75f7c0488f51bfd10392ed62eecebbb4f19c98e4cdb1381ba`。
 - 规则 manifest：`9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2`。
-- 最终源码 Commit：见本地 Git 最终提交输出；候选以此专项收尾提交为准，不再是 `517f621`。
+- 最终源码 Commit：`f39c2a4`（`fix: complete beta2 lifecycle review hardening`），取代上一候选 `517f621`。
 
 包结构、依赖、包内关键文件与源码一致性均在构建后核验。交付仍只展示报告、候选包、`SHA256SUMS.txt` 三份文件。
 
