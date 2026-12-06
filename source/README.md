@@ -1,4 +1,4 @@
-# DSH Sekai Simulator v1.0
+# DSH Sekai Simulator v1.0.1 Beta 1
 
 DSH 私人角色推演插件：**独立现场工作台 + DSH 原生会话/模型/流式响应 + 规则原文注入 + 事实账本**。
 
@@ -66,7 +66,7 @@ bindings.json               会话 ↔ 故事绑定
 
 ### 生产规则部署
 
-锁定的生产包是 `author-production-2026-11-03`，manifest 原始 SHA-256 为 `b13f5b1ba4cbde23a0e89f6840921ecab6ccafda716fb8a04dd4164e295f0ece`。工作区部署源为 `E:\Agent工作区\rulepacks\production-2026-11-03`，包含 manifest 和五份作者原文。候选父目录下的 `production-rule-fixture/` 也是经相同指纹验证的副本。包内 `rules/` 是合成夹具。
+当前默认公共包为 `author-production-beta1-2026-12-06`，只给 formal 追加“同一节点的跨轮处理”语义；旧包 `author-production-2026-11-03` 作为回退与旧配置兼容策略保留。仓库 `production-rules/` 为当前默认，`production-rule-fixture/` 为旧版测试/回退副本。包内 `source/rules/` 仍是合成夹具，用户 dataDir 的规则不被自动覆盖。
 
 在停用目标隔离实例期间，创建独立的插件数据目录。在默认配置下，该目录是隔离 `DSH_HOME` 下的 `roleplay-lab`；若配置了 `dataDir`，则使用配置的目录。以 PowerShell 为例：
 
@@ -83,7 +83,7 @@ if ($LASTEXITCODE -ne 0) { throw '生产规则部署失败' }
 
 若已有 `rules` 与批准包不同，先保留原目录。若该隔离目录确需换包，停用宿主并将已有 `rules` 整目录移到备份位置，再重新运行工具。此流程也适用于宿主首启创建的空 `rules`。命令失败时应查看标准错误。普通暂存失败会清理暂存文件，终止进程留下的 `.rules-staging-*` 可在确认没有部署进程使用它后移至备份位置。目标复核失败时工具会尝试隔离本次发布的目录，并报告位置。
 
-生产 Profile 应保留 bundle 的 `ruleIntegrity: production`，禁止覆盖为 `synthetic-test`。后者仅用于明确隔离的开发测试。规则正文、manifest、换行或顺序变更须经过版本审查，同时更新 `rule-pack.js` 中 `POLICIES.production` 的独立预期指纹，再重新构建候选。部署使用批准的原始文件字节，禁止在目标手改或重生成 manifest。
+生产 Profile 可使用 `production-beta1`（新默认）或 `production`（旧包回退），禁止覆盖为 `synthetic-test`。后者仅用于明确隔离的开发测试。规则正文、manifest、换行或顺序变更须经过版本审查，同时更新 `rule-pack.js` 对应策略的独立预期指纹，再重新构建候选。部署使用批准的原始文件字节，禁止在目标手改或重生成 manifest；部署器默认新包，可显式 `--policy production` 回退。
 
 ### 替换为真实角色卡 / 状态
 
@@ -103,9 +103,9 @@ if ($LASTEXITCODE -ne 0) { throw '生产规则部署失败' }
 - 状态栏显示：规则包版本/文件字符数/哈希、角色卡、状态版本/哈希、会话实际 preset、故事模式。
   若绑定会话的 preset 不是 `roleplay-lab`（例如 Complete Persona），显示「推演规则不会注入」警告——
   这是基于宿主 `agentPreset` 会话投影的**预设级提示**；插件无法在请求组装时检测自己的段落是否被完整人格静默排除。
-- 场景与状态是**尾部运行时帧**：它们以 runtime-context 快照追加在历史末尾（不是 system 段），
-  因此规则/卡不变时 system 前缀保持稳定；每次编辑后下一轮自动追加新版本帧。
-  实测：18 轮连续会话中，状态帧只在状态变更时新增（不是每轮累积），最新帧始终在历史末尾。
+- 场景、状态、人物目标、认知与记忆组成**尾部运行时帧**：生命周期开启时是一个可校验、可退休的自有帧，旧配置则分 runtime-context 段。规则/卡不变时 system 前缀保持稳定。
+- 帧身份同时考虑派生内容：作者查询若改变世界激活结果或记忆命中，会退休旧帧；查询改变但有效结果相同则复用，避免每轮重建。revision 不保存作者原文。
+- 实测：18 轮连续会话中，状态帧只在状态变更时新增（不是每轮累积），最新帧始终在历史末尾。
 - 上下文压缩：preset 组合了宿主 `compaction-basic`。实测最新状态帧在连续多次压缩后仍保留，
   更早的旧帧会被压缩裁掉；system 前缀不变。
 - 生成后检查：每轮结束调用宿主检查接口，报告元叙述/分析泄漏关键词与规则哈希漂移；

@@ -1,10 +1,10 @@
-# DSH Sekai Simulator 1.0.1 安装 / 升级 / 卸载说明
+# DSH Sekai Simulator 1.0.1 Beta 1 安装 / 升级 / 卸载说明
 
-> 包名：`@local/dsh-sekai-simulator`　版本：`1.0.1`
+> 包名：`@local/dsh-sekai-simulator`　版本：`1.0.1-beta.1`
 > 验证宿主：DeepSeek Harness Desktop `0.2.2-rc.5`（兼容声明 `0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5`）
 > 平台：Windows 10/11（本版仅在 Windows + DSH Desktop 0.2.2-rc.5 上实测）
 
-1.0.1 只修复安装与集成方式，业务代码与 1.0.0 完全一致（`source/` 目录逐字节未改动）。
+1.0.1 Beta 1 是推演内核更新：修复派生上下文帧失效、提供可回退的跨轮规则候选，并统一检查/实验装配。旧 1.0.1 仅修复安装与集成方式，其业务基线见历史文档。
 
 ---
 
@@ -54,26 +54,26 @@ dsh plugin --profile seka add "https://github.com/379385796-sys/dsh-sekai-simula
 发行包位于仓库 `release/`：
 
 ```
-release/local-dsh-sekai-simulator-1.0.1.tgz
+release/local-dsh-sekai-simulator-1.0.1-beta.1.tgz
 release/SHA256SUMS.txt
-release/release-lock-1.0.1.json
+release/release-lock-1.0.1-beta.1.json
 ```
 
 ### 3.1 Desktop 图形界面
 
-插件管理器 → 选择「从本地文件安装」→ 选中 `local-dsh-sekai-simulator-1.0.1.tgz` → 确认。
+插件管理器 → 选择「从本地文件安装」→ 选中 `local-dsh-sekai-simulator-1.0.1-beta.1.tgz` → 确认。
 
 ### 3.2 命令行
 
 ```powershell
-dsh plugin --profile seka add "E:\path\to\local-dsh-sekai-simulator-1.0.1.tgz"
+dsh plugin --profile seka add "E:\path\to\local-dsh-sekai-simulator-1.0.1-beta.1.tgz"
 ```
 
 安装前可校验哈希：
 
 ```powershell
-Get-FileHash .\local-dsh-sekai-simulator-1.0.1.tgz -Algorithm SHA256
-# 应为 3f53b7960e09ca50e1ae6475b82436ffc37c24578648daaf67a20772a880fba9
+Get-FileHash .\local-dsh-sekai-simulator-1.0.1-beta.1.tgz -Algorithm SHA256
+# 应与 release/SHA256SUMS.txt 中本次构建值一致；旧 1.0.1 包哈希不再适用
 ```
 
 ---
@@ -108,7 +108,7 @@ Get-FileHash .\local-dsh-sekai-simulator-1.0.1.tgz -Algorithm SHA256
    curl.exe http://127.0.0.1:3080/x-rp-lab/status
    ```
 
-   正常应返回 `ok:true`、`presetId:"roleplay-lab"`、`rulePack.id:"author-production-2026-11-03"`、`issue:null`。
+   正常应返回 `ok:true`、`presetId:"roleplay-lab"`、`rulePack.id:"author-production-beta1-2026-12-06"`、`issue:null`。旧安装保留旧规则时显示 `author-production-2026-11-03` 同样合法。
 
 ---
 
@@ -130,11 +130,14 @@ Get-FileHash .\local-dsh-sekai-simulator-1.0.1.tgz -Algorithm SHA256
 
 ---
 
-## 六、升级
+## 六、升级与回退
 
 - **tgz 方式**：直接用新版本 tgz 重新安装覆盖；profile 依赖记录会更新，数据目录保持不变。
 - **GitHub 方式**：把依赖固定到新提交后执行更新（DSH 要求 40 位完整提交哈希）。
 - 升级后重新确认 `/x-rp-lab/status` 的 `rulePack.id` 与 `issue` 字段。
+- **规则不会自动迁移**：旧 `production` 与 Beta 1 的 `production-beta1` 均可校验。新 bundle 默认使用新包，但已有 `rules` 不被覆盖。
+- 如需回退到旧公共规则，先批准备份并移开当前 `rules`，再使用包内旧副本 `production-rule-fixture/` 与 `--policy production` 部署。不要直接删除或覆盖用户规则。详细命令见 `AGENTS.md`。
+- 候选条款只影响 formal，不影响 pure；跨人物和长期效果须另行真实使用验收。
 
 ## 七、卸载
 
@@ -168,4 +171,4 @@ Get-FileHash .\local-dsh-sekai-simulator-1.0.1.tgz -Algorithm SHA256
 
 - 插件只通过 `127.0.0.1` 回环提供 `/x-rp-lab` 接口，非回环请求一律 403。
 - 发行包不包含任何密钥、私人故事或开发机绝对路径。
-- 生产规则完整性：`ruleIntegrity: production` 由 patch 固定；规则文件哈希与 `production-rules/manifest.json` 绑定，篡改会在模型请求边界被拒绝（`synthetic-test` 仅用于隔离测试环境，不在本发行中启用）。
+- 生产规则完整性：新 bundle 默认 `ruleIntegrity: production-beta1`，旧配置 `production` 继续支持；规则文件哈希与对应 manifest 绑定，篡改会在模型请求边界被拒绝（`synthetic-test` 仅用于隔离测试环境，不在本发行中启用）。

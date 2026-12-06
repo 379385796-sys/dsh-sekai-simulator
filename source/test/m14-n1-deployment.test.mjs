@@ -8,7 +8,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loadRulePack, requireValidRules } from '../rule-pack.js'
 
-const fixture = fileURLToPath(new URL('../../production-rule-fixture/', import.meta.url))
+const fixture = fileURLToPath(new URL('../../production-rules/', import.meta.url))
 const cli = fileURLToPath(new URL('../deploy-production-rules.mjs', import.meta.url))
 const names = ['manifest.json', ...JSON.parse(readFileSync(join(fixture, 'manifest.json'))).files.map(file => file.path)]
 
@@ -52,9 +52,9 @@ test('fresh isolated deployment and identical repeat preserve all six original f
   const env = setup(t)
   const initial = successful(env.deploy())
   assert.equal(initial.status, 'deployed')
-  assert.equal(initial.pack, 'author-production-2026-11-03')
-  assert.equal(initial.manifestSha256, 'b13f5b1ba4cbde23a0e89f6840921ecab6ccafda716fb8a04dd4164e295f0ece')
-  const pack = loadRulePack(env.target, 'production')
+  assert.equal(initial.pack, 'author-production-beta1-2026-12-06')
+  assert.equal(initial.manifestSha256, '9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2')
+  const pack = loadRulePack(env.target, 'production-beta1')
   requireValidRules(pack, 'formal', true)
   requireValidRules(pack, 'pure', true)
   assert.deepEqual(snapshot(env.target), snapshot(env.source))

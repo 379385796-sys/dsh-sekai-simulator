@@ -118,8 +118,8 @@ else {
     }
     fail(`patch 行 ${row.id} 引用未知包：${row.name}`);
   }
-  if (!patch.includes('ruleIntegrity: production')) fail('patch 未声明 ruleIntegrity: production');
-  else ok('patch 声明 ruleIntegrity: production');
+  if (!/ruleIntegrity:\s*production(?:-beta1)?\b/.test(patch)) fail('patch 未声明受支持的 production 规则策略');
+  else ok(`patch 声明 ${patch.match(/ruleIntegrity:\s*(production(?:-beta1)?)\b/)?.[1]}`);
 }
 
 // 5) 运行时 import 全部可解析

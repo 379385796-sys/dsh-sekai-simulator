@@ -98,18 +98,24 @@ test('formal and pure deliver the exact pinned bodies and switch modes without s
   assert.equal(status.expectedManifestSha256, expectedManifest)
   assert.equal(status.issue, null)
   assert.deepEqual(status.modeIssues, {})
+  // Both modes are checked independently before any narrative turn is committed.
+  // Once a story has started, its initial mode is intentionally locked.
   assert.equal((await env.send()).kind, 'stop')
   const formal = env.calls[0].messages[0]
   checkRaw(formal, ['general', 'calltable', 'scene-seed'])
-  await env.service.updateMode(env.storyId, 'pure')
-  await assertRefused(env, 'request-rules-mismatch', 'pure-guide', { messages: [formal] }, 'pure')
+  const pureEnv = await setup({ mode: 'pure' })
+  assert.equal((await pureEnv.send()).kind, 'stop')
+  const pure = pureEnv.calls[0].messages[0]
+  checkRaw(pure, ['pure-guide', 'pure-calltable', 'scene-seed'])
+  await assertRefused(pureEnv, 'request-rules-mismatch', 'pure-guide', { messages: [formal] }, 'pure')
+  const before = pureEnv.calls.length
+  const wrongMode = await pureEnv.send({ messages: [formal] })
+  assert.equal(pureEnv.calls.length, before)
+  assert.equal(wrongMode.kind, 'error')
+  assert.equal(wrongMode.failure.code, 'E_RULE_INTEGRITY')
+  assert.match(wrongMode.failure.message, /request-rules-mismatch/)
   assert.equal((await env.send()).kind, 'stop')
-  checkRaw(env.calls[1].messages[0], ['pure-guide', 'pure-calltable', 'scene-seed'])
-  const pure = env.calls[1].messages[0]
-  await env.service.updateMode(env.storyId, 'formal')
-  await assertRefused(env, 'request-rules-mismatch', 'general', { messages: [formal, pure] })
-  assert.equal((await env.send()).kind, 'stop')
-  assert.deepEqual(env.calls[2].messages[0].content, formal.content)
+  assert.deepEqual(env.calls[1].messages[0].content, formal.content)
 })
 
 for (const [mode, fileId, damage, problem] of [
@@ -150,8 +156,20 @@ test('a missing seed is tolerated only with a real scene source, and inactive-mo
   env.service.reloadRules()
   assert.equal((await env.send()).kind, 'stop')
   checkRaw(env.calls[0].messages[0], ['general', 'calltable'])
-  await env.service.updateMode(env.storyId, 'pure')
-  await assertRefused(env, 'missing', entries.get('pure-guide').path, undefined, 'pure')
+  const pureEnv = await setup({ mode: 'pure' })
+  await pureEnv.service.updateScene(pureEnv.storyId, { time: '日间' })
+  unlinkSync(pureEnv.file('scene-seed'))
+  unlinkSync(pureEnv.file('general'))
+  unlinkSync(pureEnv.file('calltable'))
+  pureEnv.service.reloadRules()
+  assert.equal((await pureEnv.send()).kind, 'stop')
+  checkRaw(pureEnv.calls[0].messages[0], ['pure-guide', 'pure-calltable'])
+  const before = pureEnv.calls.length
+  const verdict = await pureEnv.send({ messages: [env.calls[0].messages[0]] })
+  assert.equal(pureEnv.calls.length, before)
+  assert.equal(verdict.kind, 'error')
+  assert.equal(verdict.failure.code, 'E_RULE_INTEGRITY')
+  assert.match(verdict.failure.message, /request-rules-mismatch/)
 })
 
 test('cold startup and reload with missing manifest cannot fall back to bundled synthetic rules', async () => {
@@ -301,12 +319,14 @@ test('a local HTTP stub observes valid requests while every missing-file dispatc
   }
   assert.equal((await env.send()).kind, 'stop')
   checkRaw(wire[0].messages[0], ['general', 'calltable', 'scene-seed'])
-  await env.service.updateMode(env.storyId, 'pure')
-  assert.equal((await env.send()).kind, 'stop')
+  const pureEnv = await setup({ mode: 'pure' })
+  const pureRuntime = pureEnv.service.ctx.get('llm')
+  pureRuntime.adapterStream = runtime.adapterStream
+  assert.equal((await pureEnv.send()).kind, 'stop')
   checkRaw(wire[1].messages[0], ['pure-guide', 'pure-calltable', 'scene-seed'])
-  unlinkSync(env.file('pure-guide'))
+  unlinkSync(pureEnv.file('pure-guide'))
   for (let n = 0; n < 3; n++) {
-    const reason = await env.send()
+    const reason = await pureEnv.send()
     assert.equal(reason.failure.code, 'E_RULE_INTEGRITY')
   }
   assert.equal(wire.length, 2)

@@ -544,6 +544,58 @@ test('F4 世界资料未变时：revision 稳定（不无意义重建帧）', as
   assert.notEqual(c.source.revision, a.source.revision)
 })
 
+test('BETA1-D1 作者输入改变派生世界视图时 revision 必须更新', async () => {
+  const { service, dataDir } = await makeService()
+  const storyId = await storyWithWorld(service, dataDir)
+  const firstParts = service.promptPartsForStory(storyId, { query: '我和久美子在学校门口见面。' })
+  const first = prepareContext('m9-query', firstParts, { turn: 1, step: 1 })
+  assert.equal(firstParts.meta.worldTime.conditionsActive, true)
+  const secondParts = service.promptPartsForStory(storyId, { query: '第二天早上，我和久美子来到音乐教室。' })
+  const second = prepareContext('m9-query', secondParts, { turn: 2, step: 1 })
+  assert.equal(secondParts.meta.worldTime.conditionsActive, false)
+  assert.notEqual(secondParts.worldContext, firstParts.worldContext)
+  assert.notEqual(second.source.revision, first.source.revision,
+    '派生世界视图变化不能复用上一作者输入的旧帧')
+  assert.notEqual(second.source.revisions.world.projectionHash, first.source.revisions.world.projectionHash)
+  assert.equal(JSON.stringify(second.source.revisions).includes('第二天早上'), false,
+    'revision 不得持久化作者原文')
+})
+
+test('BETA1-D2 作者输入变化但派生世界视图不变时 revision 保持稳定', async () => {
+  const { service, dataDir } = await makeService()
+  const storyId = await storyWithWorld(service, dataDir)
+  const a = prepareContext('m9-same-view', service.promptPartsForStory(storyId, { query: '久美子翻开乐谱。' }), { turn: 1, step: 1 })
+  const b = prepareContext('m9-same-view', service.promptPartsForStory(storyId, { query: '她把这一页重新看了一遍。' }), { turn: 2, step: 1 })
+  assert.equal(a.source.revisions.world.projectionHash, b.source.revisions.world.projectionHash)
+  assert.equal(a.source.revision, b.source.revision, '查询文字不同但激活视图相同，不应制造无意义重建')
+})
+
+test('BETA1-M1 不同查询改变记忆命中时 revision 更新，且不保存查询原文', async () => {
+  const { service, dataDir } = await makeService()
+  const storyId = await storyWithWorld(service, dataDir)
+  turn(service, storyId, 'm9-memory', 1, '丽奈把乐谱收进盒子。', '我们去音乐教室。')
+  turn(service, storyId, 'm9-memory', 2, '她在桥边买了一杯咖啡。', '桥边有家咖啡店。')
+  const firstParts = service.promptPartsForStory(storyId, { query: '丽奈的乐谱收进盒子了吗？', includeRecent: true })
+  const first = prepareContext('m9-memory', firstParts, { turn: 1, step: 1 })
+  const secondParts = service.promptPartsForStory(storyId, { query: '她在哪里买了咖啡？', includeRecent: true })
+  const second = prepareContext('m9-memory', secondParts, { turn: 2, step: 1 })
+  assert.notEqual(firstParts.memory, secondParts.memory)
+  assert.notEqual(second.source.revisions.memory.frameHash, first.source.revisions.memory.frameHash)
+  assert.notEqual(second.source.revision, first.source.revision)
+  assert.equal(JSON.stringify(second.source.revisions.memory).includes('宇治桥怎么走'), false)
+  assert.equal(JSON.stringify(second.source.revisions.memory).includes('丽奈的乐谱'), false)
+})
+
+test('BETA1-M2 查询变化但记忆结果相同时保持 revision 稳定', async () => {
+  const { service, dataDir } = await makeService()
+  const storyId = await storyWithWorld(service, dataDir)
+  const a = prepareContext('m9-memory-stable', service.promptPartsForStory(storyId, { query: '完全不同的第一句。' }), { turn: 1, step: 1 })
+  const b = prepareContext('m9-memory-stable', service.promptPartsForStory(storyId, { query: '完全不同的第二句。' }), { turn: 2, step: 1 })
+  assert.equal(a.source.revisions.memory.frameHash, b.source.revisions.memory.frameHash)
+  assert.deepEqual(a.source.revisions.memory.hits, b.source.revisions.memory.hits)
+  assert.equal(a.source.revision, b.source.revision)
+})
+
 // ── G. 安全与退化 ─────────────────────────────────────────────────────────
 test('G1 无 world.json 的既有故事：正常运行，worldContext 为空', async () => {
   const { service, dataDir } = await makeService()

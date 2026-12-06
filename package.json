@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-sekai-simulator",
-  "version": "1.0.1",
+  "version": "1.0.1-beta.1",
   "private": true,
   "type": "module",
   "description": "DSH 原生故事工作台：独立故事世界、多角色卡、事实账本、长期记忆与原生会话绑定的沉浸式角色推演（roleplay-lab 独立 preset）。",

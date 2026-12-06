@@ -119,7 +119,7 @@ test('B2 Inspector 合计计入 prologue，且与尾部块一致', async () => {
   const parts = service.promptPartsForStory(storyId, {})
   const inspector = service.inspectStory(storyId, { sessionId: 'session-b2' })
 
-  const expected = ['scene', 'state', 'prologue', 'worldContext', 'cognition', 'memory']
+  const expected = ['scene', 'state', 'prologue', 'worldContext', 'standing', 'cognition', 'memory']
     .reduce((sum, name) => sum + (parts[name] ?? '').length, 0)
   assert.equal(inspector.totals.tailChars, expected, 'tailChars 必须覆盖全部尾部块')
   assert.ok(inspector.totals.tailChars >= parts.prologue.length)
@@ -143,7 +143,7 @@ test('B3 没有前置剧情的旧故事：帧文本、revisions、证据包都�
 
   const inspector = service.inspectStory(storyId, { sessionId: 'session-b3' })
   assert.ok(inspector.omissions.some(item => item.id === 'prologue' && item.reason === 'no-prologue'))
-  assert.equal(inspector.totals.tailChars, ['scene', 'state', 'worldContext', 'cognition', 'memory']
+  assert.equal(inspector.totals.tailChars, ['scene', 'state', 'worldContext', 'standing', 'cognition', 'memory']
     .reduce((sum, name) => sum + (parts[name] ?? '').length, 0))
 
   // 重复装配得到同一 revision：帧可复用，不因新增字段抖动。
@@ -205,6 +205,8 @@ test('B6 abTurn 的实验系统段包含前置剧情', async () => {
   assert.equal(result.reply.raw, '正文')
   assert.equal(countBlocks(captured[0]), 1, '实验装配同样只能出现一次')
   assert.ok(captured[0].indexOf('【状态：') < captured[0].indexOf('【前置剧情：'))
+  assert.ok(captured[0].includes('【人物目标'), '实验装配必须与生产同样包含人物目标')
+  assert.ok(captured[0].includes('【世界常识'), '实验装配必须与生产同样包含世界资料')
 })
 
 test('B7 前端保存守卫：切故事与读失败都不允许提交', () => {

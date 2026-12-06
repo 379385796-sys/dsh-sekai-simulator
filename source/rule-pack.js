@@ -11,6 +11,14 @@ const POLICIES = {
     manifestSha256: 'b13f5b1ba4cbde23a0e89f6840921ecab6ccafda716fb8a04dd4164e295f0ece',
     required: { formal: ['general', 'calltable'], pure: ['pure-guide', 'pure-calltable'] },
   },
+  // Beta 1 ships a new default pack but keeps the previous production identity
+  // valid. Existing user data/config is never migrated or overwritten implicitly.
+  'production-beta1': {
+    id: 'author-production-beta1-2026-12-06',
+    version: '2026-12-06-beta.1',
+    manifestSha256: '9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2',
+    required: { formal: ['general', 'calltable'], pure: ['pure-guide', 'pure-calltable'] },
+  },
   'synthetic-test': {
     id: 'synthetic-formal-v1',
     version: '2026-11-03',

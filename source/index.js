@@ -3659,6 +3659,8 @@ export class RoleplayLabService extends Service {
       ['state', 310, parts.state],
       // M10-4：前置剧情在 state 之后、世界常识之前——先读此刻处境，再读开始前的背景。
       ['prologue', 311, parts.prologue],
+      ['world-context', 312, parts.worldContext],
+      ['standing', 315, parts.standing],
       ['cognition', 320, parts.cognition],
       ['memory', 330, parts.memory],
     ]
@@ -3822,6 +3824,8 @@ export class RoleplayLabService extends Service {
       parts.state,
       // M10-4B：实验接口也必须看到前置剧情，否则 A/B 结论与真实装配不同源。
       parts.prologue,
+      parts.worldContext,
+      includeCognition ? parts.standing : '',
       includeCognition ? parts.cognition : '',
       includeMemory ? parts.memory : '',
       // 仅实验接口：帮助模型进入"续写正文"而不是复述/讨论作者输入。
@@ -4822,6 +4826,11 @@ export class RoleplayLabService extends Service {
         cognitionMemoryBudget: COGNITION_MEMORY_BUDGET_CHARS,
         cognitionMemoryStandingBudget: COGNITION_MEMORY_STANDING_BUDGET_CHARS,
         memoryChars: memoryMeta.chars,
+        memoryProjection: {
+          frameHash: memoryView ? sha256(memoryView.frame ?? '') : null,
+          hits: memoryView?.hits?.map(hit => ({ id: hit.id ?? hit.doc?.id ?? null, reason: hit.reason ?? null })) ?? [],
+          excluded: memoryView?.excluded?.map(hit => ({ id: hit.id ?? hit.doc?.id ?? null, reason: hit.reason ?? null })) ?? [],
+        },
         memoryHash: memory ? sha256(memory) : null,
         memoryHits: memoryMeta.hits,
         memoryExcluded: memoryMeta.excluded,
@@ -4831,6 +4840,13 @@ export class RoleplayLabService extends Service {
         worldStatus: worldParts.meta.status,
         worldVersion: worldParts.meta.version,
         worldHash: worldParts.meta.hash,
+        worldProjectionHash: sha256(JSON.stringify({
+          text: worldParts.text,
+          activePlaceId: worldParts.meta.activePlaceId,
+          conditionsActive: worldParts.meta.conditionsActive ?? null,
+          entries: worldParts.meta.entries ?? [],
+          briefs: worldParts.meta.briefs ?? [],
+        })),
         worldChars: charLength(worldContext),
         worldBudget: WORLD_CONTEXT_BUDGET_CHARS,
         worldActivePlaceId: worldParts.meta.activePlaceId,

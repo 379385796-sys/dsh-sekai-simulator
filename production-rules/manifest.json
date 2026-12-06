@@ -1,8 +1,8 @@
 {
-  "id": "author-production-2026-11-03",
-  "name": "作者生产准则包（v6.1.3 回滚版）",
-  "version": "2026-11-03",
-  "description": "按生产目录实际文件接入：总则 v6.1.3、角色推演调用表 v1.6.1、纯角色指南 v1.1.5、纯角色调用表 v1.3.3、场景种子卡 v1.4.1。v6.1.4–v6.1.6 为历史归档，不接入。轻量版 v5.1v5 不经正式/纯角色调用表，不放入本包。",
+  "id": "author-production-beta1-2026-12-06",
+  "name": "作者生产准则包（v6.1.3 + Beta 1 跨轮语义）",
+  "version": "2026-12-06-beta.1",
+  "description": "基于既有公共 v6.1.3 回滚包，仅新增同一情绪/关系节点的跨轮处理语义；旧 author-production-2026-11-03 保留兼容。",
   "files": [
     {
       "id": "general",
@@ -10,9 +10,9 @@
       "role": "core",
       "order": 10,
       "version": "v6.1.3",
-      "chars": 14985,
-      "lines": 312,
-      "sha256": "5b539218d9987c1d4341c79a207d7d4e19c00b6925ab5de7b2db41e757facb3d"
+      "chars": 15240,
+      "lines": 313,
+      "sha256": "4ba925d58e851121f9ed0c5b8a8a0460277e71aa6562bbb913774bedf1cf8f31"
     },
     {
       "id": "calltable",

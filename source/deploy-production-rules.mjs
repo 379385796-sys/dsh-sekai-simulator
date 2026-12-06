@@ -35,8 +35,9 @@ function checkIsolation(dataDir) {
   }
 }
 
-function readPinnedProduction(dir) {
-  const pack = loadRulePack(dir, 'production')
+function readPinnedProduction(dir, policy = 'production-beta1') {
+  if (!['production', 'production-beta1'].includes(policy)) throw new Error('不支持的规则完整性策略：' + policy)
+  const pack = loadRulePack(dir, policy)
   requireValidRules(pack, 'formal', true)
   requireValidRules(pack, 'pure', true)
   const files = [
@@ -72,8 +73,8 @@ function existingDeployment(target, files) {
   }
 }
 
-function deploy(source, dataDir) {
-  const { pack, files } = readPinnedProduction(source)
+function deploy(source, dataDir, policy = 'production-beta1') {
+  const { pack, files } = readPinnedProduction(source, policy)
   const target = join(dataDir, 'rules')
   const result = { status: 'unchanged', target, pack: pack.id, version: pack.version, manifestSha256: pack.manifestSha256 }
   if (entry(target)) {
@@ -117,12 +118,12 @@ function deploy(source, dataDir) {
 
 try {
   const { values } = parseArgs({
-    options: { source: { type: 'string' }, 'isolated-data-dir': { type: 'string' } },
+    options: { source: { type: 'string' }, 'isolated-data-dir': { type: 'string' }, policy: { type: 'string' } },
   })
   const source = directory(values.source, '--source')
   const dataDir = directory(values['isolated-data-dir'], '--isolated-data-dir')
   checkIsolation(dataDir)
-  console.log(JSON.stringify(deploy(source, dataDir)))
+  console.log(JSON.stringify(deploy(source, dataDir, values.policy ?? 'production-beta1')))
 } catch (error) {
   console.error('生产规则部署失败。' + error.message)
   process.exitCode = 1

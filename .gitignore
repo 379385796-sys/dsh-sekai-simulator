@@ -7,3 +7,6 @@ credentials*
 qa-*/
 runtime/
 userdata/
+.sandbox/
+release-beta1/
+production-rule-fixture/

@@ -1,4 +1,4 @@
-﻿# DSH Sekai Simulator 1.0.1 发行构建脚本（Windows PowerShell 5.1 / pwsh 7 通用）
+﻿# DSH Sekai Simulator 发行构建脚本（Windows PowerShell 5.1 / pwsh 7 通用）
 # 用法： powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 # 产出： release\local-dsh-sekai-simulator-<version>.tgz、release\SHA256SUMS.txt、release\release-lock-<version>.json
 param(
@@ -15,9 +15,11 @@ function Find-Node {
   param([string]$Explicit)
   if ($Explicit -and (Test-Path $Explicit)) { return $Explicit }
   $candidates = @(
-    (Join-Path $env:USERPROFILE ".dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"),
-    (Join-Path $env:DSH_HOME "dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe")
+    (Join-Path $env:USERPROFILE ".dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe")
   )
+  if ($env:DSH_HOME) {
+    $candidates += (Join-Path $env:DSH_HOME "dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe")
+  }
   foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { return $c } }
   $cmd = Get-Command node -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
@@ -28,9 +30,11 @@ function Find-Pnpm {
   param([string]$Node, [string]$Explicit)
   if ($Explicit -and (Test-Path $Explicit)) { return $Explicit }
   $candidates = @(
-    (Join-Path $env:USERPROFILE ".dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs"),
-    (Join-Path $env:DSH_HOME "dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs")
+    (Join-Path $env:USERPROFILE ".dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs")
   )
+  if ($env:DSH_HOME) {
+    $candidates += (Join-Path $env:DSH_HOME "dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs")
+  }
   foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { return $c } }
   $cmd = Get-Command pnpm -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
@@ -81,7 +85,7 @@ Set-Content -Path (Join-Path $OutDir "SHA256SUMS.txt") -Value $sums -Encoding as
 $lock = [ordered]@{
   name = $pkg.name
   version = $version
-  build = "installable-bundle-1.0.1"
+  build = "simulation-core-beta1"
   packageJsonSha256 = $pkgSha
   tarball = $tgz.Name
   tarballBytes = $tgz.Length

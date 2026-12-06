@@ -13,7 +13,7 @@
     - id: roleplay-lab
       name: '@local/dsh-sekai-simulator'
       config:
-        ruleIntegrity: production
+        ruleIntegrity: production-beta1
 
     - id: preset-roleplay-lab
       name: '@deepseek-ai/dsh-agent-preset'

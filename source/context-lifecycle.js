@@ -69,8 +69,28 @@ export function prepareContext(sessionId, parts, position = {}) {
     // reusableContext() 会复用旧帧，新世界状态永远进不了 Prompt——而新增 parts 字段
     // 却不进 revisions 正是「看起来能工作、实际静默失效」的经典形态。
     // 用 hash（已归一化内容）而不是 version，才能在「重复提交同一份」时不抖动。
-    world: { version: parts.meta.worldVersion ?? null, hash: parts.meta.worldHash ?? null },
+    world: {
+      version: parts.meta.worldVersion ?? null,
+      hash: parts.meta.worldHash ?? null,
+      // World content is also derived from the current native author query. The
+      // persisted world.json hash alone cannot invalidate a frame when a new query
+      // activates a different place or suspends stale temporal conditions. Keep a
+      // digest of the actual projection/activation state, never the author text.
+      projectionHash: parts.meta.worldProjectionHash ?? null,
+      conditionsActive: parts.meta.worldTime?.conditionsActive ?? null,
+      activePlaceId: parts.meta.worldActivePlaceId ?? null,
+    },
     cards: parts.meta.cardHashes ?? [], rules: { version: parts.meta.rulePackVersion ?? null, hash: parts.meta.ruleHash ?? null },
+    // Retrieval results can change even when ledger/state/scene are unchanged.
+    // Only the rendered frame and actual hits define identity. The query hash and
+    // excluded-candidate reasons remain diagnostic only: if two queries produce
+    // the same useful evidence, reusing the frame is both correct and cheaper.
+    memory: parts.meta.memoryProjection
+      ? {
+          frameHash: parts.meta.memoryProjection.frameHash,
+          hits: parts.meta.memoryProjection.hits,
+        }
+      : null,
   }
   const revision = digest({ sessionId, revisions, text })
   return createUserMessage({ content: [{ type: 'text', text }], source: {
