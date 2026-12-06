@@ -38,8 +38,7 @@
 
 `local-dsh-sekai-simulator-1.0.1-beta.1.tgz`
 
-- 字节：778,755
-- SHA-256：`fdb8ca6f17296b4dd6bd522e5fbd682b8197a3a41da8f6bf412d27a480ad9758`
+- 字节与 SHA-256：见 Release 附件旁的 `SHA256SUMS.txt` 和 `release-lock-1.0.1-beta.1.json`；不在包内自嵌哈希，避免自引用变化。
 - 规则 manifest SHA-256：`9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2`
 
 安装与回退见 `docs/INSTALL.zh-CN.md` 和 `AGENTS.md`。

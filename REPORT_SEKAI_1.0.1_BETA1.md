@@ -175,8 +175,8 @@ Inspector 和 `abTurn` 漏掉 standing/world，导致检查器和实验系统看
 - 拟 Tag：`v1.0.1-beta.1`
 - 拟 Release：`SEKAI Simulator 1.0.1 Beta 1 — Simulation Core Update`（Pre-release）
 - 发行包：`release-beta1/local-dsh-sekai-simulator-1.0.1-beta.1.tgz`
-- 字节：778,755
-- SHA-256：`fdb8ca6f17296b4dd6bd522e5fbd682b8197a3a41da8f6bf412d27a480ad9758`
+- 字节：778,730
+- SHA-256：`a06965233443789f66bfc91ab866faa86ed0879eb1767e9bf17478960e3acd74`（以 `release-beta1/SHA256SUMS.txt` 为发布校验源）
 - 规则 manifest：`9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2`
 - Release Notes：`RELEASE_NOTES_1.0.1-beta.1.md`
 
