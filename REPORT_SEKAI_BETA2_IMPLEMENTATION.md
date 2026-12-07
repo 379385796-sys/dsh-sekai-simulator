@@ -79,7 +79,7 @@ SEKAI 删除职责保持最终产品决策：只删除目标 SEKAI 故事专属�
 - 完整删除经真实 UI 创建并执行任务 `delete-8a30ca27-ed1f-42ef-90b8-0a7c32efccb1`；原生会话 `session-63ba6091…` 与故事 `story-journey-f274402c…` 均 `done:true`。最终磁盘核验：故事目录不存在、原生投影不存在、转录工件数为 0。
 - 工程负向断言继续证明部分失败/重试、恢复竞争、新增意外绑定、符号链接、其他故事、外部插件模拟数据和用户源文件保护。没有主动删除其他插件数据。
 
-证据索引：`audit\final-integration\final-suite-report.json`（实际位于 `audit\harness\logs`）、`final-restart-evidence.json`、`final-ui-only-evidence.json`、`fork-confirmed-result.json`、`deletion-disk-evidence.json` 与同名 PNG/TXT。
+证据索引：`audit\harness\logs\final-suite-report.json`、`audit\final-integration\final-restart-evidence.json`、`final-ui-only-evidence.json`、`fork-confirmed-result.json`、`deletion-disk-evidence.json`、`final-package-verification.json` 与同名 PNG/TXT。
 
 ## 6. 工程回归与历史夹具
 
@@ -101,7 +101,7 @@ SEKAI 删除职责保持最终产品决策：只删除目标 SEKAI 故事专属�
 
 最终候选已构建并从干净隔离环境实际安装：
 
-- 实现 Commit：待本地提交后写入；审计基线为 `f15b43b` / 实现 `f733504`。
+- 实现 Commit：`8536c3f fix: close beta2 defects with real host integration`；审计基线为 `f15b43b` / 实现 `f733504`。
 - 文件：`local-dsh-sekai-simulator-1.0.1-beta.2.tgz`。
 - 大小：**807,969 字节**。
 - SHA-256：`46b7048f981c38d67171b4b71eb7a1dd4961e0c8d4807600bcb57bcb5ff54817`。
