@@ -1,8 +1,8 @@
 # SEKAI Simulator 1.0.1 Beta 2：本地候选安装与回退
 
-> 状态：第二阶段工程候选，**未发布，未完成 40 轮真实模型验收**。
+> 状态：**v1.0.1-beta.2 Pre-release**，已完成 40 轮真实推演验收与发布前补验（裁决 B 级）。
 > 宿主：DeepSeek Harness Desktop `0.2.2-rc.5` / Windows；不进入 DSH 0.2.3。
-> 公开正式基线仍为 [v1.0.1-beta.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1-beta.1)。
+> 上一公开版本为 [v1.0.1-beta.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1-beta.1)；Beta 1 推演规则保持不变。
 
 ## 一、隔离安装
 
