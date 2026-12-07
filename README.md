@@ -23,7 +23,7 @@
 
 ## 文档
 
-- [Release Notes](RELEASE_NOTES_1.0.1-beta.2.md)
+- [完整版本更新公告](RELEASE_NOTES_1.0.1-beta.2.md)（功能、完整修复清单、已知限制与升级说明）
 - [安装、回退与删除边界](docs/INSTALL.zh-CN.md)
 - [第三阶段 40 轮验收手册](validation/BETA2_ACCEPTANCE.zh-CN.md)
 - [维护者接续与验证边界](AGENTS.md)
