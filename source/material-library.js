@@ -98,6 +98,7 @@ export class MaterialLibrary {
   }
 
   status() {
+    this.refreshIfStale()
     return { roots: this.data.roots.map(({ id, path, addedAt, enabled }) => ({ id, path, addedAt, enabled })), documents: this.data.documents.length }
   }
 

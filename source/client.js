@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({
+﻿window.__ModuleLoader__.load({
   id: '@local/dsh-sekai-simulator',
   factory: (require) => {
     var module = { exports: {} }
@@ -16,11 +16,23 @@ window.__ModuleLoader__.load({
 
     const API = '/x-rp-lab'
 
+    // Host-side session retention fails with raw codes such as
+    // "sessions.retain: unknown session …"; keep the reason but explain what is
+    // still possible and never imply the missing session was deleted.
+    function explainError(message) {
+      const raw = String(message ?? '')
+      if (/unknown session|sessions\.retain/iu.test(raw)) {
+        return '原生会话无法读取（宿主日志缺失或损坏）。故事资料仍可管理：可归档、仅删 SEKAI 资料或删除故事及原生对话；无法读取的会话不会被当作已删除。原始错误：' + raw
+      }
+      return raw
+    }
+
     async function api(path, init) {
       const response = await fetch(`${API}${path}`, init)
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
-        const error = new Error(body.error || `HTTP ${response.status}`)
+        const message = String(body.error || `HTTP ${response.status}`)
+        const error = new Error(explainError(message))
         error.status = response.status
         throw error
       }
@@ -1165,7 +1177,7 @@ window.__ModuleLoader__.load({
           payload.opening.attachments = payload.attachments
           await onStart(payload); requestId.current = null
           setTitle(''); setSections({ background: '', opening: '', materialDirectives: '', placeTime: '', specialWorld: '' }); setRawPrompt(''); setFiles([]); setImages([]); setViewpoint('')
-        } catch (failure) { setError(String(failure.message || failure)) } finally { setBusy('') }
+        } catch (failure) { setError(explainError(failure.message || failure)) } finally { setBusy('') }
       }
       return h('form', { className: 'sekai-journey', hidden: !visible, onSubmit: submit, 'aria-busy': Boolean(busy) },
         h('header', { className: 'sekai-journey-head' }, h('label', null, '故事名称（可选）', h('input', { value: title, maxLength: 120, placeholder: '例如：重逢之后的日常', onChange: event => setTitle(event.target.value) }))),
@@ -1679,13 +1691,14 @@ window.__ModuleLoader__.load({
         if (targetSessionId) {
           let recovered = true
           if (!unified) {
-            const reference = sessionsFace.retain(targetSessionId, { source: 'roleplay-lab' })
-            refRef.current = reference
+            try {
+              const reference = sessionsFace.retain(targetSessionId, { source: 'roleplay-lab' })
+              refRef.current = reference
             const session = reference.binding.session
             sessionRef.current = session
             unsubRef.current = session.eventSource.subscribe(publish)
-            try { await reference.ready }
-            catch (error) {
+              await reference.ready
+            } catch (error) {
               if (!selected()) return
               // 原生会话损坏/缺失不应连带让整个故事不可管理：保留故事级只读管理，
               // 明确提示原因，绝不把“读不到”当成“已删除”。
@@ -2023,7 +2036,12 @@ window.__ModuleLoader__.load({
           signal?.throwIfAborted()
           if (!unified || bindIfMissing) await refreshList(signal)
         } catch (failure) {
-          if (!signal?.aborted) setError(String(failure && failure.message ? failure.message : failure))
+          if (!signal?.aborted) {
+            const raw = String(failure && failure.message ? failure.message : failure)
+            setError(/unknown session|sessions\.retain/iu.test(raw)
+              ? '无法读取该故事的原生会话（宿主日志缺失或损坏：' + raw + '）。故事资料仍可管理：可归档、仅删 SEKAI 资料或删除故事及原生对话；无法读取的会话不会被当作已删除。'
+              : raw)
+          }
         } finally {
           if (storyReadRef.current === read) storyReadRef.current = null
           if (!signal?.aborted) setOpening(false)
@@ -2112,7 +2130,7 @@ window.__ModuleLoader__.load({
           await openBoundNativeStory(storyId, targetSessionId, controller.signal)
           if (!unified) setOverlayOpen(false)
         } catch (failure) {
-          if (!controller.signal.aborted) setError(String(failure.message || failure))
+          if (!controller.signal.aborted) setError(explainError(failure.message || failure))
         } finally {
           nativeOpeningRef.current = null
           if (!controller.signal.aborted) setBusy(false)
@@ -2136,7 +2154,7 @@ window.__ModuleLoader__.load({
           await refreshList()
           await openNativeStory(storyId, target, true)
         } catch (failure) {
-          setError(String(failure.message || failure))
+          setError(explainError(failure.message || failure))
         } finally {
           createLock.current = false
           setBusy(false)
@@ -3676,7 +3694,7 @@ window.__ModuleLoader__.load({
             const workspaceId = journeyWorkspaceId(statusBody.cwd)
             const saved = await api('/stories/' + encodeURIComponent(visibleStory.id) + '/journey', jsonWrite('POST', { workspaceId }))
             await openBoundNativeStory(saved.storyId, saved.sessionId, new AbortController().signal, { ...saved, retry: true })
-          } catch (failure) { setError(String(failure.message || failure)) }
+          } catch (failure) { setError(explainError(failure.message || failure)) }
           finally { createLock.current = false; setBusy(false) }
         }
         return h('div', { className: 'sekai-unified' },
