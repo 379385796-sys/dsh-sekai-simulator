@@ -217,6 +217,30 @@ async function restoreOfficialForkLocked(service, input = {}) {
       if (story.assets?.bodyCards) story.assets.bodyCards = Object.fromEntries(Object.entries(story.assets.bodyCards).filter(([id]) => allowed.has(id)))
       if (lstatSync(snapshot).isSymbolicLink()) throw new Error('历史快照是符号链接，拒绝复制。')
       for (const file of CARRY) if (existsSync(join(snapshot, file))) cpSync(join(snapshot, file), join(temp, file))
+      // B2-023：历史快照只保存文本状态，可能不含 opening-materials.json（图片资料较大）。
+      // 子故事从快照继承 openingHash；引用快照缺失会让之后每一轮都被 E_RULE_INTEGRITY 拒绝。
+      // 只有父目录中的开局资料能被历史 openingHash 证明为同一内容时才复用；无法证明时
+      // 明确标记为缺失，让引用装配退回动态卡与账本回执，绝不静默采用父故事最新版本。
+      const openingPath = join(temp, 'opening-materials.json')
+      const historicalOpeningHash = typeof snapshotStory.openingHash === 'string' ? snapshotStory.openingHash : null
+      if (existsSync(openingPath)) {
+        const actualOpeningHash = createHash('sha256').update(readFileSync(openingPath)).digest('hex')
+        if (historicalOpeningHash && actualOpeningHash !== historicalOpeningHash) throw new Error('历史快照的开局资料与 openingHash 不符，拒绝恢复。')
+        story.openingHash = actualOpeningHash
+      } else if (historicalOpeningHash) {
+        const parentOpening = join(parentDir, 'opening-materials.json')
+        if (existsSync(parentOpening)) {
+          const rawOpening = readFileSync(parentOpening)
+          if (createHash('sha256').update(rawOpening).digest('hex') === historicalOpeningHash) {
+            writeFileSync(openingPath, rawOpening)
+            story.openingHash = historicalOpeningHash
+          }
+        }
+      }
+      if (story.openingHash && !existsSync(openingPath)) {
+        delete story.openingHash
+        marker.unavailableHistory = [...new Set([...(marker.unavailableHistory ?? []), 'opening-materials.json'])]
+      }
     } else {
       if (input.confirmedOpeningMaterials === true && input.openingMaterials && typeof input.openingMaterials === 'object' && !Array.isArray(input.openingMaterials)) {
         const sealed = JSON.stringify(input.openingMaterials)

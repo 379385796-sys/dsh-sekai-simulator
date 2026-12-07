@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import { restoreEvidence, restoreOfficialFork, ledgerPrefixAt } from '../fork-restore.js'
 import { NativeForkRegistry } from '../native-fork.js'
 import { installOfficialForkAutomation } from '../official-fork-automation.js'
@@ -229,4 +230,49 @@ test('BETA2-F5 ledger prefix excludes later author edits and retractions', () =>
     { seq: 4, kind: 'turn', evidence: { sessionId: 'parent', messageSeq: 8 } },
   ]
   assert.deepEqual(ledgerPrefixAt(rows, 4, 'parent').map(row => row.seq), [1, 2])
+})
+
+test('BETA2-F11 fork restores opening materials when the history snapshot omits them (E_RULE_INTEGRITY regression)', async t => {
+  const h = officialHarness(t)
+  const opening = readFileSync(join(h.parentDir, 'opening-materials.json'))
+  const hash = createHash('sha256').update(opening).digest('hex')
+  const parentStory = JSON.parse(readFileSync(join(h.parentDir, 'story.json'), 'utf8'))
+  writeFileSync(join(h.parentDir, 'story.json'), JSON.stringify({ ...parentStory, openingHash: hash }))
+  const snap = join(h.parentDir, 'snapshots', 'rev-001')
+  const snapStory = JSON.parse(readFileSync(join(snap, 'story.json'), 'utf8'))
+  writeFileSync(join(snap, 'story.json'), JSON.stringify({ ...snapStory, openingHash: hash }))
+  rmSync(join(snap, 'opening-materials.json'))
+  const input = { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child }
+  const result = await h.registry.adoptOfficial({ ...input, parentStoryId: 'story-parent', inheritedEventCount: 5, preparedAt: 1, verify: async () => {} }, () => restoreOfficialFork(h.service, input))
+  assert.equal(result.status, 'restored')
+  const childDir = h.service.storyDir('story-fork-child')
+  const childOpening = join(childDir, 'opening-materials.json')
+  assert.equal(existsSync(childOpening), true)
+  assert.equal(createHash('sha256').update(readFileSync(childOpening)).digest('hex'), hash)
+  assert.equal(JSON.parse(readFileSync(join(childDir, 'story.json'), 'utf8')).openingHash, hash)
+})
+test('BETA2-F12 unprovable opening materials are marked missing, never copied from the parent latest', async t => {
+  const h = officialHarness(t)
+  const opening = readFileSync(join(h.parentDir, 'opening-materials.json'))
+  const historicalHash = createHash('sha256').update(opening).digest('hex')
+  const parentStory = JSON.parse(readFileSync(join(h.parentDir, 'story.json'), 'utf8'))
+  writeFileSync(join(h.parentDir, 'story.json'), JSON.stringify({ ...parentStory, openingHash: historicalHash }))
+  const snap = join(h.parentDir, 'snapshots', 'rev-001')
+  const snapStory = JSON.parse(readFileSync(join(snap, 'story.json'), 'utf8'))
+  writeFileSync(join(snap, 'story.json'), JSON.stringify({ ...snapStory, openingHash: historicalHash }))
+  rmSync(join(snap, 'opening-materials.json'))
+  // 父故事当前的开局资料已被改写：内容不再等于历史 openingHash，必须拒绝复用。
+  writeFileSync(join(h.parentDir, 'opening-materials.json'), JSON.stringify({ schema: 2, rawPrompt: 'EDITED AFTER CUT' }))
+  const input = { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child }
+  const result = await h.registry.adoptOfficial({ ...input, parentStoryId: 'story-parent', inheritedEventCount: 5, preparedAt: 1, verify: async () => {} }, () => restoreOfficialFork(h.service, input))
+  assert.equal(result.status, 'restored')
+  const childDir = h.service.storyDir('story-fork-child')
+  assert.equal(existsSync(join(childDir, 'opening-materials.json')), false)
+  const childStory = JSON.parse(readFileSync(join(childDir, 'story.json'), 'utf8'))
+  assert.equal(childStory.openingHash, undefined)
+  const marker = JSON.parse(readFileSync(join(childDir, 'fork-restore.json'), 'utf8'))
+  assert.ok(marker.unavailableHistory.includes('opening-materials.json'))
+  assert.deepEqual(marker.unavailableHistory.includes('state.md'), false)
+  const rows = readFileSync(join(childDir, 'ledger.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+  assert.deepEqual(rows.map(row => row.turnId), ['before'])
 })

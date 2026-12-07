@@ -2305,7 +2305,18 @@ export class RoleplayLabService extends Service {
 
   storyCards(story, materials) {
     if (!story?.openingHash) {
-      const merged = new Map(this.cards)
+      // B2-023：历史开局资料缺失时，装配范围必须限制在该故事自己的角色身份上，
+      // 不能把全量授权卡池当成“代替开局资料”注入（否则分支会看到不属于自己的卡片）。
+      const merged = new Map()
+      const scopedIds = Array.isArray(story?.cardIds) ? story.cardIds : []
+      if (scopedIds.length > 0) {
+        for (const id of scopedIds) {
+          const card = this.cards.get(id)
+          if (card) merged.set(id, card)
+        }
+      } else {
+        for (const card of this.cards.values()) merged.set(card.id, card)
+      }
       for (const card of readDynamicCards(this.dataDir, story.id)) merged.set(card.id, parseCard(card.id, card.raw))
       return merged
     }
