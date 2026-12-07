@@ -4809,14 +4809,11 @@ export class RoleplayLabService extends Service {
     // M9：世界常识段。资料不是断言——只给「这个世界通常什么样 + 上次确认的日期基准」。
     const worldParts = buildWorldContext({ loaded: worldLoaded, scene: bundle.scene, authorText: authorQuery, events: evidenceLedger.events, design: sceneDesign })
     const settings = materials?.settings
-    // 开局分区原文已经随首轮消息送出；世界/时间/读取要求的补充块若与原文重复，
-    // 会把同一段设定在同一请求里注入两次。这里按行去重，只保留原文未覆盖的部分。
-    const openingCorpus = [
-      materials?.rawPrompt,
-      materials?.sections?.background, materials?.sections?.opening,
-      materials?.sections?.placeTime, materials?.sections?.specialWorld,
-      materials?.sections?.materialDirectives,
-    ].filter(text => typeof text === 'string' && text.trim()).join('\n')
+    // 首轮消息已带开局分区原文，同请求内再注入一次世界/时间/读取要求会造成重复；
+    // 但压缩会把首轮消息折叠成摘要，摘要未必保留全部设定。若长期用“持久化开局原文”
+    // 作为去重语料，首轮之后的世界补充会被永久抑制，压缩后即丢失。因此只与**本轮
+    // 作者输入**比对：首轮天然命中（原文就在这条消息里），后续轮次缺少原文时照常注入。
+    const openingCorpus = String(authorQuery ?? '')
     const freshLines = value => String(value ?? '').split(/\r?\n/).map(line => line.trim())
       .filter(line => line && !openingCorpus.includes(line))
     const contextSettings = []

@@ -1,11 +1,11 @@
-import assert from 'node:assert/strict'
+﻿import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { RoleplayLabService } from '../index.js'
-import { normalizeOpening } from '../opening-materials.js'
+import { normalizeOpening, journeyUserMessage } from '../opening-materials.js'
 
 /**
  * Beta 2 最终小缺陷修复的定向测试（零 Provider）：
@@ -46,14 +46,37 @@ test('BETA2-F13 opening partitions are not injected a second time as world/time 
       specialWorld: '原作优先：没有超自然力量。',
       materialDirectives: '出场人物的角色卡和身体卡根据推演需要自行查找读取。',
     },
-    settings: {},
+    settings: { timeText: '2025-12-05 22:40｜澜川市老城区河湾路' },
   }, 'formal', parse)
   const created = await service.createStory({ title: '去重', mode: 'formal', opening, cardIds: [CARD.id], viewpointCardId: CARD.id })
-  const parts = service.promptPartsForStory(created.story.id, { query: '' })
+  const message = journeyUserMessage('', '', opening)
+  const parts = service.promptPartsForStory(created.story.id, { query: message })
   assert.ok(parts)
-  assert.ok(!parts.worldContext.includes('原作优先：没有超自然力量。'), '世界补充已被开局原文覆盖，不应重复注入')
-  assert.ok(!parts.worldContext.includes('2025-12-05 22:40｜澜川市老城区河湾路'), '时间分区已被开局原文覆盖，不应重复注入')
+  assert.ok(!parts.worldContext.includes('原作优先：没有超自然力量。'), '世界补充已被本轮开局原文覆盖，不应重复注入')
+  assert.ok(!parts.worldContext.includes('2025-12-05 22:40｜澜川市老城区河湾路'), '时间分区已被本轮开局原文覆盖，不应重复注入')
   assert.ok(!parts.worldContext.includes('出场人物的角色卡和身体卡根据推演需要自行查找读取。'), '读取要求不应重复注入')
+})
+
+test('BETA2-F15 world/time/read directives persist after the opening message is compressed away', async () => {
+  const { service } = await makeService()
+  const opening = normalizeOpening({
+    continuation: '', files: [], rawPrompt: '', attachments: [], viewpoint: '',
+    sections: {
+      background: '澜川市老城区',
+      opening: '夜里下雨。',
+      placeTime: '2025-12-05 22:40｜澜川市老城区河湾路',
+      specialWorld: '原作优先：没有超自然力量。',
+      materialDirectives: '出场人物的角色卡和身体卡根据推演需要自行查找读取。',
+    },
+    settings: { timeText: '2025-12-05 22:40｜澜川市老城区河湾路' },
+  }, 'formal', parse)
+  const created = await service.createStory({ title: '压缩后', mode: 'formal', opening, cardIds: [CARD.id], viewpointCardId: CARD.id })
+  // 模拟压缩之后：本轮作者输入只剩一句普通剧情，首轮原文已不在当前消息里。
+  const parts = service.promptPartsForStory(created.story.id, { query: '第二天的雨停了。' })
+  assert.ok(parts)
+  assert.ok(parts.worldContext.includes('原作优先：没有超自然力量。'), '压缩后世界补充必须继续注入')
+  assert.ok(parts.worldContext.includes('2025-12-05 22:40｜澜川市老城区河湾路'), '压缩后时间背景必须继续注入')
+  assert.ok(parts.worldContext.includes('出场人物的角色卡和身体卡根据推演需要自行查找读取。'), '压缩后读取要求必须继续注入')
 })
 
 test('BETA2-F14 evidence cards reflect the assembled cast, not the standby pool', async () => {
