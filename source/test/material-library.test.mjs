@@ -74,3 +74,21 @@ test('BETA2-M5 prefix naming (角色卡_名字) and English cards resolve to one
   assert.equal(english.filter(doc => doc.kind === 'character').length, 1)
   assert.equal(english.find(doc => doc.kind === 'character').stem, 'shen lan')
 })
+test('BETA2-M6 authorized directory changes are picked up by the light refresh check', t => {
+  const { library, source } = setup(t)
+  library.authorize(source)
+  assert.equal(library.search({ query: '沈岚' }).length, 0)
+  writeFileSync(join(source, '角色卡_沈岚.md'), '# 沈岚\n\n左腕有一道旧烫伤。\n')
+  library.lastRefreshAt = 0
+  library.refreshIfStale(0)
+  const found = library.search({ query: '沈岚' })
+  assert.equal(found.length, 1)
+  const before = found[0]
+  writeFileSync(join(source, '角色卡_沈岚.md'), '# 沈岚\n\n左腕有一道旧烫伤。\n\n补充：2019 年冬。\n')
+  library.lastRefreshAt = 0
+  library.refreshIfStale(0)
+  const updated = library.search({ query: '沈岚' })[0]
+  assert.notEqual(updated.sha256, before.sha256)
+  assert.throws(() => library.read(before.id, before.sha256), /版本与请求不一致/)
+  assert.match(library.read(updated.id, updated.sha256).text, /2019 年冬/)
+})

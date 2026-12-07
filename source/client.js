@@ -1119,7 +1119,7 @@ window.__ModuleLoader__.load({
       const textArea = (key, label, hint, placeholder) => h('label', { className: 'sekai-journey-editor' },
         h('strong', null, label), h('span', null, hint),
         h('textarea', { value: sections[key], maxLength: 24000, placeholder, onChange: event => patch(key, event.target.value) }),
-        ['background', 'opening', 'specialWorld'].includes(key) && imageControls(key))
+        ['background', 'opening', 'specialWorld', 'placeTime', 'materialDirectives'].includes(key) && imageControls(key))
       const authorize = async () => {
         setBusy('authorize'); setError('')
         try {
@@ -1181,10 +1181,10 @@ window.__ModuleLoader__.load({
           h('section', { className: 'sekai-journey-writing', 'aria-label': '剧情与世界' },
             textArea('background', '背景历史', '已经发生的关系、经历与原作前提。', mode === 'formal' ? '例如：我们曾在战争中分别，如今重新回到高中时期。' : '例如：两位角色在事件结束后再次相遇。'),
             textArea('opening', '开场', '当前场景、开局事件或作者已经到达的位置。', mode === 'formal' ? '例如：夜里，我住在丽奈家的客房。' : '例如：雨后的音乐教室，丽奈独自整理乐谱。'),
-            h('label', { className: 'sekai-journey-editor' }, h('strong', null, '城市、时间和原作时间点'), h('span', null, '可写地点、日期、年代和原作进度。'), h('textarea', { value: sections.placeTime, placeholder: '例如：京都，高中二年级的春天，遵循 TV 动画原作到合宿之前。', onChange: event => patch('placeTime', event.target.value) })),
+            h('label', { className: 'sekai-journey-editor' }, h('strong', null, '城市、时间和原作时间点'), h('span', null, '可写地点、日期、年代和原作进度。'), h('textarea', { value: sections.placeTime, placeholder: '例如：京都，高中二年级的春天，遵循 TV 动画原作到合宿之前。', onChange: event => patch('placeTime', event.target.value) }), imageControls('placeTime')),
             textArea('specialWorld', '特殊世界补充', '架空世界、社会共识、原作遵循或明确偏离。', '例如：本故事严格遵循 TV 动画原作；转生为作者明确改变的设定。')),
           h('section', { className: 'sekai-journey-sources', 'aria-label': '外部资料与作者身份' },
-            h('label', { className: 'sekai-journey-editor' }, h('strong', null, '外置资料及读取要求'), h('span', null, '初始读取与后续按需读取都可以写明。'), h('textarea', { value: sections.materialDirectives, placeholder: '例如：读取初始出场人物的角色卡和身体卡，后续出场人物按需读取。', onChange: event => patch('materialDirectives', event.target.value) })),
+            h('label', { className: 'sekai-journey-editor' }, h('strong', null, '外置资料及读取要求'), h('span', null, '初始读取与后续按需读取都可以写明。'), h('textarea', { value: sections.materialDirectives, placeholder: '例如：读取初始出场人物的角色卡和身体卡，后续出场人物按需读取。', onChange: event => patch('materialDirectives', event.target.value) }), imageControls('materialDirectives')),
             h('details', { className: 'sekai-journey-settings', open: true }, h('summary', null, '授权资料库与初始引用（可选）'),
               h('div', { className: 'sekai-journey-search' }, h('input', { value: rootPath, placeholder: '明确授权的资料目录绝对路径', onChange: event => setRootPath(event.target.value) }), h('button', { type: 'button', className: 'rplab-btn', onClick: authorize, disabled: busy === 'authorize' }, '授权并索引')),
               library.roots.length > 0 && h('p', { className: 'rplab-muted' }, `已保存 ${library.roots.filter(root => root.enabled).length} 个授权目录，索引 ${library.documents} 份资料。`),
@@ -1259,6 +1259,7 @@ window.__ModuleLoader__.load({
 
     function OfficialForkPanel({ sessionId, disabled, onError, onNotice }) {
       const [candidate, setCandidate] = useState(null)
+      const [checkNotice, setCheckNotice] = useState('')
       const [busy, setBusy] = useState(false)
       const [localNotice, setLocalNotice] = useState('')
       const [localError, setLocalError] = useState('')
@@ -1290,15 +1291,29 @@ window.__ModuleLoader__.load({
         h('h3', null, '官方历史分支'),
         localError && h('p', { className: 'rplab-error', role: 'alert' }, localError),
         localNotice && h('p', { role: 'status' }, localNotice),
+        checkNotice && h('p', { role: 'status' }, checkNotice),
         candidate
           ? h(React.Fragment, null, h('p', { className: 'rplab-muted' }, '已核验父故事 ' + candidate.parentStoryId + '，切点 seq=' + candidate.atSeq + '。恢复后才允许发送。'),
             h('button', { type: 'button', className: 'rplab-btn', disabled: disabled || busy, onClick: adopt }, busy ? '正在恢复…' : '认领并恢复此分支'))
           : h('button', { type: 'button', className: 'rplab-btn', disabled: disabled || busy, onClick: async () => {
-            setBusy(true); onError(null)
+            setBusy(true); onError(null); setCheckNotice('')
             try {
               const result = await api('/native-fork/discover?childSessionId=' + encodeURIComponent(sessionId))
-              if (result.candidates.length !== 1) throw new Error(result.reason ? `当前会话没有可自动认领的官方分支（${result.reason}）。可检查是否已恢复、是否无有效切点，或历史证据不足。` : '当前会话没有可核验且未认领的 SEKAI 官方分支。')
+              const reasonText = {
+                'already-bound': '当前会话已绑定 SEKAI 故事，不需要再次认领。',
+                'not-seeded': '当前会话不是从官方消息分支创建的子会话（没有可继承的历史），不能按官方分支认领。',
+                'missing-history': '宿主没有提供可核验的继承历史长度，无法确认切点。',
+                'marker-missing': '缺少官方分支继承标记（session/end-seed），历史证据不足。',
+                'ambiguous-parent': '有多个父会话的历史前缀与该会话一致，需要人工确认父故事。',
+                'prefix-mismatch': '继承历史与任何已绑定的父故事都不一致：可能不是官方分支，或父故事尚未绑定。',
+              }
+              if (result.candidates.length !== 1) {
+                const detail = result.reason ? (reasonText[result.reason] ?? ('未知原因：' + result.reason)) : '没有可核验且未认领的官方分支。'
+                setCheckNotice('未发现可认领的官方分支：' + detail)
+                return
+              }
               setCandidate(result.candidates[0])
+              setCheckNotice('已发现唯一可认领的官方分支（父故事 ' + result.candidates[0].parentStoryId + '，切点 seq=' + result.candidates[0].atSeq + '）。')
             } catch (failure) { onError(failure.message) }
             finally { setBusy(false) }
           } }, busy ? '正在核验…' : '检查当前会话是否为官方分支'))
@@ -1335,6 +1350,7 @@ window.__ModuleLoader__.load({
       const [currentStoryId, setCurrentStoryId] = useState(null)
       const [requestedStoryId, setRequestedStoryId] = useState(null)
       const [sessionId, setSessionId] = useState(null)
+      const [sessionIssue, setSessionIssue] = useState('')
       const [branchBoundary] = useStorySidebar(sessionId, false, !unified, active)
       const [view, setView] = useState({ items: [], running: false })
       const [storyDetail, setStoryDetail] = useState(null)
@@ -1659,7 +1675,9 @@ window.__ModuleLoader__.load({
         setView({ items: [], running: false })
         setInjection(null)
         setSessionPreset(null)
+        setSessionIssue('')
         if (targetSessionId) {
+          let recovered = true
           if (!unified) {
             const reference = sessionsFace.retain(targetSessionId, { source: 'roleplay-lab' })
             refRef.current = reference
@@ -1668,11 +1686,17 @@ window.__ModuleLoader__.load({
             unsubRef.current = session.eventSource.subscribe(publish)
             try { await reference.ready }
             catch (error) {
-              if (selected()) detach()
-              throw error
+              if (!selected()) return
+              // 原生会话损坏/缺失不应连带让整个故事不可管理：保留故事级只读管理，
+              // 明确提示原因，绝不把“读不到”当成“已删除”。
+              detach()
+              recovered = false
+              setSessionIssue('原生会话无法读取（' + String(error?.message ?? error) + '）。已进入故事资料只读管理：可查看、归档或删除 SEKAI 数据；无法读取的会话不会被当作已删除。')
             }
-            if (!selected()) return
-            publish()
+            if (recovered) {
+              if (!selected()) return
+              publish()
+            }
           }
           setSessionId(targetSessionId)
           setCurrentStoryId(storyId)
@@ -3346,6 +3370,7 @@ window.__ModuleLoader__.load({
         badges.push(h('span', { key: 'preset-warn', className: 'rplab-badge warn' }, `会话预设 ${sessionPreset.preset}：推演规则不会注入`))
       }
 
+      const sessionBanner = sessionIssue && h('p', { className: 'rplab-error', role: 'alert' }, sessionIssue)
       const prose = !managementOnly && h('div', { className: 'rplab-prose', ref: scrollRef, onScroll },
         view.items.length === 0
           ? h('div', { className: 'rplab-empty' }, '正文区为空。创建或打开一个推演，然后在下方输入作者指令：行动、对白或范围限定。')
@@ -3485,6 +3510,7 @@ window.__ModuleLoader__.load({
               warning.evidence ? h('span', { className: 'rplab-muted' }, ` · ${warning.evidence}`) : null)),
             h('div', null, h('button', { className: 'rplab-btn', onClick: () => setWarnings([]) }, '忽略警告')),
           ) : null,
+          sessionBanner,
           prose,
         ),
         h('div', { className: 'sekai-composer' },

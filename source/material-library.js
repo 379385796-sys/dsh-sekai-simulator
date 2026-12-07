@@ -44,6 +44,7 @@ export class MaterialLibrary {
   constructor(dataDir) {
     this.file = join(dataDir, 'material-library.json')
     this.data = { schema: SCHEMA, roots: [], documents: [] }
+    this.lastRefreshAt = 0
     this.reload()
   }
 
@@ -59,6 +60,41 @@ export class MaterialLibrary {
     const temp = `${this.file}.${process.pid}.tmp`
     writeFileSync(temp, JSON.stringify(this.data, null, 2) + '\n')
     renameSync(temp, this.file)
+  }
+
+  /** 轻量失效检查：只比较目录元数据（路径/大小/mtime），有变化才重新索引。 */
+  refreshIfStale(maxAgeMs = 5000) {
+    const now = Date.now()
+    if (now - this.lastRefreshAt < Math.max(1000, maxAgeMs)) return false
+    this.lastRefreshAt = now
+    let changed = false
+    for (const root of this.data.roots.filter(item => item.enabled)) {
+      try {
+        const realRoot = realpathSync(root.path)
+        const seen = new Set()
+        const walk = (dir, depth) => {
+          if (depth > 12 || seen.size >= MAX_FILES) return
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            if (entry.name.startsWith('.')) continue
+            const full = join(dir, entry.name)
+            const stat = lstatSync(full)
+            if (stat.isSymbolicLink()) continue
+            if (entry.isDirectory()) walk(full, depth + 1)
+            else if (entry.isFile() && TEXT_EXT.has(extname(entry.name).toLowerCase()) && stat.size <= MAX_BYTES) {
+              seen.add(`${relative(realRoot, realpathSync(full)).replaceAll('\\', '/')}|${stat.size}|${Math.floor(stat.mtimeMs)}`)
+            }
+          }
+        }
+        walk(realRoot, 0)
+        const indexed = new Set(this.data.documents.filter(doc => doc.rootId === root.id)
+          .map(doc => `${doc.relativePath}|${doc.size}|${doc.mtimeMs}`))
+        if (seen.size !== indexed.size || [...seen].some(key => !indexed.has(key))) {
+          this.index(root.id)
+          changed = true
+        }
+      } catch {}
+    }
+    return changed
   }
 
   status() {
@@ -120,6 +156,7 @@ export class MaterialLibrary {
   }
 
   search({ query = '', kind = null, limit = 30 } = {}) {
+    this.refreshIfStale()
     const q = norm(query)
     if (!q) return []
     const terms = q.split(' ').filter(Boolean)
@@ -137,6 +174,7 @@ export class MaterialLibrary {
   }
 
   read(documentId, expectedSha256 = null) {
+    this.refreshIfStale()
     const doc = this.data.documents.find(item => item.id === documentId)
     const root = doc && this.data.roots.find(item => item.id === doc.rootId)
     if (!doc || !root?.enabled) throw new Error('资料不存在或目录授权已撤销。')
@@ -154,6 +192,7 @@ export class MaterialLibrary {
   }
 
   candidates({ character = '', kind = 'character', rootId = null } = {}) {
+    this.refreshIfStale()
     const query = norm(character)
     if (!query) return []
     return this.data.documents.filter(doc => {

@@ -1,4 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+﻿import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
@@ -166,7 +166,7 @@ export function writeDynamicCards(dir, storyId, cards) {
 export function authorMaterialIntent(parts) {
   const text = [parts?.evidenceInputs?.materialDirectives, parts?.worldContext, parts?.nativeAuthorText].filter(Boolean).join('\n')
   if (!/(资料|角色卡|身体卡|按需读取|读取.*(?:卡|资料)|material)/iu.test(text)) return null
-  return '【资料调用边界】作者保留完整原话。若当前请求或剧情需要人物资料，请先使用 sekai_material_search/read 取得角色卡与关联身体卡，再于同一轮继续。外部文件是参考版本，不是人物已出场、对白、关系或作者确认事实。'
+  return '【资料调用边界】作者保留完整原话。作者在本轮用自然语言写明“读取某人的角色卡/身体卡”时，必须先调用 sekai_material_search/read 取得正文（先检索、再读取），然后于同一轮继续推演；不得以“已在上下文中”为由跳过，也不得把资料读取要求写成剧情事实。外部文件是参考版本，不是人物已出场、对白、关系或作者确认事实。作者未指定固定命令，读取要求属于资料操作，不改变剧情。'
 }
 
 export function installMaterialTools(ctx, service, turnContext = {}) {

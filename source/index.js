@@ -4809,19 +4809,35 @@ export class RoleplayLabService extends Service {
     // M9：世界常识段。资料不是断言——只给「这个世界通常什么样 + 上次确认的日期基准」。
     const worldParts = buildWorldContext({ loaded: worldLoaded, scene: bundle.scene, authorText: authorQuery, events: evidenceLedger.events, design: sceneDesign })
     const settings = materials?.settings
+    // 开局分区原文已经随首轮消息送出；世界/时间/读取要求的补充块若与原文重复，
+    // 会把同一段设定在同一请求里注入两次。这里按行去重，只保留原文未覆盖的部分。
+    const openingCorpus = [
+      materials?.rawPrompt,
+      materials?.sections?.background, materials?.sections?.opening,
+      materials?.sections?.placeTime, materials?.sections?.specialWorld,
+      materials?.sections?.materialDirectives,
+    ].filter(text => typeof text === 'string' && text.trim()).join('\n')
+    const freshLines = value => String(value ?? '').split(/\r?\n/).map(line => line.trim())
+      .filter(line => line && !openingCorpus.includes(line))
     const contextSettings = []
     for (const [kind, label, text] of [
       ['world', '开局城市与世界资料', [settings?.city, settings?.worldText].filter(Boolean).join('\n')],
       ['time', '开局时间背景资料', settings?.timeText ?? ''],
     ]) {
-      if (settings?.[kind + 'Source'] === 'text' && text.trim()) contextSettings.push('【作者提供的' + label + '】\n' + text)
+      if (settings?.[kind + 'Source'] === 'text') {
+        const remaining = freshLines(text)
+        if (remaining.length) contextSettings.push('【作者提供的' + label + '】\n' + remaining.join('\n'))
+      }
       if (settings?.[kind + 'Source'] === 'files') {
         for (const file of materials.files.filter(file => file.kind === kind)) {
+          if (openingCorpus.includes(file.normalizedText.trim())) continue
           contextSettings.push('【作者引用的' + label + '｜sha256:' + file.sha256 + '】\n' + file.normalizedText)
         }
       }
     }
-    const worldContext = [worldParts.text, ...contextSettings, materials?.sections?.materialDirectives?.trim() ? '【作者的外置资料读取要求】\n' + materials.sections.materialDirectives : '', authorMaterialIntent({ worldParts, nativeAuthorText: authorQuery })].filter(Boolean).join('\n\n')
+    const directives = materials?.sections?.materialDirectives?.trim() ?? ''
+    const directivesBlock = directives && !openingCorpus.includes(directives) ? '【作者的外置资料读取要求】\n' + directives : ''
+    const worldContext = [worldParts.text, ...contextSettings, directivesBlock, authorMaterialIntent({ worldParts, nativeAuthorText: authorQuery })].filter(Boolean).join('\n\n')
     const materialReceipts = readReceipts(this.dataDir, storyId)
     const materialView = materialProjection(materialReceipts, { coreCardIds: orderedCardIds, nativeSession, turn })
     const dynamicCards = []
@@ -4886,7 +4902,8 @@ export class RoleplayLabService extends Service {
       memoryView,
       evidenceInputs: {
         story: JSON.parse(JSON.stringify(story)), ledger: evidenceLedger,
-        cards: JSON.parse(JSON.stringify(cards)),
+        // 通信来源校验比较的是“本轮装配的在场角色”，不是未出场的待机卡池。
+        cards: this.castOf(story).map(id => scopedCards.get(id)).filter(Boolean).map(({ id, name, sha256 }) => ({ id, name, sha256 })),
         scene: JSON.parse(JSON.stringify(bundle.scene)),
         // M9：世界资料随装配一起冻结，供证据包与诊断核对「本轮看到的是哪一版世界」。
         // 它只是**资料**（author-only），没有事实权威，也不进入 sceneText/sceneHash。
