@@ -22,7 +22,9 @@
 
 - 使用 DSH 自带 Node 24 与本地 rc5 测试依赖；设置 `SEKAI_RULE_INTEGRITY_TEST=1` 和 `D1B_RUNTIME_REQUIRE=<repo>/node_modules/@deepseek-ai/dsh-llm/package.json`，执行 `node --test source/test/*.test.mjs`。
 - 修改前公开基线：706 项，693 通过，13 个历史夹具失败。
-- 历史缺件仍为 `probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`，不得伪造。
+- 历史缺件仍为 `probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`fixture/m8c-story-beats.json`，不得伪造。本轮在候选、Git 历史及可信历史工程中未找到可信原始 `bound.mjs`，8 个受影响文件登记为无法执行，不计为通过。
+- 已复用 `J:\Agent工作区\sekai-beta2-acceptance\audit\harness` 的真实 DSH rc5 隔离宿主、离线 scripted provider 和 CDP 测试。`final-suite-report.json` 断言首轮工具表、同 Step 多工具、多 Step、连续三轮、资料正文、快照、压缩后装配、普通会话隔离、Formal/Pure、异常恢复和持久会话重建。真实 Web UI 已验证开局、归档/恢复、两种删除、官方分支发现/缺件确认恢复/重复认领及重启后识别。
+- 离线假模型只证明宿主与插件工程链，不证明真实模型会自主选工具、理解图片或生成合格剧情。
 - 第二阶段无付费模型调用，无生产改动，无真实数据删除，无 Push/Tag/Release。
 - 合成服务/假模型接口验证不证明真实官方 UI 已点击通过，也不证明真实视觉模型已理解图片。
 - 第三阶段须执行 formal 父线 18 + formal 官方分支 12 + pure 独立故事 10 共 40 个作者驱动剧情回合；底层工具、标题、压缩和重试另计。

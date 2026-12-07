@@ -76,7 +76,7 @@ import { callChat, DEFAULT_ENDPOINT, DEFAULT_MODEL } from './semantic/model.js'
 // M3-A：DSH 原生 Session Fork ↔ 领域故事的最小可靠绑定（纯逻辑，无宿主依赖）。
 import { NativeForkRegistry, DURABLE_BOUNDARY, FORK_BINDING_FILE, FORK_SOURCE_SEKAI } from './native-fork.js'
 import { restoreOfficialFork, inspectOfficialFork } from './fork-restore.js'
-import { installOfficialForkAutomation } from './official-fork-automation.js'
+import { installOfficialForkAutomation, discoverOfficialFork } from './official-fork-automation.js'
 import { deletionJobs, executeDeletion, prepareDeletion } from './deletion.js'
 import { deletionCapabilities, deletionHandlers } from './deletion-adapters.js'
 import { currentPresetOf, installSessionSendBoundary, rewindMarkerOf, sessionRecord, sessionSendRefusal, verifyForkPrefix } from './session-send-boundary.js'
@@ -1370,9 +1370,13 @@ export class RoleplayLabService extends Service {
     const formalRefusal = ruleRefusal(pack, 'formal', true)
     const pureRefusal = ruleRefusal(pack, 'pure', true)
     const valid = !pack.issue && !pack.seedIssue && !formalRefusal && !pureRefusal
+    const manifest = (() => { try { return JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8')) } catch { return null } })()
+    const declared = new Set(['manifest.json', ...(Array.isArray(manifest?.files) ? manifest.files.map(file => file.path) : [])].filter(value => typeof value === 'string'))
+    const extraFiles = valid && manifest ? readdirSync(target).filter(file => !declared.has(file)) : []
     return {
       valid,
       canDeploy: !valid && ['empty', 'missing-directory'].includes(state) && existsSync(join(PRODUCTION_RULES_DIR, 'manifest.json')),
+      extraFiles,
       state,
       policy,
       issue: pack.issue ?? null,
@@ -2202,6 +2206,7 @@ export class RoleplayLabService extends Service {
   }
 
   purgeArchivedStory(storyId, confirmedTitle) {
+    if (!existsSync(this.storyDir(storyId)) && this.formerBindings instanceof Map && [...this.formerBindings.values()].includes(storyId)) return { purged: true, storyId, already: true }
     // Public entry: always acquire nativeForks -> story -> binding in this order.
     return this.nativeForks.withWrite(() => this.withStoryWrite(storyId, () => this.withBindingWrite(() => this.purgeArchivedStoryLocked(storyId, confirmedTitle))))
   }
@@ -5693,24 +5698,8 @@ async function route(req, res, service) {
     return
   }
   if (path === '/native-fork/discover' && method === 'GET') {
-    const childSessionId = url.searchParams.get('childSessionId') ?? ''
-    if (service.getBinding(childSessionId)) { sendJson(res, 200, { candidates: [] }); return }
-    const child = await sessionRecord(service.ctx, childSessionId)
-    if (!child?.session?.isSeeded) { sendJson(res, 200, { candidates: [] }); return }
-    const childEvents = child.events ?? child.live?.snapshotEvents()
-    const count = child.inheritedEventCount ?? child.live?.inheritedEventCount
-    const candidates = []
-    for (const binding of service.listBindings()) {
-      if (binding.sessionId === childSessionId) continue
-      const parent = await sessionRecord(service.ctx, binding.sessionId)
-      const events = parent?.events ?? parent?.live?.snapshotEvents()
-      if (!Array.isArray(events) || !Number.isInteger(count)) continue
-      if (childEvents?.[count]?.type === 'session/end-seed' && childEvents[count]?.data?.inherited === true &&
-          isDeepStrictEqual(events.slice(0, count), childEvents.slice(0, count))) {
-        candidates.push({ parentSessionId: binding.sessionId, childSessionId, parentStoryId: binding.storyId, atSeq: count - 1, inheritedEventCount: count })
-      }
-    }
-    sendJson(res, 200, { candidates })
+    const result = await discoverOfficialFork(service, url.searchParams.get('childSessionId') ?? '')
+    sendJson(res, 200, { candidates: result.candidates, reason: result.reason, checkedParents: result.checkedParents ?? 0 })
     return
   }
 

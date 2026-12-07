@@ -4,10 +4,14 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { materialCardId } from './opening-materials.js'
 import { readLedger as readLedgerForMaterial } from './store.js'
+import { scopeOf } from '@deepseek-ai/dsh-scope'
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 const text = value => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }]
 const receiptFile = (dir, storyId) => join(dir, 'stories', storyId, 'material-receipts.json')
+const installedToolScopes = new WeakMap()
+const installedToolAgents = new WeakMap()
+const unscopedToolContexts = new WeakSet()
 
 export function readReceipts(dir, storyId) {
   try {
@@ -156,6 +160,18 @@ export function authorMaterialIntent(parts) {
 
 export function installMaterialTools(ctx, service, turnContext = {}) {
   if (!ctx.tools?.register) return { available: false, reason: 'tool-registry-unavailable' }
+  const scope = scopeOf(ctx)
+  const agentKey = turnContext.nativeSession
+  if (agentKey && installedToolAgents.has(agentKey)) return { available: true, deduped: true }
+  if (scope === undefined && unscopedToolContexts.has(ctx)) return { available: true, deduped: true }
+  if (scope !== undefined && installedToolScopes.has(scope)) return { available: true, deduped: true }
+  const runtimeOf = exec => {
+    const session = exec.agent?.session ?? turnContext.nativeSession
+    const events = session?.snapshotEvents?.() ?? []
+    const turnStart = events.findLast(event => event.type === 'turn/start' && event.data?.turn === exec.turn)?.seq ?? events.findLast(event => event.type === 'turn/start')?.seq ?? null
+    const previousAssistant = events.filter(event => event.type === 'assistant/message' && (turnStart === null || event.seq < turnStart)).at(-1)?.seq ?? null
+    return { session, events, turnStart, previousAssistant }
+  }
   const scoped = (exec, action) => {
     const sessionId = String(exec.agent?.session?.id ?? exec.agent?.id ?? '')
     const binding = service.getBinding(sessionId)
@@ -166,7 +182,9 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     schema: { type: 'object', additionalProperties: true },
     render: (_args, value) => text(value),
   }
-  ctx.tools.register(defineTool({
+  const disposers = []
+  const when = ({ agent }) => Boolean(service.getBinding(String(agent?.session?.id ?? agent?.id ?? ''))?.storyId)
+  disposers.push(ctx.tools.register(defineTool({
     name: 'sekai_material_search',
     description: 'Search only the user-authorized SEKAI material library for character cards, body cards, canon, places, events or supplements. Returns metadata and document IDs, not facts.',
     parameters: {
@@ -178,8 +196,8 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
       scoped(exec)
       return { documents: service.materialLibrary.search(args), authority: 'external-reference-not-author-fact' }
     },
-  }))
-  ctx.tools.register(defineTool({
+  }), { when }))
+  disposers.push(ctx.tools.register(defineTool({
     name: 'sekai_material_read',
     description: 'Read an authorized document by documentId. Character/body/supplement reads also read and persist all uniquely associated character, body and supplement texts for this story. References never assert presence, relationships or author facts.',
     parameters: {
@@ -190,14 +208,14 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     async execute(args, exec) {
       const { sessionId, storyId } = scoped(exec)
       const result = service.materialLibrary.read(args.documentId, args.expectedSha256 ?? null)
-      const events = turnContext.nativeSession?.snapshotEvents?.() ?? []
-      const turnStart = events.findLast(event => event.type === 'turn/start' && event.data?.turn === turnContext.turn)?.seq ?? null
-      const previousAssistant = events.filter(event => event.type === 'assistant/message' && (turnStart === null || event.seq < turnStart)).at(-1)?.seq ?? null
+      const events = runtimeOf(exec).events
+      const turnStart = runtimeOf(exec).turnStart
+      const previousAssistant = runtimeOf(exec).previousAssistant
       const receipt = {
         documentId: result.document.id, name: result.document.name, kind: result.document.kind,
         sha256: result.document.sha256, relativePath: result.document.relativePath,
         text: result.text, storyId, sessionId, at: Date.now(), authority: 'external-reference-not-author-fact',
-        evidence: { turn: turnContext.turn ?? null, step: turnContext.step ?? null, turnStartSeq: turnStart, previousMessageSeq: previousAssistant, lastSeq: events.at(-1)?.seq ?? null, readSeq: events.at(-1)?.seq ?? null },
+        evidence: { turn: exec.turn ?? turnContext.turn ?? null, step: exec.step ?? turnContext.step ?? null, turnStartSeq: turnStart, previousMessageSeq: previousAssistant, lastSeq: events.at(-1)?.seq ?? null, readSeq: events.at(-1)?.seq ?? null },
       }
       let retention = { status: 'reference-only' }
       let group = null
@@ -205,8 +223,18 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
         group = service.materialLibrary.readGroup(args.documentId)
         if (group.status === 'unique' && !service.materialLibrary.materialConflict(group.documents[0])) {
           const characterResult = service.materialLibrary.read(group.documents[0].id, group.documents[0].sha256)
-          const prepared = adoptMaterialCharacter(service, storyId, group.documents[0].id, { nativeSession: turnContext.nativeSession, source: 'automatic-unique-read', result: characterResult })
-          const persisted = persistMaterialAdoption(service, storyId, prepared)
+          const prepared = adoptMaterialCharacter(service, storyId, group.documents[0].id, { nativeSession: runtimeOf(exec).session, source: 'automatic-unique-read', result: characterResult })
+          const persisted = typeof service.withStoryWrite === 'function'
+            ? await service.withStoryWrite(storyId, async () => {
+              const current = service.storyMeta(storyId)
+              if (current?.cardIds?.includes(prepared.cardId)) {
+                receipt.evidence = readReceipts(service.dataDir, storyId).find(item => item.documentId === prepared.receipt.documentId && item.sha256 === prepared.receipt.sha256 && item.adopted)?.evidence ?? receipt.evidence
+                return { cardId: prepared.cardId, receipt: { ...prepared.receipt, evidence: receipt.evidence }, deduped: true }
+              }
+              await service.snapshotStory(storyId)
+              return persistMaterialAdoption(service, storyId, prepared)
+            })
+            : persistMaterialAdoption(service, storyId, prepared)
           receipt.evidence = persisted.receipt.evidence
           retention = { status: 'retained', cardId: persisted.cardId, associatedCharacterId: persisted.cardId, associatedDocuments: [], authority: 'reference-not-presence-or-author-fact' }
         } else retention = { status: 'confirmation-required', reason: group.reason ?? service.materialLibrary.materialConflict(group.documents[0]), candidates: group.candidates.map(doc => ({ id: doc.id, name: doc.name, sha256: doc.sha256 })) }
@@ -234,6 +262,11 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
       ])
       return { ...results[0], associatedMaterials: results.slice(1), note: 'The tool actually read every uniquely associated text. Retained references never assert presence, relationships or author facts.' }
     },
-  }))
-  return { available: true }
+  }), { when }))
+  if (scope !== undefined) installedToolScopes.set(scope, disposers)
+  if (agentKey) {
+    installedToolAgents.set(agentKey, disposers)
+    if (typeof ctx.effect === 'function') ctx.effect(() => () => { installedToolAgents.delete(agentKey) }, 'sekai-material-tools')
+  } else if (scope === undefined) unscopedToolContexts.add(ctx)
+  return { available: true, disposers }
 }

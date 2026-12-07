@@ -26,11 +26,14 @@ export function restoreEvidence(ledgerEvents = [], hostEvents = [], atSeq) {
   }
 }
 
-export function ledgerPrefixAt(ledgerEvents = [], cutoffMessageSeq, parentSessionId) {
+export function ledgerPrefixAt(ledgerEvents = [], cutoffMessageSeq, parentSessionId, cutoffLedgerSeq = null) {
   const events = [...ledgerEvents].sort((a, b) => Number(a.seq) - Number(b.seq))
-  const cutoff = events.find(event => event.kind === 'turn' && cutoffFor(event, parentSessionId) === cutoffMessageSeq)
+  const cutoff = cutoffLedgerSeq === null ? events.find(event => event.kind === 'turn' && cutoffFor(event, parentSessionId) === cutoffMessageSeq) : events.find(event => Number(event.seq) === Number(cutoffLedgerSeq))
   if (!cutoff) return []
-  return events.filter(event => Number(event.seq) <= Number(cutoff.seq))
+  return events.filter(event => Number(event.seq) <= Number(cutoff.seq)).map(event => ({
+    ...event,
+    ...(event.evidence?.sessionId === parentSessionId ? { inheritedFrom: { sessionId: parentSessionId, messageSeq: event.evidence.messageSeq } } : {}),
+  }))
 }
 
 export function findSnapshot(parentDir, atState) {
@@ -94,9 +97,10 @@ export function inspectOfficialFork(service, input = {}) {
   const binding = service.getBinding(parentSessionId)
   if (!binding?.storyId) throw new Error('父会话不属于已绑定的 SEKAI 故事。')
   if (service.getBinding(childSessionId)) {
-    const story = json(join(service.storyDir(binding.storyId), 'story.json'))
-    const marker = json(join(service.storyDir(binding.storyId), 'fork-restore.json'))
-    if (marker?.parentSessionId === parentSessionId && marker?.atSeq === atSeq && story?.nativeForkChildSessionId === childSessionId) return { status: 'restored', storyId: binding.storyId, sessionId: childSessionId, parentStoryId: marker.parentStoryId, atSeq, evidence: marker.evidence, existing: true }
+    const existingBinding = service.getBinding(childSessionId)
+    const story = json(join(service.storyDir(existingBinding.storyId), 'story.json'))
+    const marker = json(join(service.storyDir(existingBinding.storyId), 'fork-restore.json'))
+    if (marker?.parentSessionId === parentSessionId && marker?.atSeq === atSeq && story?.nativeForkChildSessionId === childSessionId) return { status: 'restored', storyId: existingBinding.storyId, sessionId: childSessionId, parentStoryId: marker.parentStoryId, atSeq, evidence: marker.evidence, existing: true }
     throw new Error('子会话已经绑定，不能重复认领。')
   }
   const parentStory = service.storyMeta(binding.storyId)
@@ -108,6 +112,9 @@ export function inspectOfficialFork(service, input = {}) {
   const count = child.inheritedEventCount ?? child.live?.inheritedEventCount
   if (!Array.isArray(parentEvents) || !Array.isArray(childEvents) || !Number.isInteger(count) || count !== atSeq + 1) throw new Error('宿主分支切点与继承事件数不一致。')
   if (childEvents[count]?.type !== 'session/end-seed' || childEvents[count]?.data?.inherited !== true || !isDeepStrictEqual(parentEvents.slice(0, count), childEvents.slice(0, count))) throw new Error('宿主无法证明子会话继承父会话的精确前缀。')
+  const openTurn = childEvents.slice(count + 1).some(event => event.type === 'turn/end' && event.data?.reason?.kind === 'forked')
+  if (openTurn && input.confirmOpenCut !== true) return { status: 'confirmation-required', parentStoryId: parentStory.id, childSessionId, atSeq, missing: ['open-cut'], note: '切点位于未完成轮次，宿主合成 forked 结束事件不会入账为完整正文。' }
+  if (openTurn) throw new Error('切点位于未完成轮次，当前版本不能以完整历史快照恢复；请在回合结束后创建分支。')
   const storyId = `story-fork-${childSessionId}`
   const parentDir = service.storyDir(parentStory.id)
   const ledgerRead = readLedger(parentDir)
@@ -118,6 +125,7 @@ export function inspectOfficialFork(service, input = {}) {
   const snapshotStory = snapshot ? json(join(snapshot, 'story.json')) : null
   if (evidence.status === 'candidate' && !snapshot) missing.push('state-scene-snapshot')
   if (missing.length && input.confirmMissing !== true) return { status: 'confirmation-required', parentStoryId: parentStory.id, childSessionId, atSeq, atState: evidence.atState, missing }
+  if (evidence.status !== 'candidate') throw new Error('缺少可核验的历史切点见证，不能通过手工确认替代账本与原生会话证据。')
   if (!evidence.atState) throw new Error('账本缺少生成前 State/Scene 版本，不能以父故事最新状态代替。')
   if (missing.length && input.confirmMissing === true) {
     if (input.confirmedStateText !== true || typeof input.stateText !== 'string' || !input.stateText.trim() || input.sceneConfirmed !== true || !input.scene || typeof input.scene !== 'object' || Array.isArray(input.scene)) throw new Error('缺少历史快照时，必须提供并分别确认历史 State 与 Scene，不能创建空白状态继续。')
@@ -133,6 +141,17 @@ export function inspectOfficialFork(service, input = {}) {
 }
 
 export async function restoreOfficialFork(service, input = {}) {
+  // The caller may not know the current parent story yet (automatic discovery),
+  // so derive it from the still-live parent binding instead of locking an empty id.
+  const parentStoryId = input.parentStoryId ?? service.getBinding(input.parentSessionId)?.storyId
+  if (!parentStoryId) return inspectOfficialFork(service, input)
+  const execute = () => restoreOfficialForkLocked(service, input)
+  return typeof service.withStoryWrite === 'function'
+    ? service.withStoryWrite(parentStoryId, () => typeof service.withBindingWrite === 'function' ? service.withBindingWrite(execute) : execute())
+    : execute()
+}
+
+async function restoreOfficialForkLocked(service, input = {}) {
   const deterministicId = `story-fork-${String(input.childSessionId ?? '')}`
   const existingBinding = service.getBinding(input.childSessionId)
   const existingMarker = json(join(service.storyDir(deterministicId), 'fork-restore.json'))
@@ -145,7 +164,8 @@ export async function restoreOfficialFork(service, input = {}) {
   const dir = service.storyDir(storyId)
   const existingDirMarker = json(join(dir, 'fork-restore.json'))
   if (existsSync(dir) && existingDirMarker?.childSessionId !== childSessionId) throw new Error('分支目录已存在且身份不同，未覆盖。')
-  const prefixLedger = ledgerPrefixAt(ledger, evidence.cutoffMessageSeq, parentSessionId).map(event => ({ ...event, storyId }))
+  const prefixLedger = ledgerPrefixAt(ledger, evidence.cutoffMessageSeq, parentSessionId, evidence.cutoffLedgerSeq)
+  if (!prefixLedger.length || prefixLedger.at(-1)?.seq !== evidence.cutoffLedgerSeq) throw new Error('账本前缀与已选历史切点不一致，未创建分支。')
   const prefixProposals = filterProposals(jsonlFile(join(parentDir, 'proposals.jsonl')), prefixLedger, parentSessionId)
   const prefixReceipts = readReceipts(service.dataDir, parentStory.id).filter(receipt => receiptCutoff(receipt, prefixLedger, parentSessionId))
   const adoptedHashes = new Set(prefixReceipts.filter(receipt => receipt.kind === 'character' && receipt.adopted).map(receipt => receipt.sha256))
@@ -155,7 +175,8 @@ export async function restoreOfficialFork(service, input = {}) {
   const prefixCards = readDynamicCards(service.dataDir, parentStory.id).filter(card => adoptedHashes.has(card.sha256) || historicalCardIds.has(card.id) && historicalHashes.has(card.sha256))
   const now = Date.now()
   const story = {
-    ...(snapshotStory ?? {}), id: storyId, title: `${parentStory.title} · 分支`,
+    ...(snapshotStory ? Object.fromEntries(['rulePackId', 'ruleHash', 'ruleHashVersion', 'ruleBaselineStatus', 'openingHash', 'authorControl', 'assets', 'prologueVersion', 'materialAdoptionVersion'].filter(key => snapshotStory[key] !== undefined).map(key => [key, snapshotStory[key]])) : {}),
+    id: storyId, title: `${parentStory.title} · 分支`,
     mode: snapshotStory?.mode ?? parentStory.mode,
     cardIds: snapshotStory?.cardIds ?? prefixCards.map(card => card.id),
     branchOf: parentStory.id, nativeForkOf: parentStory.id,
@@ -173,8 +194,8 @@ export async function restoreOfficialFork(service, input = {}) {
     playerCardId: snapshotStory?.playerCardId ?? null,
     nativeForkStateVersion: evidence.atState?.stateVersion ?? null,
     nativeForkSceneVersion: evidence.atState?.sceneVersion ?? null,
-    stateVersion: evidence.atState?.stateVersion ?? 1,
-    sceneVersion: evidence.atState?.sceneVersion ?? 1,
+    stateVersion: evidence.atState.stateVersion,
+    sceneVersion: evidence.atState.sceneVersion,
     ledgerSeq: prefixLedger.at(-1)?.seq ?? 0,
     lastTurnId: prefixLedger.filter(event => event.kind === 'turn').at(-1)?.turnId ?? null,
     createdAt: now, updatedAt: now, deletedAt: undefined,
@@ -193,6 +214,7 @@ export async function restoreOfficialFork(service, input = {}) {
       story.cardId = allowed.has(snapshotStory.cardId) ? snapshotStory.cardId : story.cardIds[0] ?? null
       story.viewpointCardId = allowed.has(snapshotStory.viewpointCardId) ? snapshotStory.viewpointCardId : null
       story.playerCardId = allowed.has(snapshotStory.playerCardId) ? snapshotStory.playerCardId : null
+      if (story.assets?.bodyCards) story.assets.bodyCards = Object.fromEntries(Object.entries(story.assets.bodyCards).filter(([id]) => allowed.has(id)))
       if (lstatSync(snapshot).isSymbolicLink()) throw new Error('历史快照是符号链接，拒绝复制。')
       for (const file of CARRY) if (existsSync(join(snapshot, file))) cpSync(join(snapshot, file), join(temp, file))
     } else {
@@ -234,8 +256,11 @@ export async function restoreOfficialFork(service, input = {}) {
     write(join(temp, 'fork-restore.json'), marker)
     if (!existsSync(dir)) renameSync(temp, dir)
     else {
-      for (const file of readdirSync(temp)) cpSync(join(temp, file), join(dir, file), { force: true })
-      rmSync(temp, { recursive: true })
+      const previous = `${dir}.${process.pid}.previous`
+      if (existsSync(previous)) rmSync(previous, { recursive: true })
+      renameSync(dir, previous)
+      try { renameSync(temp, dir); rmSync(previous, { recursive: true }) }
+      catch (error) { if (existsSync(previous) && !existsSync(dir)) renameSync(previous, dir); throw error }
     }
     await service.rebuildStoryKnowledge(storyId)
     await service.writeBinding(childSessionId, storyId, { verifiedFork: true })

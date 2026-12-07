@@ -70,6 +70,13 @@ function officialHarness(t) {
   writeFileSync(join(parentDir, 'dynamic-cards.json'), JSON.stringify({ cards: [{ id: 'card-a', sha256: 'a', raw: 'A' }, { id: 'card-b', sha256: 'b', raw: 'B' }] }))
   const bindings = new Map([['parent', { sessionId: 'parent', storyId: 'story-parent' }]])
   const rebuilt = []
+  const locks = []
+  let pendingStoryWrite = Promise.resolve()
+  let pendingBindingWrite = Promise.resolve()
+  const enqueue = (previous, name, work) => {
+    const run = previous.catch(() => {}).then(async () => { locks.push(name); return work() })
+    return { run, tail: run.then(() => {}, () => {}) }
+  }
   const service = {
     dataDir,
     getBinding: id => bindings.get(id) ?? null,
@@ -79,12 +86,22 @@ function officialHarness(t) {
     rebuildStoryKnowledge: async id => { rebuilt.push(id) },
     listStories: () => [],
     listBindings: () => [...bindings.values()],
+    withStoryWrite: (id, work) => {
+      const queued = enqueue(pendingStoryWrite, `story:${id}`, work)
+      pendingStoryWrite = queued.tail
+      return queued.run
+    },
+    withBindingWrite: work => {
+      const queued = enqueue(pendingBindingWrite, 'binding', work)
+      pendingBindingWrite = queued.tail
+      return queued.run
+    },
   }
   const registry = new NativeForkRegistry({ dataDir, getBinding: service.getBinding, unbind: async id => bindings.delete(id) })
   service.nativeForks = registry
   const parent = { session: { id: 'parent' }, events: parentEvents }
   const child = { session: { id: 'child', isSeeded: true, parentSession: 'parent', createdAt: 1 }, inheritedEventCount: 5, events: childEvents }
-  return { root, dataDir, service, registry, parent, child, bindings, rebuilt, parentDir }
+  return { root, dataDir, service, registry, parent, child, bindings, rebuilt, parentDir, locks }
 }
 
 test('BETA2-F3 official UI prefix restores snapshot, ledger, materials and binding without parent latest state', async t => {
@@ -108,6 +125,7 @@ test('BETA2-F3 official UI prefix restores snapshot, ledger, materials and bindi
   assert.match(readFileSync(join(h.parentDir, 'state.md'), 'utf8'), /LATEST STATE/)
   const again = await restoreOfficialFork(h.service, input)
   assert.equal(again.existing, true)
+  assert.deepEqual(h.locks.slice(0, 2), ['story:story-parent', 'binding'], 'automatic restore locks the actual parent story before binding writes')
 })
 
 test('BETA2-F4 absent snapshot asks for confirmation and never binds before confirmation', async t => {

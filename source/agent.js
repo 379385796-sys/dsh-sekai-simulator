@@ -33,7 +33,10 @@ export function apply(ctx) {
   // M5-C：冷恢复入口。`agent/created(source=resume)` 是 SEKAI 能控制的
   // 最早时点；这里只登记恢复结论，不在创建期间写会话。
   ctx.on('agent/created', ({ agent, source }) => {
-    try { ctx.roleplayLab.noteAgentRestored(agent, source) }
+    try {
+      ctx.roleplayLab.noteAgentRestored(agent, source)
+      installMaterialTools(agent.ctx, ctx.roleplayLab, { nativeSession: agent.session })
+    }
     catch (error) { ctx.logger?.warn?.('roleplay-lab restore entry check: %s', error) }
   })
 
@@ -79,8 +82,7 @@ export function apply(ctx) {
   ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
     const decision = await next()
     if (decision.kind !== 'enter') return decision
-    installMaterialTools(ctx, ctx.roleplayLab, { nativeSession: agent.session, turn, step })
-    signal.throwIfAborted()
+    installMaterialTools(agent.ctx, ctx.roleplayLab, { nativeSession: agent.session, turn, step })
     const parts = assembled.get(agent) ?? null
     // M5-C：恢复后的第一个 step 先核对恢复信封与陈旧帧；不通过就拒绝进入
     // 推演（不生成正文、不写账本、不调用 Provider）。

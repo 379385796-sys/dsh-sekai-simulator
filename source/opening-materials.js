@@ -96,6 +96,14 @@ export function journeyUserMessage(prologue, continuation, opening = null) {
   }
   if (prologue.trim() && prologue !== opening?.sections?.background) blocks.push('【前置剧情｜作者确定的既定历史】\n' + prologue)
   if (continuation.trim() && continuation !== opening?.sections?.opening) blocks.push('【开局接续｜作者给出的当前场景及动作】\n' + continuation)
+  if (!blocks.length) {
+    const images = opening?.attachments ?? []
+    if (images.length) blocks.push('【开局图片｜作者提供的参考图，说明仅为参考而非既定事实】')
+  }
+  for (const [index, image] of (opening?.attachments ?? []).entries()) {
+    const label = { rawPrompt: '综合 Prompt', background: '背景历史', opening: '开场', materialDirectives: '外置资料及读取要求', placeTime: '城市、时间和原作时间点', specialWorld: '特殊世界补充' }[image.section] ?? '综合 Prompt'
+    if (image.note?.trim()) blocks.push(`【图片 ${index + 1}｜归属：${label}｜作者说明（参考，不是自动事实）】\n${image.note.trim()}`)
+  }
   if (!blocks.length) throw new Error('请填写分区内容、综合 Prompt，或添加图片。')
   return blocks.join('\n\n')
 }

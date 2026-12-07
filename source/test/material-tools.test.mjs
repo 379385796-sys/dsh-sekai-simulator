@@ -22,18 +22,22 @@ async function setup(t) {
   await seedBinding(service, 'session-dynamic', story.id)
   service.materialLibrary.authorize(source)
   const registration = installMaterialTools(service.ctx, service, { nativeSession: { id: 'session-dynamic', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }] }, turn: 1, step: 1 })
+  const executable = async (name, agent) => {
+    const set = await service.ctx.tools.resolve({ agent, signal: AbortSignal.timeout(2000) })
+    return service.ctx.tools.executable(name, agent, set)
+  }
   assert.equal(registration.available, true)
-  return { service, story, root }
+  return { service, story, root, executable }
 }
 
 test('BETA2-T1 roleplay tool registry exposes search/read and continues with a receipt', async t => {
-  const { service } = await setup(t)
+  const { service, executable } = await setup(t)
   const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
-  const searchTool = service.ctx.tools.executable('sekai_material_search', agent)
+  const searchTool = await executable('sekai_material_search', agent)
   assert.ok(searchTool, 'tool is visible to roleplay-lab agent scope')
   const search = await searchTool.execute({ query: '丽奈' }, { agent, signal: AbortSignal.timeout(1000) })
   assert.equal(search.documents.length, 1)
-  const readTool = service.ctx.tools.executable('sekai_material_read', agent)
+  const readTool = await executable('sekai_material_read', agent)
   const read = await readTool.execute({ documentId: search.documents[0].id, expectedSha256: search.documents[0].sha256 }, { agent, signal: AbortSignal.timeout(1000) })
   assert.match(read.text, /主动面对关系/)
   const receipts = readReceipts(service.dataDir, service.bindings.get('session-dynamic').storyId)
@@ -115,12 +119,12 @@ test('BETA2-T7 natural-language material intent preserves author text and only s
 })
 
 test('BETA2-T8 body read automatically links its unique character without presence facts', async t => {
-  const { service, story, root } = await setup(t)
+  const { service, story, root, executable } = await setup(t)
   writeFileSync(join(root, 'source', '丽奈_身体卡.md'), '# 身体资料\n- 黑色长发。\n')
   service.materialLibrary.index()
   const doc = service.materialLibrary.search({ query: '丽奈_身体卡' })[0]
   const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
-  const result = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  const result = await (await executable('sekai_material_read', agent)).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
   assert.equal(result.retention.status, 'retained')
   assert.ok(result.associatedCharacterId)
   const cards = service.storyCards(service.storyMeta(story.id))
@@ -135,16 +139,18 @@ test('BETA2-T8 body read automatically links its unique character without presen
   assert.equal(service.storyMaterials(story).files.length, 0)
 })
 test('BETA2-T10 character read actually reads associated body, preserves its first boundary and survives source unavailability', async t => {
-  const { service, story, root } = await setup(t)
+  const { service, story, root, executable } = await setup(t)
   writeFileSync(join(root, 'source', '丽奈_身体卡.md'), '# 身体资料\n- 黑色长发。\n')
   service.materialLibrary.index()
   const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
   const doc = service.materialLibrary.search({ query: '丽奈_角色卡' })[0]
-  const read = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  const read = await (await executable('sekai_material_read', agent)).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
   assert.equal(read.associatedMaterials.length, 1)
   assert.match(read.associatedMaterials[0].text, /黑色长发/)
   const firstBody = readReceipts(service.dataDir, story.id).find(item => item.kind === 'body')
-  const again = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  const snapshotsAfterFirst = service.listSnapshots(story.id).length
+  const again = await (await executable('sekai_material_read', agent)).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  assert.equal(service.listSnapshots(story.id).length, snapshotsAfterFirst, 'same-version rereads do not create duplicate adoption snapshots')
   const secondBody = readReceipts(service.dataDir, story.id).find(item => item.kind === 'body')
   assert.deepEqual(secondBody.evidence, firstBody.evidence)
   rmSync(join(root, 'source', '丽奈_身体卡.md'))
@@ -170,7 +176,7 @@ test('BETA2-T10 character read actually reads associated body, preserves its fir
 })
 
 test('BETA2-T9 ambiguous character remains reference-only and never silently joins the core cast', async t => {
-  const { service, story, root } = await setup(t)
+  const { service, story, root, executable } = await setup(t)
   const { createHash } = await import('node:crypto')
   for (const suffix of ['A', 'B']) {
     const text = `# 丽奈${suffix}\n\n## 目标\n- 版本${suffix}。\n`
@@ -179,14 +185,14 @@ test('BETA2-T9 ambiguous character remains reference-only and never silently joi
   service.materialLibrary.index()
   const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
   const doc = service.materialLibrary.search({ query: '丽奈_角色卡_A' })[0]
-  const result = await service.ctx.tools.executable('sekai_material_read', agent).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
+  const result = await (await executable('sekai_material_read', agent)).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent })
   assert.equal(result.retention.status, 'confirmation-required')
   assert.equal(service.storyMeta(story.id).cardIds.length, 0)
   assert.equal(service.getStory(story.id).scene.present.length, 0)
 })
 test('BETA2-T2 tool cannot be used by an ordinary unbound session', async t => {
-  const { service } = await setup(t)
+  const { service, executable } = await setup(t)
   const agent = { id: 'ordinary', session: { id: 'ordinary' } }
-  const tool = service.ctx.tools.executable('sekai_material_search', agent)
-  await assert.rejects(() => tool.execute({ query: '丽奈' }, { agent, signal: AbortSignal.timeout(1000) }), /已绑定/)
+  const tool = await executable('sekai_material_search', agent)
+  assert.equal(tool, undefined, 'ordinary sessions cannot resolve or invoke SEKAI tools')
 })

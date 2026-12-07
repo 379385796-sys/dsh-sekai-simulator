@@ -1168,6 +1168,7 @@ window.__ModuleLoader__.load({
       }
       return h('form', { className: 'sekai-journey', hidden: !visible, onSubmit: submit, 'aria-busy': Boolean(busy) },
         h('header', { className: 'sekai-journey-head' }, h('label', null, '故事名称（可选）', h('input', { value: title, maxLength: 120, placeholder: '例如：重逢之后的日常', onChange: event => setTitle(event.target.value) }))),
+        rules?.valid && rules.extraFiles?.length > 0 && h('p', { className: 'rplab-muted', role: 'status' }, '规则目录含未纳入公共规则包的额外文件；现有内容未改动：' + rules.extraFiles.join('、')),
         rules && !rules.valid && h('section', { className: 'sekai-rule-alert', role: 'alert' },
           h('strong', null, '开始之前需要完成规则检查'),
           h('p', null, `规则目录：${rules.state}；${rules.issue?.file || ''} ${rules.issue?.problem || ''}`),
@@ -1258,6 +1259,10 @@ window.__ModuleLoader__.load({
     function OfficialForkPanel({ sessionId, disabled, onError, onNotice }) {
       const [candidate, setCandidate] = useState(null)
       const [busy, setBusy] = useState(false)
+      const [localNotice, setLocalNotice] = useState('')
+      const [localError, setLocalError] = useState('')
+      onError = message => { setLocalError(message ?? ''); if (message) console.error('[SEKAI]', message) }
+      onNotice = message => { setLocalNotice(message ?? '') }
       const adopt = async () => {
         if (!candidate || busy || disabled) return
         setBusy(true); onError(null)
@@ -1282,6 +1287,8 @@ window.__ModuleLoader__.load({
       if (!sessionId) return null
       return h('section', { className: 'rplab-card' },
         h('h3', null, '官方历史分支'),
+        localError && h('p', { className: 'rplab-error', role: 'alert' }, localError),
+        localNotice && h('p', { role: 'status' }, localNotice),
         candidate
           ? h(React.Fragment, null, h('p', { className: 'rplab-muted' }, '已核验父故事 ' + candidate.parentStoryId + '，切点 seq=' + candidate.atSeq + '。恢复后才允许发送。'),
             h('button', { type: 'button', className: 'rplab-btn', disabled: disabled || busy, onClick: adopt }, busy ? '正在恢复…' : '认领并恢复此分支'))
@@ -1289,7 +1296,7 @@ window.__ModuleLoader__.load({
             setBusy(true); onError(null)
             try {
               const result = await api('/native-fork/discover?childSessionId=' + encodeURIComponent(sessionId))
-              if (result.candidates.length !== 1) throw new Error(result.candidates.length ? '发现多个可能的父故事，未自动选择。' : '当前会话没有可核验且未认领的 SEKAI 官方分支。')
+              if (result.candidates.length !== 1) throw new Error(result.reason ? `当前会话没有可自动认领的官方分支（${result.reason}）。可检查是否已恢复、是否无有效切点，或历史证据不足。` : '当前会话没有可核验且未认领的 SEKAI 官方分支。')
               setCandidate(result.candidates[0])
             } catch (failure) { onError(failure.message) }
             finally { setBusy(false) }
@@ -2741,7 +2748,7 @@ window.__ModuleLoader__.load({
             : (storyDetail.story.cardId ? [storyDetail.story.cardId] : []))
         : []
       const storyViewpoint = storyDetail && storyDetail.story
-        ? (storyDetail.story.viewpointCardId || storyCardIds[0] || '')
+        ? (storyDetail.story.viewpointCardId ?? '')
         : ''
 
       const textureAsset = assets && assets.texture ? assets.texture : null
@@ -3041,13 +3048,13 @@ window.__ModuleLoader__.load({
             : '仅清除 SEKAI 故事文件、账本和快照，原生聊天和全部外置原始资料保留。'
           if (!(await confirmAction((full ? '删除 SEKAI 资料及原生对话「' : '仅删除 SEKAI 资料「') + story.title + '」？', description, '继续'))) return
           if (!(await confirmAction('最后确认：' + (full ? '删除 SEKAI 资料及原生对话' : '仅删除 SEKAI 资料'), '此操作不可恢复：' + story.title, full ? '删除故事及原生对话' : '仅删除 SEKAI 资料'))) return
-          if (!full && !row.deletionJob) {
+          if (!full && !story.deletionJob) {
             await api('/stories/' + encodeURIComponent(story.id) + '/archive/purge', jsonWrite('POST', { title: story.title }))
             setArchiveRows(rows => rows.filter(row => row.id !== story.id))
             setArchiveNotice('已仅删除「' + story.title + '」的 SEKAI 资料；原生聊天与外部记忆保留。')
             return
           }
-          const prepared = row.deletionJob ?? await api('/deletion-jobs', jsonWrite('POST', { storyId: story.id, confirmedTitle: story.title, mode: 'story-and-native', confirm: true }))
+          const prepared = story.deletionJob ?? await api('/deletion-jobs', jsonWrite('POST', { storyId: story.id, confirmedTitle: story.title, mode: 'story-and-native', confirm: true }))
           if (prepared.status === 'blocked-capabilities') {
             setArchiveNotice('删除未开始：宿主原生会话删除能力不可用，未删除任何内容。可改用“仅删 SEKAI 资料”。')
             setError('缺失能力：' + prepared.missing.map(item => item.capability).join('、'))
@@ -3689,7 +3696,7 @@ window.__ModuleLoader__.load({
                       h(StoryChip, { tone: story.mode }, modeName(story)),
                       h(StoryChip, { tone: binding ? 'bound' : undefined }, storyStatus(story, binding)))))
               }))),
-            h('section', { className: 'sekai-unified-detail', 'aria-label': '故事详情', 'aria-busy': storyLoading || undefined },
+            h('section', { className: 'sekai-unified-detail', hidden: archiveOpen || undefined, 'aria-label': '故事详情', 'aria-busy': storyLoading || undefined },
               !status && !error && h('p', { role: 'status', className: 'sekai-story-empty' }, '正在读取故事…'),
               status && !stories.length && h(EmptyStories, { onCreate: () => setWorkspaceView('journey'), disabled: cannotNavigate }),
               storyLoading && !visibleStory && h('p', { role: 'status', className: 'sekai-story-empty' }, '正在读取故事详情…'),
@@ -4191,7 +4198,7 @@ window.__ModuleLoader__.load({
 
     // ── RP 会话输入栏快捷入口 ──────────────────────────────────────────────
     function RoleplayDock(props) {
-      const sessionId = props && props.sessionId
+      const sessionId = props?.sessionId ?? props?.session?.sessionId ?? props?.session?.id ?? null
       const projected = props && typeof props.useProjection === 'function' ? props.useProjection('agentPreset') : undefined
       const listed = props && typeof props.useSessions === 'function' && sessionId
         ? props.useSessions(state => state.byId && state.byId[sessionId] ? state.byId[sessionId].agentPreset : undefined)

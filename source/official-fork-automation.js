@@ -2,7 +2,7 @@ import { restoreOfficialFork, inspectOfficialFork } from './fork-restore.js'
 import { sessionRecord } from './session-send-boundary.js'
 import { isDeepStrictEqual } from 'node:util'
 
-export function officialForkCandidates(service, child) {
+export function officialForkCandidates(service, child, parents = new Map()) {
   if (!child?.session?.isSeeded) return []
   const childEvents = child.events ?? child.live?.snapshotEvents?.()
   const count = child.inheritedEventCount ?? child.live?.inheritedEventCount
@@ -12,42 +12,50 @@ export function officialForkCandidates(service, child) {
   const candidates = []
   for (const binding of service.listBindings()) {
     if (binding.sessionId === child.session.id) continue
-    const parent = service.__officialForkParents?.get(binding.sessionId)
+    const parent = parents.get(binding.sessionId)
     if (!parent) continue
     const events = parent.events ?? parent.live?.snapshotEvents?.()
     if (!Array.isArray(events)) continue
     if (isDeepStrictEqual(events.slice(0, count), childEvents.slice(0, count))) {
-      candidates.push({ parentSessionId: binding.sessionId, childSessionId: child.session.id, parentStoryId: binding.storyId, atSeq: count - 1, inheritedEventCount: count })
+      candidates.push({ parentSessionId: binding.sessionId, childSessionId: child.session.id, parentStoryId: binding.storyId, atSeq: count - 1, inheritedEventCount: count, parentInheritedEventCount: parent.inheritedEventCount ?? parent.live?.inheritedEventCount ?? 0 })
     }
   }
-  return candidates
+  const lineage = new Map(candidates.map(candidate => [candidate.parentSessionId, candidate]))
+  const isAncestor = (left, right) => lineage.has(left.parentSessionId) && lineage.get(left.parentSessionId).parentInheritedEventCount >= right.inheritedEventCount
+  const nearest = candidates.filter(candidate => !candidates.some(other => other !== candidate && isAncestor(other, candidate)))
+  return (nearest.length ? nearest : candidates.sort((a, b) => b.parentInheritedEventCount - a.parentInheritedEventCount).slice(0, 1)).map(({ parentInheritedEventCount, ...candidate }) => candidate)
+}
+
+export async function discoverOfficialFork(service, childSessionId) {
+  const child = await sessionRecord(service.ctx, childSessionId)
+  if (service.getBinding(childSessionId)) return { candidates: [], reason: 'already-bound' }
+  if (!child?.session?.isSeeded) return { candidates: [], reason: 'not-seeded' }
+  const childEvents = child.events ?? child.live?.snapshotEvents?.()
+  const count = child.inheritedEventCount ?? child.live?.inheritedEventCount
+  if (!Array.isArray(childEvents) || !Number.isInteger(count)) return { candidates: [], reason: 'missing-history' }
+  if (childEvents[count]?.type !== 'session/end-seed' || childEvents[count]?.data?.inherited !== true) return { candidates: [], reason: 'marker-missing' }
+  const parents = new Map()
+  for (const binding of service.listBindings()) parents.set(binding.sessionId, await sessionRecord(service.ctx, binding.sessionId).catch(() => null))
+  const candidates = officialForkCandidates(service, child, parents)
+  return { candidates, reason: candidates.length === 1 ? null : candidates.length ? 'ambiguous-parent' : 'prefix-mismatch', checkedParents: parents.size, parents }
 }
 
 export async function adoptOfficialAutomatically(service, childSessionId) {
   const child = await sessionRecord(service.ctx, childSessionId)
   if (!child?.session?.isSeeded || service.getBinding(childSessionId)) return { status: 'not-candidate' }
-  const parents = new Map()
-  for (const binding of service.listBindings()) parents.set(binding.sessionId, await sessionRecord(service.ctx, binding.sessionId).catch(() => null))
-  const previous = service.__officialForkParents
-  service.__officialForkParents = parents
-  try {
-    const candidates = officialForkCandidates(service, child)
-    if (candidates.length !== 1) return { status: candidates.length ? 'confirmation-required' : 'not-candidate', missing: ['unique-parent-story'], candidates }
-    const candidate = candidates[0]
-    const parent = parents.get(candidate.parentSessionId)
-    const input = { ...candidate, parent, child }
-    const inspected = inspectOfficialFork(service, input)
-    if (inspected.status !== 'ready') return inspected
-    const result = await service.nativeForks.adoptOfficial({ ...candidate, preparedAt: child.session.createdAt ?? Date.now(), verify: async () => {
-      const currentChild = await sessionRecord(service.ctx, candidate.childSessionId)
-      const currentParent = await sessionRecord(service.ctx, candidate.parentSessionId)
-      if (!currentChild || !currentParent) throw new Error('官方分支来源已不可核验。')
-    } }, () => restoreOfficialFork(service, input))
-    return result
-  } finally {
-    if (previous === undefined) delete service.__officialForkParents
-    else service.__officialForkParents = previous
-  }
+  const discovered = await discoverOfficialFork(service, childSessionId)
+  const { candidates, parents } = discovered
+  if (candidates.length !== 1) return { status: candidates.length ? 'confirmation-required' : 'not-candidate', missing: ['unique-parent-story'], candidates, reason: discovered.reason }
+  const candidate = candidates[0]
+  const parent = parents.get(candidate.parentSessionId)
+  const input = { ...candidate, parent, child }
+  const inspected = inspectOfficialFork(service, input)
+  if (inspected.status !== 'ready') return inspected
+  return service.nativeForks.adoptOfficial({ ...candidate, preparedAt: child.session.createdAt ?? Date.now(), verify: async () => {
+    const currentChild = await sessionRecord(service.ctx, candidate.childSessionId)
+    const currentParent = await sessionRecord(service.ctx, candidate.parentSessionId)
+    if (!currentChild || !currentParent) throw new Error('官方分支来源已不可核验。')
+  } }, () => restoreOfficialFork(service, input))
 }
 
 export function installOfficialForkAutomation(ctx, service) {

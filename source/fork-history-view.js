@@ -175,9 +175,9 @@ function inspectBinding(childSessionId, deps) {
       }, record],
     }
   }
-  if (record.sourceKind !== FORK_SOURCE_SEKAI) {
+  if (![FORK_SOURCE_SEKAI, 'official-ui'].includes(record.sourceKind) || record.sourceKind === 'official-ui' && record.historicalBoundary !== 'assistant-messageSeq-witness') {
     return {
-      refusal: [VIEW_REFUSAL.UNTRUSTED_SOURCE, 'fork 来源标记不是 sekai-initiated', {
+      refusal: [VIEW_REFUSAL.UNTRUSTED_SOURCE, 'fork 来源或历史见证不受支持', {
         childSessionId, sourceKind: record.sourceKind ?? null,
       }, record],
     }
