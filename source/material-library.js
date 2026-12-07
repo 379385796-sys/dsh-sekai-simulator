@@ -19,8 +19,27 @@ const kindOf = name => {
   if (/(世界|城市|地理|地点|原作|world|canon)/iu.test(name)) return 'world'
   return 'character'
 }
-const stem = name => norm(basename(name, extname(name))).replace(/[\s_-]*(?:角色卡|身体卡|角色补充|character[ _-]*card|body[ _-]*card)(?:[\s_-]+.*)?$/iu, '')
-
+const KIND_TOKEN = new Set(['角色卡', '身体卡', '角色补充', '身体补充', '角色资料', '身体资料', '角色设定', '身体设定', 'charactercard', 'bodycard', 'character', 'body', 'supplement'])
+const KIND_PREFIX = /^(?:角色卡|身体卡|角色补充|身体补充|角色资料|身体资料|角色设定|身体设定|charactercard|bodycard|character|body|supplement)/u
+const KIND_SUFFIX = /(?:角色卡|身体卡|角色补充|身体补充|角色资料|身体资料|角色设定|身体设定|charactercard|bodycard|character|body|supplement)$/u
+const isKindToken = token => KIND_TOKEN.has(token)
+// Cards are commonly named 角色卡_名字 / 名字_角色卡 / 名字-角色卡-v2 / Character Card - Shen Lan.
+// The kind marker and any variant label behind it (v2, 旧版, A…) are naming noise, not identity.
+const stem = name => {
+  const base = norm(basename(name, extname(name))).replace(/character[\s_-]*card/gu, 'charactercard').replace(/body[\s_-]*card/gu, 'bodycard')
+  const tokens = base.split(/[\s_\-·.]+/u).filter(Boolean)
+  const marker = tokens.findIndex(isKindToken)
+  let kept = marker < 0 ? tokens : (marker === 0 ? tokens.slice(1) : tokens.slice(0, marker))
+  kept = kept.filter(token => !isKindToken(token))
+  if (kept.length === 0) return ''
+  let value = kept.join(' ')
+  let previous = null
+  while (previous !== value) {
+    previous = value
+    value = value.replace(KIND_PREFIX, '').replace(KIND_SUFFIX, '').replace(/^[\s_-]+|[\s_-]+$/gu, '')
+  }
+  return value
+}
 export class MaterialLibrary {
   constructor(dataDir) {
     this.file = join(dataDir, 'material-library.json')

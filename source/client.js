@@ -1075,6 +1075,7 @@ window.__ModuleLoader__.load({
       const [dragging, setDragging] = useState('')
       const filePicker = useRef(null)
       const imagePicker = useRef(null)
+      const imageSection = useRef('rawPrompt')
       const requestId = useRef(null)
       const cards = files.filter(file => file.kind === 'character')
       const roleLabel = file => file.name.replace(/\.(txt|md|markdown|json)$/iu, '').replace(/_/gu, ' ')
@@ -1082,17 +1083,17 @@ window.__ModuleLoader__.load({
       const refreshLibrary = async () => setLibrary((await api('/material-library')).library)
       useEffect(() => { if (visible) { void refreshRules().catch(failure => setError(failure.message)); void refreshLibrary().catch(() => {}) } }, [visible])
       const patch = (key, value) => setSections(before => ({ ...before, [key]: value }))
-      const readImage = async file => {
+      const readImage = async (file, section = imageSection.current) => {
         if (!/^image\/(png|jpeg|webp|gif)$/iu.test(file.type)) throw new Error('图片仅支持 PNG、JPEG、WebP 或 GIF：' + file.name)
         if (file.size > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10 MB。')
         const data = await new Promise((resolve, reject) => {
           const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file)
         })
-        return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section: 'rawPrompt', preview: URL.createObjectURL(file) }
+        return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section, preview: URL.createObjectURL(file) }
       }
-      const addImages = async input => {
+      const addImages = async (input, section = imageSection.current) => {
         setBusy('images'); setError('')
-        try { const added = await Promise.all(Array.from(input || []).map(readImage)); setImages(before => [...before, ...added]) }
+        try { const added = await Promise.all(Array.from(input || []).map(file => readImage(file, section))); setImages(before => [...before, ...added]) }
         catch (failure) { setError(failure.message) } finally { setBusy('') }
       }
       const patchImage = (key, value) => setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image))
@@ -1105,8 +1106,8 @@ window.__ModuleLoader__.load({
         if (index < 0 || next < 0 || next >= before.length) return before
         const copy = [...before]; const [item] = copy.splice(index, 1); copy.splice(next, 0, item); return copy
       })
-      const imageControls = section => h('div', { className: 'sekai-image-tools', onDragOver: event => { event.preventDefault(); setDragging(section) }, onDragLeave: () => setDragging(''), onDrop: event => { event.preventDefault(); setDragging(''); void addImages(event.dataTransfer.files) }, onPaste: event => { const chosen = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/')); if (chosen.length) { event.preventDefault(); void addImages(chosen) } }, 'data-dragging': dragging === section || undefined },
-        h('button', { type: 'button', className: 'rplab-btn tiny', onClick: () => imagePicker.current?.click(), disabled: Boolean(busy) }, busy === 'images' ? '读取图片…' : '添加图片'),
+      const imageControls = section => h('div', { className: 'sekai-image-tools', onDragOver: event => { event.preventDefault(); setDragging(section) }, onDragLeave: () => setDragging(''), onDrop: event => { event.preventDefault(); setDragging(''); void addImages(event.dataTransfer.files, section) }, onPaste: event => { const chosen = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/')); if (chosen.length) { event.preventDefault(); void addImages(chosen, section) } }, 'data-dragging': dragging === section || undefined },
+        h('button', { type: 'button', className: 'rplab-btn tiny', onClick: () => { imageSection.current = section; imagePicker.current?.click() }, disabled: Boolean(busy) }, busy === 'images' ? '读取图片…' : '添加图片'),
         h('span', { className: 'rplab-muted' }, '可粘贴、拖拽或选择多图'),
         images.filter(image => image.section === section).map((image, index) => h('div', { key: image.key, className: 'sekai-image-item' },
           h('img', { src: image.preview, alt: image.note || image.name }),
@@ -3048,7 +3049,7 @@ window.__ModuleLoader__.load({
             : '仅清除 SEKAI 故事文件、账本和快照，原生聊天和全部外置原始资料保留。'
           if (!(await confirmAction((full ? '删除 SEKAI 资料及原生对话「' : '仅删除 SEKAI 资料「') + story.title + '」？', description, '继续'))) return
           if (!(await confirmAction('最后确认：' + (full ? '删除 SEKAI 资料及原生对话' : '仅删除 SEKAI 资料'), '此操作不可恢复：' + story.title, full ? '删除故事及原生对话' : '仅删除 SEKAI 资料'))) return
-          if (!full && !story.deletionJob) {
+          if (!full) {
             await api('/stories/' + encodeURIComponent(story.id) + '/archive/purge', jsonWrite('POST', { title: story.title }))
             setArchiveRows(rows => rows.filter(row => row.id !== story.id))
             setArchiveNotice('已仅删除「' + story.title + '」的 SEKAI 资料；原生聊天与外部记忆保留。')

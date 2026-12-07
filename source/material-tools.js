@@ -7,6 +7,17 @@ import { readLedger as readLedgerForMaterial } from './store.js'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
+// Tool output must be lossless JSON: undefined properties and array holes are
+// rejected by the host pipeline before the model ever sees the result.
+const lossless = value => {
+  if (Array.isArray(value)) return value.map(item => item === undefined ? null : lossless(item))
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value)) if (item !== undefined) out[key] = lossless(item)
+    return out
+  }
+  return value
+}
 const text = value => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }]
 const receiptFile = (dir, storyId) => join(dir, 'stories', storyId, 'material-receipts.json')
 const installedToolScopes = new WeakMap()
@@ -194,7 +205,7 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     output,
     async execute(args, exec) {
       scoped(exec)
-      return { documents: service.materialLibrary.search(args), authority: 'external-reference-not-author-fact' }
+      return lossless({ documents: service.materialLibrary.search(args), authority: 'external-reference-not-author-fact' })
     },
   }), { when }))
   disposers.push(ctx.tools.register(defineTool({
@@ -239,7 +250,9 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
           retention = { status: 'retained', cardId: persisted.cardId, associatedCharacterId: persisted.cardId, associatedDocuments: [], authority: 'reference-not-presence-or-author-fact' }
         } else retention = { status: 'confirmation-required', reason: group.reason ?? service.materialLibrary.materialConflict(group.documents[0]), candidates: group.candidates.map(doc => ({ id: doc.id, name: doc.name, sha256: doc.sha256 })) }
       }
-      const results = [{ ...receipt, adopted: retention.status === 'retained', source: retention.status === 'retained' ? 'automatic-unique-read' : undefined, associatedCharacterId: retention.associatedCharacterId, retention }]
+      const first = { ...receipt, adopted: retention.status === 'retained', retention }
+      if (retention.status === 'retained') { first.source = 'automatic-unique-read'; first.associatedCharacterId = retention.cardId }
+      const results = [first]
       if (group?.status === 'unique') {
         for (const document of group.documents) {
           if (document.id === result.document.id) continue
@@ -252,15 +265,16 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
           })
         }
       }
+      const safe = lossless(results)
       const existing = readReceipts(service.dataDir, storyId)
       writeReceipts(service.dataDir, storyId, [
-        ...existing.filter(item => !results.some(next => next.documentId === item.documentId && next.sha256 === item.sha256)),
-        ...results.map(item => {
+        ...existing.filter(item => !safe.some(next => next.documentId === item.documentId && next.sha256 === item.sha256)),
+        ...safe.map(item => {
           const first = existing.find(previous => previous.documentId === item.documentId && previous.sha256 === item.sha256 && previous.adopted === true)
           return first?.evidence && item.adopted ? { ...item, evidence: first.evidence, at: first.at ?? item.at } : item
         }),
       ])
-      return { ...results[0], associatedMaterials: results.slice(1), note: 'The tool actually read every uniquely associated text. Retained references never assert presence, relationships or author facts.' }
+      return lossless({ ...safe[0], associatedMaterials: safe.slice(1), note: 'The tool actually read every uniquely associated text. Retained references never assert presence, relationships or author facts.' })
     },
   }), { when }))
   if (scope !== undefined) installedToolScopes.set(scope, disposers)
