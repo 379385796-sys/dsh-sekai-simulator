@@ -11,11 +11,11 @@
                       ],
     "packageJsonSha256":  "8716e0538053d848b9bf68cd517c6973b1d894a8c2c00be01cdc5546b124ba37",
     "tarball":  "local-dsh-sekai-simulator-1.0.1.tgz",
-    "tarballBytes":  971591,
-    "tarballSha256":  "3799f09ad8b51110f1d5e411ec6240abac3773bbbef6d6ef98490aa94b7e3465",
+    "tarballBytes":  979856,
+    "tarballSha256":  "cdab29978c8a6a8ddb1396bff8d878de09403504215c827bbd64117dcbca06a8",
     "ruleManifestSha256":  "a58e24fe01d1a951ad31bfa5a6097041d26d325b337dbd0d8f85cb1e27dac1a7",
     "host":  {
                  "desktop":  "0.2.2-rc.5"
              },
-    "builtAt":  "2026-12-19T16:22:53+08:00"
+    "builtAt":  "2026-12-19T18:48:44+08:00"
 }

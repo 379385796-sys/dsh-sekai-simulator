@@ -178,6 +178,9 @@ async function restoreOfficialForkLocked(service, input = {}) {
   const now = Date.now()
   const generation = (Number(parentStory.generation) || 0) + 1
   const cutoffSeq = prefixLedger.at(-1)?.seq ?? 0
+  // 运行模式随切点快照继承；历史快照缺失 mode 字段时沿用父故事当前模式（兼容限制，
+  // 不重写历史快照）。Pure 分支一律不保留 Formal 视角/玩家绑定。
+  const inheritedMode = (snapshotStory?.mode ?? parentStory.mode) === 'pure' ? 'pure' : 'formal'
   // 历史 Fork：只有快照（切点）里的驻留/状态可用；没有快照时绝不复制父线当前驻留。
   const inheritedStage2 = snapshotStory?.stage2 && typeof snapshotStory.stage2 === 'object'
     ? { ...snapshotStory.stage2, generation, cutoffSeq }
@@ -191,7 +194,7 @@ async function restoreOfficialForkLocked(service, input = {}) {
     generation,
     cutoffSeq,
     ...(inheritedStage2 ? { stage2: inheritedStage2 } : {}),
-    mode: snapshotStory?.mode ?? parentStory.mode,
+    mode: inheritedMode,
     cardIds: snapshotStory?.cardIds ?? prefixCards.map(card => card.id),
     branchOf: parentStory.id, nativeForkOf: parentStory.id,
     nativeForkParentSessionId: parentSessionId, nativeForkChildSessionId: childSessionId,
@@ -228,6 +231,10 @@ async function restoreOfficialForkLocked(service, input = {}) {
       story.cardId = allowed.has(snapshotStory.cardId) ? snapshotStory.cardId : story.cardIds[0] ?? null
       story.viewpointCardId = allowed.has(snapshotStory.viewpointCardId) ? snapshotStory.viewpointCardId : null
       story.playerCardId = allowed.has(snapshotStory.playerCardId) ? snapshotStory.playerCardId : null
+      if (inheritedMode === 'pure') {
+        story.viewpointCardId = null
+        story.playerCardId = null
+      }
       if (story.assets?.bodyCards) story.assets.bodyCards = Object.fromEntries(Object.entries(story.assets.bodyCards).filter(([id]) => allowed.has(id)))
       if (lstatSync(snapshot).isSymbolicLink()) throw new Error('历史快照是符号链接，拒绝复制。')
       for (const file of CARRY) if (existsSync(join(snapshot, file))) cpSync(join(snapshot, file), join(temp, file))

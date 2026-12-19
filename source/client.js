@@ -396,6 +396,9 @@ window.__ModuleLoader__.load({
         .rplab-editor textarea { min-height: 150px; resize: vertical; line-height: 1.6; }
         .rplab-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
         .rplab-mode-row select, .rplab-editor select { border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 6px; background: transparent; color: inherit; font-family: inherit; font-size: 12px; padding: 4px 6px; }
+        .rplab-mode-readonly { opacity: .86; cursor: default; }
+        .rplab-mode-readonly .rplab-mode-value { font-size: 12px; opacity: .72; }
+        .sekai-initial .sekai-field-grid .rplab-mode-readonly { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; font-size: 12px; }
         .rplab-multi { font-size: 11px; opacity: .75; display: flex; flex-direction: column; gap: 3px; }
         .rplab-multi select { border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 6px; background: transparent; color: inherit; font-family: inherit; font-size: 12px; padding: 4px 6px; }
         .rplab-dirty { font-size: 11px; color: var(--sekai-warning); line-height: 1.5; }
@@ -1955,7 +1958,6 @@ window.__ModuleLoader__.load({
       const [sceneDraft, setSceneDraft] = useState({ time: '', location: '', light: '', sound: '', present: '' })
       const [authorAliasesDraft, setAuthorAliasesDraft] = useState('')
       const [saving, setSaving] = useState(null)
-      const [switchingMode, setSwitchingMode] = useState(false)
       const [switchingViewpoint, setSwitchingViewpoint] = useState(false)
       const [warnings, setWarnings] = useState([])
       const [draft, setDraft] = useState('')
@@ -2231,7 +2233,6 @@ window.__ModuleLoader__.load({
         setAssetBusy(null)
         setFactAction(null)
         setSettleBusy(false)
-        setSwitchingMode(false)
         setSwitchingViewpoint(false)
         // M10-4B：进入新故事的第一刻就撤销旧草稿的归属，之后只有读回成功才恢复可保存。
         setPrologueStoryId(null)
@@ -2556,7 +2557,7 @@ window.__ModuleLoader__.load({
       const memoryDraft = Boolean(authorFact || candidateDraft || Object.keys(changeEdits).length)
       const dirty = stateDirty || sceneDirty || prologueDirty || aliasesDirty || worldDirty || memoryDraft || castingDirty
       const onDirtyChange = props && props.onDirtyChange
-      const closeBlocked = writeBusy || Boolean(saving) || switchingMode || switchingViewpoint ||
+      const closeBlocked = writeBusy || Boolean(saving) || switchingViewpoint ||
         Boolean(assetBusy) || Boolean(factAction) || settleBusy || worldSaving
       const leavingBlocked = closeBlocked || storyLoading
       const onBusyChange = props.onBusyChange
@@ -3056,42 +3057,6 @@ window.__ModuleLoader__.load({
           }
         }
       }, [beginStoryOperation, sceneDraft, sessionId, refreshList])
-
-      const switchMode = useCallback(async (modeId) => {
-        const storyId = storyIdRef.current
-        if (!storyId) return
-        const operation = beginStoryOperation(storyId)
-        if (!operation) return
-        setSwitchingMode(true)
-        setError(null)
-        setSavedNotice('')
-        try {
-          await api(`/stories/${encodeURIComponent(storyId)}/mode`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: modeId }),
-          })
-          const detail = await api(`/stories/${encodeURIComponent(storyId)}`)
-          if (!operation.current(detail.story?.id ?? null)) return
-          setStoryDetail(detail)
-          if (sessionId) {
-            const injectionResult = await api(`/injection/${encodeURIComponent(sessionId)}`)
-            if (!operation.current()) return
-            setInjection(injectionResult)
-          }
-          setWarnings([])
-          await refreshList()
-          if (operation.current()) setSavedNotice('规则模式已保存。')
-        } catch (failure) {
-          if (!operation.current()) return
-          setError(String(failure && failure.message ? failure.message : failure))
-        } finally {
-          if (operation.current()) {
-            setSwitchingMode(false)
-            operation.finish()
-          }
-        }
-      }, [beginStoryOperation, sessionId, refreshList])
 
       const switchViewpoint = useCallback(async (cardId) => {
         const storyId = storyIdRef.current
@@ -3687,11 +3652,14 @@ window.__ModuleLoader__.load({
         } finally { setBusy(false) }
       }
       const initialLocked = unified && storyDetail?.initialEdit?.editable !== true
-      const savedModeControl = storyDetail && h('label', { className: 'rplab-mode-row' },
-        h('span', null, '规则模式'),
-        h('select', { value: storyDetail.story.mode, disabled: initialLocked || leavingBlocked || view.running,
-          onChange: event => switchMode(event.target.value) },
-        modeOptions.map(mode => h('option', { key: mode.id, value: mode.id }, mode.name))))
+      const savedModeControl = storyDetail && h('div', {
+        className: 'rplab-mode-row rplab-mode-readonly',
+        'data-sekai-mode-readonly': 'true',
+        role: 'note',
+        title: 'Formal / Pure 在故事创建时确定，创建后不可修改；Fork、归档、恢复与规则升级均会保留原有模式。',
+      },
+        h('span', null, '运行模式'),
+        h('span', { className: 'rplab-mode-value' }, `${storyDetail.story.mode === 'pure' ? '纯粹（Pure）' : '正式（Formal）'} · 创建后不可修改`))
       const sidebar = h('aside', { className: 'rplab-side' },
         !managementOnly && h('div', { className: 'rplab-side-head', 'data-sekai-group': 'story' },
           h('h3', null, '故事世界'),
@@ -4340,7 +4308,7 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'rplab-btn', disabled: cannotNavigate, onClick: archiveSelectedStory }, '归档故事')),
 
                 h('p', { role: 'status', className: 'sekai-save-status', 'data-saved': !!savedNotice },
-                  saving || switchingMode || switchingViewpoint || worldSaving ? '正在保存…' : savedNotice),
+                  saving || switchingViewpoint || worldSaving ? '正在保存…' : savedNotice),
                 dirty && h('p', { className: 'rplab-dirty', role: 'status' }, '有未保存修改'),
                 h(MaterialAdoptionPanel, { storyId: visibleStory.id, sessionId: activeBinding?.sessionId, disabled: cannotNavigate || !activeBinding,
                   confirmAction, onChanged: async () => { await refreshList(); await openStory(visibleStory.id, activeBinding.sessionId, { confirmed: true, bindIfMissing: false }) }, onError: setError }),
@@ -4867,6 +4835,14 @@ window.__ModuleLoader__.load({
       return h('article', { className: 'sekai-native-story', 'data-story-id': data.storyId },
         h('style', null, sidebarCss),
         h('header', null, h('h2', null, saved.title), button('刷新', refresh)),
+        h('div', {
+          className: 'rplab-mode-row rplab-mode-readonly',
+          'data-sekai-mode-readonly': 'true',
+          role: 'note',
+          title: 'Formal / Pure 在故事创建时确定，创建后不可修改；Fork、归档、恢复与规则升级均会保留原有模式。',
+        },
+          h('span', null, '运行模式'),
+          h('span', { className: 'rplab-mode-value' }, `${saved.mode === 'pure' ? '纯粹（Pure）' : '正式（Formal）'} · 创建后不可修改`)),
         rewind && h('div', { role: 'alert' },
           h('strong', null, '聊天历史已回退，当前会话已停止推演'),
           h('p', null, 'SEKAI 账本保留原轮次。现有分支无法验证回退切点。'),
@@ -5025,6 +5001,8 @@ window.__ModuleLoader__.load({
       .sekai-dock-mode button { height:24px; padding:0 9px; border:0; border-radius:999px; background:transparent; color:var(--dsw-alias-label-tertiary,#8b929c); font:inherit; font-size:11.5px; line-height:24px; cursor:pointer; transition:background-color .16s ease, color .16s ease, box-shadow .16s ease; }
       .sekai-dock-mode button[aria-pressed="true"] { background:var(--dsw-specific-input-major,#fff); color:var(--dsw-alias-label-primary,#1f2328); box-shadow:0 1px 2px rgba(15,23,42,.08); }
       .sekai-dock-mode button:focus-visible, .sekai-dock-chip:focus-visible { outline:2px solid var(--dsw-focus-ring-color,#4d6bfe); outline-offset:1px; }
+      .sekai-dock-mode.sekai-dock-mode-readonly { padding:2px 9px; background:transparent; border:1px dashed color-mix(in srgb, var(--dsw-alias-label-primary,#1f2328) 18%, transparent); cursor:default; }
+      .sekai-dock-mode-value { font-size:11.5px; line-height:24px; color:var(--dsw-alias-label-tertiary,#8b929c); white-space:nowrap; }
       .sekai-dock-sections { display:flex; align-items:center; flex:1 1 480px; min-width:0; gap:2px; }
       .sekai-dock-chip { position:relative; display:inline-flex; align-items:center; justify-content:center; gap:3px; flex:1 1 auto; min-width:0; height:26px; padding:0 5px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:12px; line-height:26px; white-space:nowrap; overflow:hidden; cursor:pointer; transition:background-color .16s ease, color .16s ease; }
       .sekai-dock-chip-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -5254,7 +5232,8 @@ window.__ModuleLoader__.load({
         }
       }
       const chooseMode = async id => {
-        if (modeBusy || id === (pickedMode ?? draft?.mode)) return
+        // 已创建（已绑定）的故事运行模式只读；创建前才允许选择。
+        if (!draft || draft.storyId || modeBusy || id === (pickedMode ?? draft.mode)) return
         setPickedMode(id); setError(''); setModeBusy(true)
         try {
           const result = await api('/journey/mode', jsonWrite('POST', { sessionId, mode: id }))
@@ -5337,7 +5316,8 @@ window.__ModuleLoader__.load({
       // 规则未部署/无法确认时，即使会话因历史失败已不是空白也保留 dock，让作者
       // 重新部署或查看原因；普通空白会话始终保持原有“故事设定”入口。
       if (!draft.storyId && summary?.blank !== true && rules?.valid === true) return null
-      const mode = pickedMode ?? draft.mode
+      const modeLocked = Boolean(draft.storyId)
+      const mode = (modeLocked ? draft.mode : (pickedMode ?? draft.mode)) === 'pure' ? 'pure' : 'formal'
       const rulesAlert = rulesFailed || rules === null
         ? '暂时无法确认公共规则部署状态，请确认规则安装后重试。'
         : rules.valid
@@ -5353,12 +5333,20 @@ window.__ModuleLoader__.load({
       return h('div', { ref: dockRef, className: 'sekai-story-dock', role: 'group', 'aria-label': '故事设定' },
         h('div', { className: 'sekai-dock-leading' },
           h('button', { type: 'button', className: 'sekai-dock-caption', title: '打开故事设定', onClick: () => openStorySetup(sessionId, 'background', mode) }, h(BookMark, { size: 13 }), '故事设定'),
-          h('div', { className: 'sekai-dock-mode', role: 'group', 'aria-label': '推演模式' },
-            ...[['formal', '正式', '作者可以作为角色参与'], ['pure', '纯粹', '固定第三人称多人物叙事']].map(([id, label, hint]) =>
-              h('button', {
-                key: id, type: 'button', title: hint, 'aria-pressed': mode === id, disabled: Boolean(busy) || modeBusy,
-                onClick: () => void chooseMode(id),
-              }, label)))),
+          modeLocked
+            ? h('div', {
+              className: 'sekai-dock-mode sekai-dock-mode-readonly',
+              'data-sekai-mode-readonly': 'true',
+              role: 'note',
+              title: 'Formal / Pure 在故事创建时确定，创建后不可修改。',
+            }, h('span', { className: 'sekai-dock-mode-value' },
+              `运行模式：${mode === 'pure' ? '纯粹（Pure）' : '正式（Formal）'} · 创建后不可修改`))
+            : h('div', { className: 'sekai-dock-mode', role: 'group', 'aria-label': '推演模式' },
+              ...[['formal', '正式', '作者可以作为角色参与；仅在创建故事前选择，创建后不可修改'], ['pure', '纯粹', '固定第三人称多人物叙事；仅在创建故事前选择，创建后不可修改']].map(([id, label, hint]) =>
+                h('button', {
+                  key: id, type: 'button', title: hint, 'aria-pressed': mode === id, disabled: Boolean(busy) || modeBusy,
+                  onClick: () => void chooseMode(id),
+                }, label)))),
         h('div', { className: 'sekai-dock-sections', role: 'group', 'aria-label': '开局分区' },
           ...STUDIO_TABS.map(item => h('button', {
             key: item.id, type: 'button', className: 'sekai-dock-chip',
@@ -5416,7 +5404,9 @@ window.__ModuleLoader__.load({
           setRules(readiness?.readiness ?? null)
           setEditable(draft.editable !== false)
           setStarted(draft.started === true)
-          setMode(preferredMode === 'pure' || preferredMode === 'formal' ? preferredMode : (draft.mode === 'pure' ? 'pure' : 'formal'))
+          // 已创建故事的运行模式只读：忽略外部传入的 preferredMode，始终展示当前模式。
+          const lockedMode = draft.storyId ? (draft.mode === 'pure' ? 'pure' : 'formal') : null
+          setMode(lockedMode ?? (preferredMode === 'pure' || preferredMode === 'formal' ? preferredMode : (draft.mode === 'pure' ? 'pure' : 'formal')))
           setViewpoint(opening.viewpoint ?? '')
           setLegacyPrompt(opening.rawPrompt ?? '')
           setSections({

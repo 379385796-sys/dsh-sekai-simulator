@@ -12,16 +12,16 @@
 > 阅读顺序建议：先看「快速索引」与「重要设计决策与机制边界」，再按 Stage 查阅。
 > 当前正式版本：**v1.0.1 Stable**（上一公开版本：v1.0.1-beta.2）。实际完整验收宿主：DeepSeek Harness Desktop **0.2.2-rc.5 / Windows**；包声明范围为 `0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5`，但 rc.1/rc.3 与 macOS/Linux 未在当前轮完整验收，不承诺 0.2.3 / 0.3.0。
 > 生产规则包：`author-production-r3-2026-12-15@2026-12-15.r3`。
-> 最终验证：**1132 项测试 / 24 套件**——本地开发树 1131 通过、0 失败、1 显式跳过（M8-H 历史 wire 证据缺失，见 Stage 5）；公开干净克隆不含作者本地规则夹具，为 1130 通过、0 失败、2 显式跳过。含 Stage 6 默认功能修正的候选包在全新隔离宿主上完成了真实语义整理验收（默认配置触发、关闭后无自动调用）；最终 76 文件安装包在该验收后仅追加本 CHANGELOG 与发行记录并重建，实际执行的是全量单测、包检查、干净克隆与隔离安装/启动冒烟，**未在最终包上重跑真实语义/图片/BC 长链路**；早期 **Stage 5 最终候选包**（927,620 字节 / 77 文件）上的真实模型/图片/BC 证据仍作为历史验证保留，并与本次包区分。正式包字节数与 SHA-256 以 `release/SHA256SUMS.txt`、`release/release-lock-1.0.1.json` 与 GitHub Release v1.0.1 为准（包内不写自身哈希）；初始 945,351 字节包已被本次修正替换并在开发环境归档。
+> 最终验证：**1141 项测试 / 24 套件**（含 2026-12-19 运行模式不可变修正新增的 9 项定向回归；公开工作树实测 1139 通过、0 失败、2 显式跳过——M8-H 历史 wire 证据缺失与 `R2-FX2` 作者本地规则夹具；本地开发树含作者夹具时对应 1140 通过、0 失败、1 显式跳过）。当前正式发行包为 971,591 字节 / 76 文件（见下）；含运行模式不可变修正的本地候选包尚未推送、未移动 `v1.0.1` Tag、未替换 GitHub Release 资产，待作者最终发行裁定，详见「Stage 6 运行模式不可变性修正（2026-12-19，候选待发行）」。含 Stage 6 默认功能修正的中间候选包曾在全新隔离宿主上完成真实语义整理验收（默认配置触发、关闭后无自动调用）；正式发行包在其后又包含 CHANGELOG 私有路径清理、发行记录与三件套更新并重建，实际执行的是全量单测、包检查、干净克隆与隔离安装/启动冒烟，**未在该包上重跑真实语义/图片/BC 长链路**；早期 **Stage 5 最终候选包**（927,620 字节 / 77 文件）上的真实模型/图片/BC 证据仍作为历史验证保留，并与后续候选包、发行包明确区分，不能表述为同一包复验。正式包字节数与 SHA-256 以 `release/SHA256SUMS.txt`、`release/release-lock-1.0.1.json` 与 GitHub Release v1.0.1 为准（包内不写自身哈希）；初始 945,351 字节包已被替换并在开发环境归档。
 > 安装、升级、回退与删除边界见 [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。
 >
-> **2026-12-19 同日两次发布后修订说明：** 第一次为产品文档补充与事实勘误，只改 `main` 在线文档与 Release 正文，**未改动 tag 与资产**（下节一）。随后作者裁定核心语义辅助应默认运行，要求修正并替换 v1.0.1 发行物，见文末「Stage 6 默认功能修正与发行替换（2026-12-19）」（下节二）。两节中关于“语义辅助默认关闭”的表述均为历史记录，**当前行为以修正节与最终验收摘要为准**。
+> **2026-12-19 发布后修订说明：** 第一次为产品文档补充与事实勘误，只改 `main` 在线文档与 Release 正文，**未改动 tag 与资产**（下节一）。随后作者裁定核心语义辅助应默认运行，要求修正并替换 v1.0.1 发行物，见「Stage 6 默认功能修正与发行替换（2026-12-19）」（下节二）；该替换已由作者一次性授权完成。之后作者裁定 Formal / Pure 运行模式在故事创建后必须不可变，审计确认 P1–P6 并授权最小修正，见「Stage 6 运行模式不可变性修正（2026-12-19，候选待发行）」；该修正的本地候选包尚未推送、未移动 Tag、未替换 Release 资产，等待作者最终发行裁定。前两节中关于“语义辅助默认关闭”或“运行中可切换模式”的表述均为历史记录，**当前行为以修正节与最终验收摘要为准**。
 
 ## 发布后在线文档勘误（首次，2026-12-19；资产未变更）
 
 - **真实验证对象**：区分 Stage 5 候选包上的真实宿主/模型/BC 证据与 Stage 6 正式包实际执行的全量单测、干净克隆、包校验、隔离安装/启动冒烟；不再笼统表述为“最终安装包已完成全部真实模型复验”。
 - **图片与视觉证据**：按实际证据改为“识别主要视觉特征”；表盘时间明确为模型估计，不再使用“与真实像素一致”的绝对措辞。
-- **语义默认与写入（历史表述，已被下文「Stage 6 默认功能修正与发行替换」取代）**：当时按代码现状记录为语义辅助默认关闭；作者随后裁定核心语义整理应默认运行，现改为默认开启、可逐故事或全局显式关闭。默认开启无需任何用户配置或手动 `confirm`；只有通过设置接口显式开启/修改后台认知模型设置时才要求 `confirm:true`。证据完整只生成可失效的派生知识，不写事实账本。
+- **语义默认与写入（历史表述，已被下文「Stage 6 默认功能修正与发行替换」取代）**：当时按代码现状记录为语义辅助默认关闭；作者随后裁定核心语义整理应默认运行，现改为默认开启，可逐故事关闭；环境变量 `SEKAI_SEMANTIC_ENABLED=0|false|off|no` 只覆盖未显式设置故事的默认开启值，并非强制全局关闭，故事显式设置始终优先。默认开启无需任何用户配置或手动 `confirm`；只有通过设置接口显式开启/修改后台认知模型设置时才要求 `confirm:true`。证据完整只生成可失效的派生知识，不写事实账本。
 - **原生智能体协作**：当前原生会话界面不提供 Team 切换入口；旧工作台中的 Team 开关未挂载，不是当前已交付功能。
 - **兼容性**：区分包声明宿主范围与实际完整验收基线（rc.5 / Windows）；rc.1/rc.3、macOS/Linux 与 0.3.0 未验证。
 - **历史公开材料与发行记录**：现有公开树与历史提交仍含早期内部资料，本次新增提交与正式包未混入内部报告/证据；`v1.0.1` tag 曾在创建 Release 前由 `9662166` 修正到 `30539e5`（历史一次性预发布修正），首次发布阶段此后未再移动 tag/替换资产；后续默认功能修正经作者一次性授权再次移动 tag 并替换资产，见后文修正节。
@@ -36,7 +36,7 @@
 | Stage 3 | 四系统协作、统一上下文、安全边界 | 3 项 P0、6 项 P1、P7/P8；Billion Context 独立性与真实压缩验证 |
 | Stage 4 | 原生会话产品化、标题、生命周期、删除边界 | 原生新会话融合、三种开局；独立工作台/旅程列表废弃 |
 | Stage 5 | 真实宿主/真实模型验收、准入根因、工程收尾 | 最终候选包（927,620 字节 / 77 文件）真实验证；普通会话隔离；标题/规则/分支/删除；最终 1130 项测试 |
-| Stage 6 | 正式发行、发布后勘误、默认语义修正与发行替换 | 首次发布 945,351 字节 / 76 文件；README/CHANGELOG/Release 正文补齐；语义整理改默认开启并真实宿主/模型验收；发行物替换与独立下载复算；最终 1132 项测试 |
+| Stage 6 | 正式发行、发布后勘误、默认语义修正与发行替换、运行模式不可变修正（候选待发行） | 首次发布 945,351 字节 / 76 文件；README/CHANGELOG/Release 正文补齐；语义整理改默认开启并真实宿主/模型验收；发行物替换与独立下载复算；运行模式不可变性 P1–P6 修正与隔离 UI 验证；当前正式包 971,591 字节 / 76 文件；含模式修正的候选包尚未发行，全量回归 1141 项（公开 1139/0/2） |
 | Stage 6 | 发布工程化与清理 | 移除合成测试人物卡；正式包 76 文件（945,351 字节）；文档收敛；公开仓库与 Release 发布、下载校验 |
 
 ## 模块与文件职责索引
@@ -435,16 +435,16 @@
 | 人物认知/信念/秘密/旁白边界 | 开；单点视角解析、standing 注入，正文不合规仅告警 | 保持 |
 | Stage 2 动态人物（完整卡/小卡、驻留、`consider`） | 开；新老故事缺 `stage2` 字段按开处理；驻留由 `PUT /scene` 的 presence 与 `residencyAfterScene` 自动更新；`character_consider` 由模型按需调用 | 保持 |
 | 上下文生命周期（活动帧、退休、重装、预算） | 开；`config.contextLifecycle !== false` | 保持 |
-| 低频语义记忆整理（scheduler / autopilot / elastic） | **发布版默认关**：`semanticConfigFor` 仅认故事 `semantic.enabled` 或 `SEKAI_SEMANTIC_ENABLED=1`，而 `createStory` 不写 `semantic`、`semanticSettings` 从未赋值；autopilot 已安装，但 `#enqueue`/`noteTurn`/`noteIdle` 先判 enabled，故默认不调用模型 | **改为默认开**（见下）；旧故事缺字段继承默认开，不改写旧数据；显式 `false` 与 env 关闭仍生效 |
+| 低频语义记忆整理（scheduler / autopilot / elastic） | **发布版默认关**：`semanticConfigFor` 仅认故事 `semantic.enabled` 或 `SEKAI_SEMANTIC_ENABLED=1`，而 `createStory` 不写 `semantic`、`semanticSettings` 从未赋值；autopilot 已安装，但 `#enqueue`/`noteTurn`/`noteIdle` 先判 enabled，故默认不调用模型 | **改为默认开**（见下）；旧故事缺字段继承默认开，不改写旧数据；显式 `false` 仍生效；env 只覆盖未显式设置故事的默认开启值 |
 | 语义证据提取/校验/派生知识 | 随语义关闭休眠；证据完整才生成派生知识，不足拒绝 | 随默认开恢复；闸门与账本边界不变 |
 | 后台自主剧情、自动人物行动、未确认写事实、未授权资料/插件 | 无默认开启路径 | 保持关闭，不因本次改动打开 |
 | 手动 `POST /stories/:id/semantic/pass` | 路由未做 `enabled` 前置校验，仍需已配置模型与证据闸门；仅手动触发 | 未改；不构成自动调用，列为已知限制 |
 
-- 同批审计确认、但**不属默认开关问题**的既有产品细节（本次按“只修默认行为最小范围”记录为已知限制，未扩大范围）：`stage2.backgroundAssist` 为只写不读的失效字段；`semanticSettings` 全局字段未赋值；`updateMode` 切 Pure 时未清空 `viewpointCardId`/`playerCardId`，Formal→Pure 会残留旧绑定；Stage 2 人物状态/目标/通信/后台 jobs 的服务方法没有产品路由或 UI 入口（`recordCharacterState` 无生产调用者，`startBackgroundWorker` 只定义不启动），`consider` 经工具可用；这与“不引入后台自主人物行动”的硬边界一致，但相关服务层入口仍属未产品化能力，不要误认为默认后台循环已运行。
+- 同批审计确认、但**不属默认开关问题**的既有产品细节（本次按“只修默认行为最小范围”记录为已知限制，未扩大范围）：`stage2.backgroundAssist` 为只写不读的失效字段；`semanticSettings` 全局字段未赋值；`updateMode` 切 Pure 时未清空 `viewpointCardId`/`playerCardId`，Formal→Pure 会残留旧绑定（该运行中切换路径已由「Stage 6 运行模式不可变性修正」废止并修复，既有故事不再允许切换模式）；Stage 2 人物状态/目标/通信/后台 jobs 的服务方法没有产品路由或 UI 入口（`recordCharacterState` 无生产调用者，`startBackgroundWorker` 只定义不启动），`consider` 经工具可用；这与“不引入后台自主人物行动”的硬边界一致，但相关服务层入口仍属未产品化能力，不要误认为默认后台循环已运行。
 
 ### 本次修正点
 
-- `source/index.js`：新增 `semanticDefaultEnabled()`（`SEKAI_SEMANTIC_ENABLED` 未设或非 `0/false/off/no` 时为开；这些值表示全局关闭），`semanticConfigFor` 改为 `explicit.enabled ?? semanticDefaultEnabled()`（故事显式设置优先，其次环境变量与默认开），`semanticRuntimeStatus` 同步默认值、关闭方式与说明文案，相关注释更新；未显式开启也不依赖 `confirm` 即可自动走 idle-settle。
+- `source/index.js`：新增 `semanticDefaultEnabled()`（`SEKAI_SEMANTIC_ENABLED` 未设或非 `0/false/off/no` 时为开；这些值只覆盖未显式设置故事的默认开启值，故事显式设置优先，非强制全局关闭），`semanticConfigFor` 改为 `explicit.enabled ?? semanticDefaultEnabled()`，`semanticRuntimeStatus` 同步默认值、关闭方式与说明文案，相关注释更新；未显式开启也不依赖 `confirm` 即可自动走 idle-settle。
 - `source/semantic/autopilot.js`：`#enqueue` 对关闭的故事返回 `disabled` 不入队，`pump` 跳过关闭的故事，避免关闭后残留队列继续触发模型调用。
 - `source/client.js`：右侧“故事信息”中的「自动记忆整理」区显示开启/关闭状态与费用/边界说明，提供「关闭自动记忆整理」/「开启自动记忆整理」按钮（逐故事切换，走既有 `POST /stories/:id/semantic/settings {confirm:true, enabled}`）；不新增环境变量配置项。
 - 测试：`source/test/r2-upgrade.test.mjs` 的 `R2-U5` 更新为“旧故事缺字段默认开、显式关闭、重新开启”；新增 `source/test/stage6-semantic-defaults.test.mjs`（`S6-D1` 默认/显式关闭/环境关闭优先级与旧故事兼容；`S6-D2` autopilot 关闭故事入队返回 disabled），共 2 项。
@@ -463,8 +463,48 @@
 - 旧包归档：首次发布的 76 文件包（945,351 字节，SHA-256 `0b9e2b6ae3186b9e3f74442bf2aaaff05a67d2cec894e3d04b4a2976873286df`）及其 `SHA256SUMS.txt`、`release-lock-1.0.1.json` 归档在开发环境（未随仓库或安装包分发），不再作为公开下载；新包为 76 文件（白名单不变，仅源码、文档与发布记录更新），最终字节与 SHA-256 以 GitHub Release v1.0.1 资产、`release/SHA256SUMS.txt` 与 `release/release-lock-1.0.1.json` 为准。
 - 公开文档清理：替换后的复核发现本新节（验证环境与旧包归档说明）曾误带本地隔离环境目录名、具体 Provider/模型标识与内部归档目录名（不涉及凭据、密钥、真实故事数据或作者资料）；已移除这些内部标识并据此重建最终包。公开提交历史中更早的文档/资产快照保留不改写；本 CHANGELOG 与最终资产以当前 `main`/Release 为准。
 - `main` 将源码、测试、README/CHANGELOG/INSTALL 修正与发布记录作为文档/修正提交 fast-forward 推送；`v1.0.1` tag 移动到修正后的最终源码 commit；GitHub Release v1.0.1 原位更新：三资产替换为修正版 `local-dsh-sekai-simulator-1.0.1.tgz`、`SHA256SUMS.txt`、`release-lock-1.0.1.json`（旧资产归档开发环境），正文更新默认语义行为、关闭方式、验证对象区别、新包校验值，并提示已下载旧包的用户重新下载；不创建 v1.0.2、不发布第二个同名公开包；独立下载三资产复算 SHA-256 与字节一致。
-- 验证对象：真实语义 ON/OFF 验收与真实模型运行发生在“含修正的中间候选包”上；最终包在其后仅追加本 CHANGELOG 新节与发行记录并重建，单测、`check-package --tarball`、`verify-release`、干净克隆与隔离安装冒烟在最终包/最终源码上重跑；**没有在最终 76 文件包上重新跑全部 Stage 5 真实模型/图片/BC 长链路**，该部分真实模型证据仍来自 Stage 5 的 927,620 字节候选包；两者通过同一运行源码与规则清单关联，不能表述为同一包的复验。
+- 验证对象：真实语义 ON/OFF 验收发生在“含修正的中间候选包”上；最终发行包在其后又包含 CHANGELOG 私有路径清理、发行记录与三件套更新并重建，单测、`check-package --tarball`、`verify-release`、干净克隆与隔离安装冒烟在最终包/最终源码上重跑；**没有在最终 76 文件包上重新跑全部 Stage 5 真实模型/图片/BC 长链路**，该部分真实模型证据仍来自 Stage 5 的 927,620 字节 / 77 文件候选包；Stage 5 候选包、语义修正中间候选包与最终发行包在源码、规则、文档与发行记录上并非完全相同，不能表述为同一个包的复验。
 - 历史发布记录（上节 945,351 字节、tag 30539e5、Release 首次发布时间）保留为首次发布史实；本次移动 tag 与替换资产属于作者一次性修正授权，不构成“发布后随意移动 tag/替换资产”的先例，后续正式发布仍保持不可变原则。
+
+---
+
+## Stage 6 运行模式不可变性修正（2026-12-19，候选待发行）
+
+### 背景与作者裁定
+
+作者在发布后确认：Formal / Pure 是故事创建时确定的基础运行机制，不是运行期间可切换的用户设置。仅允许在故事正式创建（`story.json` 首次写入）前选择；`story.json` 创建后运行模式立即锁定（draft、bound-empty、started 均不可变，不以首轮模型请求成功作为锁定条件）。Fork、归档、恢复、重启、规则升级与插件升级必须继承原模式；既有故事仅只读展示当前模式；不提供跨模式转换机制，不得通过清除人物绑定、重建记忆、替换规则等方式实现转换，也不主动扫描、迁移或修改既有故事数据。
+
+运行模式锁定与初始故事设定锁定是两项独立约束：本次修正不提前锁定 bound-empty 故事的五个设定分区、人物资料等原本允许编辑的内容。
+
+### 只读审计结论（修正前）
+
+审计确认当时的正式版存在真实跨模式路径（P1–P6）：
+
+| 编号 | 路径 | 问题 |
+|---|---|---|
+| P1 | bound-empty 故事 dock“正式/纯粹”按钮 → `POST /journey/mode` → `setJourneyMode` → `writeMode` | 已创建并绑定故事可切换模式、重算 `ruleHash`、生成快照 |
+| P2 | “编辑故事设定”`savedModeControl` → `PUT /stories/:id/mode` → `updateMode` → `writeMode` | draft 与 bound-empty 均可切换；started 下拉仍可点但服务拒绝 |
+| P3 | `POST /journey/session` 的 `saveJourneyDraft` 对 bound-empty 传入不同 `mode` | 直接重写 `story.json` 的 `mode/ruleHash`，按新模式清空/重算人物绑定，无需 `updateMode` 即跨模式转换 |
+| P4 | started 故事在编辑工作台中的模式下拉仍 enabled | UI 误导；服务层 `requireInitialEdit` 拒绝，数据不变 |
+| P5 | 旧 M3-A `/native-fork/prepare`+`/claim` 的 `createNativeForkStory` | 硬编码 `formal` 与 Formal 规则哈希、复制父视角卡，Pure 父故事 Fork 不继承 |
+| P6 | `setJourneyMode` 先写内存 `journeyModes` 再写盘 | 失败不回滚，API 未前置拒绝 |
+
+官方原生 Fork（快照含 `story.json`，按 `snapshotStory?.mode ?? parentStory.mode` 恢复）、`copyBranch`（继承源故事模式）、归档/恢复/重启与规则升级此前已正确保留模式；服务层 `requireInitialEdit` 仅允许 draft/bound-empty 编辑初始设定。
+
+### 修正内容
+
+- `source/index.js`：新增 `STORY_MODE_LOCKED_CODE`（`E_STORY_MODE_LOCKED`，HTTP 409）。`writeMode`/`updateMode` 对既有故事不再写入：跨模式请求在快照、写盘、规则哈希与绑定修改之前拒绝；同模式请求幂等返回当前只读状态，不产生快照、不改规则哈希或人物绑定。`setJourneyMode` 仅在会话尚未绑定故事时设置创建前偏好，已绑定故事不修改 `journeyModes`。`saveJourneyDraft` 对既有故事始终使用原模式，显式传入不同模式整请求拒绝且无部分写入；同模式保存初始设定能力不变（不写 `mode`/`ruleHash`，按原模式重算 `openingHash` 并保留人物设定编辑）。`startNativeJourneyTask` 与 `prepareJourney` 的创建/绑定路径在绑定写锁与故事写锁内串行化，保留三个正常启动路径的创建前选择；`withBindingWrite` 复用同一故事写锁，不新增独立锁系统。`createNativeForkStory`（旧 M3-A Fork API）继承 `parentStory.mode`（缺省 `formal`），`ruleHash` 按继承模式计算，Pure 子故事不引入 Formal 视角或玩家绑定（`viewpointCardId:null`/`playerCardId:null`）。
+- `source/fork-restore.js`：官方原生 Fork 将继承模式规范化为 `pure`/`formal`，Pure 子故事清空视角/玩家绑定；快照缺少 `mode` 时沿用父故事当前模式的既有兼容策略，不重写历史快照。`copyBranch` 继续继承源故事模式。
+- `source/client.js`：创建前在「故事设定」保留 Formal/Pure 选择；已创建故事（draft/bound-empty/started）的 dock 模式按钮、故事信息与“编辑故事设定”中的模式控件统一只读展示；移除不再需要的模式修改事件调用；不恢复旧 `JourneyForm`、`StoryDock` 或独立故事管理工作台，不改变原生会话布局、主题、五分区与三个启动路径。
+- 测试：新增 `source/test/stage6-mode-immutability.test.mjs`（MODE-01～MODE-09），覆盖双向拒绝、draft/bound-empty/started、同模式幂等、所有模式修改 API、`saveJourneyDraft` 跨模式无部分写入、拒绝后 `story.json`/规则哈希/人物绑定/快照/内存偏好不变、创建前选择与三个启动路径、bound-empty 初始设定编辑、官方 Fork/旧 M3-A Fork/`copyBranch` 双模式继承、归档/恢复/重启/规则升级保留、创建与模式选择并发边界，以及 UI 创建前可选/创建后只读。
+- 文档：README、CHANGELOG、INSTALL、AGENTS、`source/README.md` 与语义默认说明同步修正；历史测试报告中的“模式切换”记录明确标注为旧版本行为，不宣传为当前能力，不覆盖原始历史结果；旧 Stage 6 报告中两处准确性问题（语义环境变量默认值覆盖与强制全局关闭的区别；Stage 5 真实模型候选包、语义修正中间候选包与最终发行包并非同一源码/文档对象）同步修正。
+
+### 验证（候选包，未发行）
+
+- 定向测试：`stage6-mode-immutability.test.mjs` MODE-01～MODE-09 全部通过；相关既有套件通过。
+- 全量回归：1141 项 / 24 套件（公开工作树 1139 通过 / 0 失败 / 2 显式跳过；本地含作者夹具 1140 通过 / 0 失败 / 1 显式跳过）。
+- 隔离 Sandbox 实际 UI 验证：在隔离 DSH 0.2.2-rc.5 / Windows Sandbox 中完成创建前 Formal/Pure 选择、保存后模式锁定、bound-empty 五个设定分区继续编辑、开始推演、故事信息与“编辑故事设定”只读展示，以及官方原生 Fork 认领后继承 Pure 模式与规则哈希的验证；详细证据留存开发环境，不随包分发。该 UI 验证在最终候选包重建前的同源码候选上完成；最终候选包仅更新 README/CHANGELOG 等文档与发行记录后重建，运行源码不变。
+- 候选包：本轮本地候选（白名单 76 文件）已通过 `check-package --tarball` 与 `verify-release`，字节数、SHA-256 与发布记录见执行报告及 `release/SHA256SUMS.txt`、`release/release-lock-1.0.1.json`；按包内不写自身哈希的约定，本文件不内嵌候选包哈希。尚未推送、未移动 `v1.0.1` Tag、未替换 GitHub Release 资产，待作者最终发行裁定。
 
 ---
 
@@ -487,6 +527,7 @@
 - 数据目录：`$DSH_HOME/roleplay-lab`；故事目录、账本、快照、资料库、规则备份与删除/归档状态均在此；结构与字段在 1.0.1 内保持兼容。
 - 规则策略配置：`production` / `production-beta1` / `production-r2` / `production-r3` 均被识别；默认 `production-r3`；非法/损坏配置 fail-closed 或保持最窄集合。
 - 插件准入配置：`plugin-admission.json`（默认白名单 + 显式 deny + `promptPrefixes`/`toolPrefixes`）；损坏配置按最窄集合 fail-closed。
+- 运行模式兼容：既有故事保留 `story.json` 中当前 `mode`，升级不扫描、不迁移、不改写；跨模式 API 请求返回 HTTP 409，同模式请求幂等；历史快照缺 `mode` 的继承兼容策略保持原样（沿用父故事当前模式），不重写旧快照。
 - 删除的旧文件：`source/semantic/lifecycle-probe.js`（探针，已移除）；`source/cards/orin.md`（迁为测试夹具，不在运行包/数据目录自动部署）。
 - 旧开发文档（`SEKAI_Final_Engineering_Handoff.md`、`SEKAI_Final_Maintenance_Guide.md` 等）仅作历史参考，内容可能过时；开发与发布以 `CHANGELOG.md`、`README.md`、`docs/INSTALL.zh-CN.md` 为准。
 
@@ -503,7 +544,7 @@
 4. **旧规则原稿/旧策略作为默认运行规则**（角色推演总则 v6.x、指南、调用表、场景种子卡；Formal 回球/刻度等专属表述混入 Pure）
    → 替代：`author-production-r3` 编译运行时（formal/pure/scene-seed）+ manifest；Pure 残留扫描；旧策略仅兼容识别与备份升级。
 5. **语义探针 `lifecycle-probe.js` / 自动补全式事实写入 / 未确认语义直接写账本**
-   → 替代：核心语义整理默认开启（`SEKAI_SEMANTIC_ENABLED=0|false|off|no` 可全局关闭，故事信息中可逐故事关闭；显式设置优先）；修改后台模型设置需显式 `confirm:true`；证据完整只生成可失效的派生知识（不写事实账本），不足时拒绝；生命周期探针移除。
+   → 替代：核心语义整理默认开启（故事信息中可逐故事关闭；`SEKAI_SEMANTIC_ENABLED=0|false|off|no` 仅覆盖未显式设置故事的默认开启值，不是强制全局关闭，故事显式设置优先）；修改后台模型设置需显式 `confirm:true`；证据完整只生成可失效的派生知识（不写事实账本），不足时拒绝；生命周期探针移除。
 6. **`source/cards` 合成测试卡随运行包分发，或 `ensureLayout` 自动向数据目录播种测试卡**
    → 替代：仅 `source/test/fixtures/cards/orin.md` 作为测试夹具；正式数据目录不自动出现测试人物；包白名单禁止卡片/测试资源。
 7. **旧 `source/package.json` 子包清单 / 以开发文档冻结包内容 / 将内部报告与测试证据打包**
@@ -518,6 +559,8 @@
     → 替代：显式阻止并提示改用「开始推演」或移除图片；不静默丢附件。
 12. **`RELEASE_NOTES_1.0.1.md` / 独立 `DEVELOPMENT_HANDOFF.md` / `docs/ARCHITECTURE.md` 多份并行开发文档**
     → 替代：GitHub Release 面向用户摘要 + `CHANGELOG.md` 完整演进记录 + README 产品介绍 + `docs/INSTALL.zh-CN.md` 安装指南。
+13. **已创建故事的运行中 Formal/Pure 切换，或通过清空人物绑定、重建记忆、替换规则等方式转换既有故事模式**
+    → 替代：运行模式仅在 `story.json` 创建前选择；创建后不可变（draft、bound-empty、started 均锁定），只读展示；Fork（含旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级继承原模式；既有故事跨模式 API 请求返回 HTTP 409，同模式幂等，无部分写入；不主动迁移/改写存量故事；运行模式锁定与初始故事设定锁定相互独立。
 
 ---
 
@@ -531,6 +574,7 @@
 - 仅保留低频“故事世界 → 打开数据维护”；不把清理入口做成日常故事管理列表。
 - 不依赖第三方 archive-manager；删除“故事及原生会话”依赖宿主公开 API/适配器，缺失时 fail-closed；不直接删原生会话文件。
 - 设置页与主题、Formal/Pure 简化保持可用；旧工作台/旅程设计标记废弃。
+- Formal / Pure 运行模式只在创建故事前选择；`story.json` 创建后即锁定，既有故事仅只读展示；运行模式锁定与初始故事设定锁定相互独立；不提供跨模式转换机制，不主动改写存量故事数据。
 
 ### 事实、认知与记忆权威链
 
@@ -558,7 +602,7 @@
 
 ### 生命周期、Fork 与删除
 
-- 原生会话与故事绑定；重启后恢复；原生 Fork 以 `messageSeq` + 生成前 State/Scene 快照精确切点，证据不足要求分别确认，缺件/歧义 fail-closed。
+- 原生会话与故事绑定；重启后恢复；原生 Fork 以 `messageSeq` + 生成前 State/Scene 快照精确切点，证据不足要求分别确认，缺件/歧义 fail-closed。Fork（官方原生 Fork、历史快照继承、`copyBranch` 与旧 M3-A `/native-fork/prepare`+`/claim`）、归档、恢复、重启、规则升级与插件升级均继承原运行模式；Pure 子故事不引入 Formal 视角/玩家绑定。
 - 未认领 Fork 子会话在会话内横幅提示并拒绝发送（`E_SEKAI_FORK_UNCLAIMED` 可见）；认领后才建立绑定；已认领/seeded 子会话不误开新旅程。
 - 归档/恢复、Rewind 与原生能力一致；不自动删除旧数据；删除任务可重试、逐项核验、墓碑幂等；损坏会话仍可读原因并保留维护入口。
 - “清理 SEKAI 数据”：先封存快照，再仅删除 SEKAI 自身数据；原生会话、外部 Memory/BC、第三方便签、授权原始资料、未选故事/分支必须保留；退休身份墓碑不是活跃绑定，核验允许保留。
@@ -610,17 +654,18 @@
 
 | 项 | 结果 |
 |---|---|
-| 开发回归 | 1132 项 / 24 套件；本地开发树 1131 通过、0 失败、1 显式跳过（M8-H 历史 wire 缺失，不伪造）；公开干净克隆 1130 通过、0 失败、2 显式跳过（多 `R2-FX2` 作者本地规则夹具等价检查） |
-| 最终包结构 | 白名单 76 文件；`check-package --tarball` PASS；工作树逐字节一致（仅根 package.json pack 换行规范化） |
-| 发布一致性 | `verify-release` PASS；lock/SHA256SUMS/实际 tgz 字节与 SHA-256 一致；独立下载复算一致 |
+| 开发回归 | 含运行模式不可变修正的全量 1141 项 / 24 套件：公开工作树 1139 通过、0 失败、2 显式跳过（M8-H 历史 wire 缺失与 `R2-FX2` 缺作者本地规则夹具；不伪造）；本地开发树含作者夹具 1140 通过、0 失败、1 显式跳过 |
+| 当前发行包结构 | 白名单 76 文件；`check-package --tarball` PASS；工作树逐字节一致（仅根 package.json pack 换行规范化）；运行模式不可变候选包保持同一 76 文件白名单结构，校验与字节/SHA-256 见执行报告及本地发布记录 |
+| 发布一致性 | `verify-release` PASS；lock/SHA256SUMS/实际 tgz 字节与 SHA-256 一致；独立下载复算一致（当前发行包 971,591 字节；候选包未发布） |
 | 真实宿主（Stage 5 候选包 927,620 字节 / 77 文件） | 隔离 DSH 0.2.2-rc.5 / Windows：规则未部署提示/部署/阻断、普通会话、Formal/Pure/图片真实模型、标题、Fork 认领、归档/恢复、删除 fail-closed、mnemon 默认开启与 D1/D2、标准会话 48 工具隔离 |
 | 真实模型（Stage 5 候选包） | Formal 单场景多轮、Pure 1 轮、图片 1 轮（识别主要视觉特征；表盘时间“约 6:40”为模型估计）、BC 4 个作者轮次中第 2 轮 3 次受控压缩；均成功但样本有限，不构成统计显著质量结论 |
 | 真实语义默认验收（含修正候选包，76 文件） | 全新隔离宿主 + 真实 Provider，无环境变量/无手动 confirm：2 轮后 idle-settle 自动 pass `sp-1-2-9827dd1d`（1,870 tokens）、t3/t4 后自动 pass `sp-3-4-b3be11a0`（1,520 tokens），共 2 次自动调用、0 候选、无事实/世界线写入；`故事信息→自动记忆整理` 关闭后 `config.enabled:false`，再发 2 轮 +150 秒观察窗无新 pass/调用；候选包在最终包重建前运行，最终包未重跑该真实链路 |
-| 正式包验证（Stage 6 修正版，76 文件） | 全量单测（本地 1131 通过 / 1 skip，公开克隆 1130 通过 / 2 skip）、`check-package --tarball`、`verify-release`、干净克隆、隔离安装/启动冒烟；**未在最终包上重新运行全部真实模型/图片/BC 链路**；相关真实模型与语义证据来自 Stage 5 候选包及含修正的中间候选包 |
-| 公开交付 | GitHub 仓库 main（仅 `main` 作为公开维护分支）+ tag `v1.0.1`（修正后源码 commit；首次发布 30539e5 记录保留于史实）+ Release v1.0.1（`488750173`；修正版 tgz、SHA256SUMS、release-lock 原位替换，旧包归档开发环境）；首次发布后在线文档勘误不改资产；默认功能修正经一次性授权移动 tag 并替换资产 |
-| 未做/边界 | 不发布 DSH Market、不升级宿主、不进入 Stage 7、不开启 v1.0.2；保留内部资料待 Stage 7；真实模型覆盖有限；删除依赖适配器；准入不覆盖不可归因全局拦截；不宣称无限上下文/进程级隔离；`backgroundAssist` 失效字段、`semanticSettings` 未赋值、Formal→Pure 视角残留、Stage 2 后台服务未产品化入口、手动 semantic pass 无 enabled 前置等既有细节未在本次修正中改动 |
+| 正式包验证（当前发行包 971,591 字节 / 76 文件） | 构建时全量单测（本地 1131 通过 / 1 skip，公开克隆 1130 通过 / 2 skip）、`check-package --tarball`、`verify-release`、干净克隆、隔离安装/启动冒烟；**未在该包上重新运行全部真实模型/图片/BC 链路**；相关真实模型与语义证据来自 Stage 5 候选包及含修正的中间候选包；运行模式不可变修正的后续源码与 1141 项回归尚未进入该发行包 |
+| 运行模式不可变修正（候选包，未发行） | MODE-01～MODE-09 定向测试与全量 1141 项回归通过；隔离 Sandbox 实际 UI 验证见上节（创建前选择、绑定后锁定、bound-empty 正常编辑、开始推演、Fork 继承）；候选包字节/SHA-256 见执行报告与本地发布记录（包内不写自身哈希）；**未推送、未移动 `v1.0.1` Tag、未替换 Release 资产**，待作者最终发行裁定 |
+| 公开交付 | GitHub 仓库 main（仅 `main` 作为公开维护分支）+ tag `v1.0.1`（当前发行包源码 commit；首次发布 30539e5 记录保留于史实）+ Release v1.0.1（`488750173`；修正版 tgz、SHA256SUMS、release-lock 原位替换，旧包归档开发环境）；首次发布后在线文档勘误不改资产；默认功能修正经一次性授权移动 tag 并替换资产；运行模式不可变修正候选尚未发布 |
+| 未做/边界 | 不发布 DSH Market、不升级宿主、不进入 Stage 7、不开启 v1.0.2；保留内部资料待 Stage 7；真实模型覆盖有限；删除依赖适配器；准入不覆盖不可归因全局拦截；不宣称无限上下文/进程级隔离；`backgroundAssist` 失效字段、`semanticSettings` 未赋值、Stage 2 后台服务未产品化入口、手动 semantic pass 无 enabled 前置等既有细节未在本次修正中改动；运行模式不可变修正仅完成本地候选与隔离验证，尚未发行 |
 
-**Stage 6 最终结论：PASS**（前提是发布后独立下载复算与资产一致性校验通过；若校验失败则 FAIL 并停止发布）。
+**Stage 6 最终结论（当前发行包 971,591 字节 / 76 文件）：PASS**（前提是发布后独立下载复算与资产一致性校验通过；若校验失败则 FAIL 并停止发布）。含运行模式不可变修正的候选包尚未发行，其发行与最终结论待作者裁定；本文件不将其表述为已发布状态。
 
 ---
 
