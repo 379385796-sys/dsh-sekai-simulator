@@ -11,6 +11,9 @@
  * 它们都不是"程序知道哪句话重要"：只是字面重叠，命中后仍要由语义模型判断，
  * 再由门禁校验。没命中就继续等。
  */
+import { PRESENCE_STATUS, presenceNames, resolvePresence } from '../stage2/presence.js'
+import { verifyPass } from './pass.js'
+
 export const ASK_PATTERN = /追问|发问|质问|反问|再问|核实|确认一下|质疑|打听|怎么走|哪条路|再说一遍/
 export const isAuthorAsk = value => ASK_PATTERN.test(String(value ?? ''))
 
@@ -63,8 +66,10 @@ export function overlapCount(a, b) {
 
 export function coveredSeq(passes = []) {
   // 失败批次不推进水位：下一轮仍会到期重试（但不会在同一个请求里循环重试）。
+  // 只有 seal/window 校验通过的批次才推进水位：损坏/伪造/被截断的 ran 记录
+  // 不能把未整理的轮次误判为已覆盖，从而跳过待核验窗口或作者语义整理。
   return passes
-    .filter(pass => (pass?.status ?? 'ran') === 'ran')
+    .filter(pass => (pass?.status ?? 'ran') === 'ran' && verifyPass(pass).ok)
     .reduce((max, pass) => Math.max(max, Number(pass?.window?.toSeq) || 0), 0)
 }
 
@@ -78,7 +83,13 @@ export function pendingTurns(events = [], passes = []) {
 }
 
 function presentOf(event) {
-  const present = event?.evidence?.communication?.request?.scene?.present
+  const scene = event?.evidence?.communication?.request?.scene
+  // B1：unlisted/unconfirmed 不产生未知重叠触发；不能用 actors 或空名单推断在场。
+  if (scene?.presence && typeof scene.presence === 'object' && !Array.isArray(scene.presence)) {
+    const presence = resolvePresence({ scene, confirmed: true, source: scene.presence.source ?? 'legacy' })
+    return presence.status === PRESENCE_STATUS.LISTED ? presenceNames(presence) : []
+  }
+  const present = scene?.present
   return Array.isArray(present) ? present : []
 }
 

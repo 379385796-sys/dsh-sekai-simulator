@@ -12,6 +12,7 @@
 import { communicationHash } from '../communication.js'
 import { locateQuotes } from '../dialogue.js'
 import { MAX_QUOTE_CHARS, RECOGNIZER } from './protocol.js'
+import { channelProof } from '../stage2/channels.js'
 
 const NONACTUAL = /如果|要是|假如|倘若|本想|本来要|本来想|打算|准备|心想|心想道|暗想|想道|思忖|梦里|梦见/
 const THOUGHT = /心想|暗想|想道|思忖|在心里|默默想/
@@ -43,7 +44,10 @@ export function verifyBinding(event) {
   const source = request.requestMessage?.source
   if (source?.kind !== 'roleplay-lab/context') return fail('not-owned-context')
   if (request.requestMessage?.text && source?.textHash !== communicationHash(request.requestMessage.text)) return fail('request-text-hash-mismatch')
-  if (!Array.isArray(request.scene?.present)) return fail('scene-present-missing')
+  const presence = request.scene?.presence
+  const presenceValid = Boolean(presence && typeof presence === 'object' && !Array.isArray(presence)
+    && ['listed', 'none', 'unlisted', 'unconfirmed'].includes(presence.status))
+  if (!Array.isArray(request.scene?.present) && !presenceValid) return fail('scene-present-missing')
   return { ok: true, reason: null }
 }
 
@@ -81,7 +85,7 @@ const normalize = value => String(value ?? '').replace(/[\s，。、；：？！
  * @param {string[]} input.aliases 作者控制身份
  * @param {Set<string>} input.activeIds 当前有效（未撤回）事件 id
  */
-export function gateCandidates({ candidates = [], batch, cast, aliases = [], activeIds }) {
+export function gateCandidates({ candidates = [], batch, cast, aliases = [], activeIds, channels = null }) {
   const accepted = []
   const beliefs = []
   const undecided = []
@@ -140,8 +144,29 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
     const speaker = candidate.speakerId ? cast.get(candidate.speakerId) : null
     if (!speaker) { reject('speaker-unresolved'); continue }
     if (aliasSet.has(speaker.id) || aliasSet.has(speaker.name)) { reject('author-controlled-speaker'); continue }
-    if (!item.present.includes(hearer.name)) { reject('hearer-not-in-scene'); continue }
-    if (!item.present.includes(speaker.name)) { reject('speaker-not-in-scene'); continue }
+    // B3：物理同场仍要求双方在场；电话/消息/群聊等远程 H 必须由已登记渠道 +
+    // 实际接听/已读回执证明，绝不放宽 O/B 的在场条件，也不把 H 改写成 O。
+    let channel = null
+    const channelHint = Boolean(candidate.channelId || candidate.messageId)
+    if (channelHint) {
+      if (candidate.type !== 'H') { reject('channel-evidence-only-for-heard'); continue }
+      const proof = channelProof(channels, {
+        channelId: candidate.channelId,
+        messageId: candidate.messageId,
+        eventId: item.event.id,
+        speakerId: speaker.id,
+        hearerId: hearer.id,
+      })
+      if (!proof.ok) { reject(`channel-${proof.reason}`); continue }
+      channel = proof
+    }
+    if (!channel) {
+      // B1：名单未列出/未确认不是“无人”，不能据此断言谁不在场；这类物理 H 必须保持未决，
+      // 不能靠同会话上下文或 event.actors 推断。远程 H 仍可凭已登记渠道证据通过。
+      if (item.presenceStatus === 'unlisted' || item.presenceStatus === 'unconfirmed') { reject('presence-unknown'); continue }
+      if (!item.present.includes(hearer.name)) { reject('hearer-not-in-scene'); continue }
+      if (!item.present.includes(speaker.name)) { reject('speaker-not-in-scene'); continue }
+    }
     if (candidate.type === 'B') {
       beliefs.push({ ...pick(candidate), status: 'accepted-candidate', authority: 'belief-candidate-not-applied' })
       continue
@@ -180,6 +205,11 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
       eventSeq: item.event.seq,
       turnSeq: item.turnSeq,
       sceneVersion: item.event.evidence?.communication?.request?.sceneVersion ?? null,
+      channelId: channel?.channel?.id ?? null,
+      messageId: channel?.message?.id ?? null,
+      channelKind: channel?.channel?.kind ?? null,
+      channelDelivery: channel?.receipt?.status ?? null,
+      proofBasis: channel ? 'channel-receipt' : 'physical-presence',
     })
   }
   return { accepted, beliefs, undecided, rejected }
@@ -191,6 +221,8 @@ function pick(candidate) {
     type: candidate.type,
     hearerId: candidate.hearerId,
     speakerId: candidate.speakerId,
+    channelId: candidate.channelId ?? null,
+    messageId: candidate.messageId ?? null,
     start: candidate.start,
     end: candidate.end,
     quote: candidate.quote,

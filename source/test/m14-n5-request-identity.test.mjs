@@ -17,7 +17,10 @@ import { seedBinding } from './fixtures/seed-binding.mjs'
 // 组装的那一个请求对象"打引用标记；闸门据此区分叙事请求与辅助请求。本文件同时
 // 覆盖标记可用、标记不可用（模块副本/契约不满足）与未标记三种情形。
 
-const sources = join(import.meta.dirname, '..', '..', 'production-rule-fixture')
+// 基线规则从仓库内 legacy-production-rules 读取（与本地 gitignored 的
+// production-rule-fixture 逐字节等价，见 stage5-r2-fixture-equivalence R2-FX2），
+// 使公开克隆无需作者本地规则夹具即可运行。
+const sources = join(import.meta.dirname, '..', '..', 'legacy-production-rules')
 const manifest = JSON.parse(readFileSync(join(sources, 'manifest.json'), 'utf8'))
 const pathOf = (id, dir) => join(dir, manifest.files.find(file => file.id === id).path)
 const id = 'm14-n5-bound'
@@ -96,7 +99,12 @@ test('exact SEKAI auxiliary requests work without purpose; cloned requests do no
   assert.equal((await env.send({ messages: local.messages })).failure.detail.problem, 'request-identity-unverified')
   assert.equal(env.calls.length, 1)
   unlinkSync(pathOf('general', env.dir))
-  await assert.rejects(env.service.completeText(local), /结算模型调用失败/)
+  // 规则缺件闸门在 adapter 之前拒绝；completeText 原样抛出宿主 finish 的错误消息（不是适配器失败文案）。
+  await assert.rejects(env.service.completeText(local), error => {
+    assert.match(String(error?.message), /规则完整性校验失败/u)
+    assert.match(String(error?.message), /missing/u)
+    return true
+  })
   assert.equal(env.calls.length, 1)
 })
 

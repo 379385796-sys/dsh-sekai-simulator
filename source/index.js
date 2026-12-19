@@ -10,6 +10,7 @@
  *
  * 会话、模型、流式响应与持久化全部复用 DSH 原生能力，本插件不重建。
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
@@ -35,24 +36,49 @@ import {
   listProposals,
   readKnowledge,
   readLedger,
+  assertLedgerReadable,
+  assertLedgerInitializable,
   rebuildKnowledge,
   retractEvent,
   validateChange,
   writeJsonAtomic as writeJsonFile,
 } from './store.js'
-import { buildSettlementPrompt, parseSettlementReply } from './settlement.js'
+import { buildSettlementPrompt, extractJsonObject, parseSettlementReply } from './settlement.js'
 import { OPENING_FILE, OPENING_TEXT_LIMIT, journeyUserMessage, materialCardId, normalizeOpening } from './opening-materials.js'
+import { deriveStoryTitle, normalizeStoryTitle, storyTitleFromOpening, storyTitleFromText } from './story-title.js'
 import { deploy as deployRulesTo } from './deploy-production-rules.mjs'
 import { MaterialLibrary } from './material-library.js'
 import { installMaterialTools as installMaterialToolsInAgent, adoptMaterialCharacter, persistMaterialAdoption, materialProjection, nativeHistoryMaterials, readDynamicCards, readReceipts, authorMaterialIntent } from './material-tools.js'
+import { forkInheritDigest, writeSnapshotManifest } from './snapshot-identity.js'
 
 import { AssetStore, assetHeader, loadAsset, loadImageAsset, verifyAsset } from './assets.js'
 import { MEMORY_BUDGET_CHARS, MEMORY_LIMIT, MEMORY_SELECTION_VERSION, MemoryIndex, buildMemoryIndex, formatMemoryFrame, selectMemory } from './memory.js'
 import { buildCognitionView } from './cognition.js'
-import { STANDING_BUDGET_CHARS, buildStandingView } from './standing.js'
-import { SCENE_CONFIRM_STATE, SCENE_STALE_TURNS, establishedTurns, sceneFreshness, sceneFreshnessNote, scenePresentationNote, stateFreshnessNote, turnsUnderRecordedVersion } from './scene-freshness.js'
+import { OFFSCENE_STANDING_BUDGET_CHARS, STANDING_BUDGET_CHARS, buildOffsceneGoalView, buildStandingView } from './standing.js'
+import { buildStoryRoster } from './story-roster.js'
+import { PRESENCE_STATUS, normalizePresence, presenceHas, presenceLabel, presenceNames, presenceText, resolvePresence } from './stage2/presence.js'
+import { RESIDENCY, emptyResidencyState, residencyAfterScene, residencyFor, residencyStateOf, transitionResidency } from './stage2/residency.js'
+import {
+  addEntry, emptyCharacterState, loadCharacterState, saveCharacterState, ensureCharacter,
+  buildAnchor, buildCharacterView, stateDigest,
+} from './stage2/character-state.js'
+import {
+  buildConsiderationPacket, buildConsiderationRequest, validateConsiderationResult,
+  considerationFingerprint, CONSIDERATION_CANDIDATE_KIND,
+} from './stage2/consideration.js'
+import {
+  emptyJobStore, enqueueJob, claimJobs, heartbeatJob, completeJob, failJob, cancelJob,
+  loadJobStore, saveJobStore, recoverExpiredLeases, jobDiagnostics, JOB_TIMEOUT_MS,
+} from './stage2/jobs.js'
+import { anchorForCard, renderAnchorText, renderRuntimeMiniCard } from './stage2/runtime-materials.js'
+import {
+  CHANNELS_FILE, addChannel, addChannelMessage, channelBriefs, channelProof,
+  closeChannel, emptyChannelsState, loadChannels, saveChannels, setChannelReceipt,
+} from './stage2/channels.js'
+import { checkDeliveryLanguage } from './language-check.js'
+import { SCENE_CONFIRM_STATE, SCENE_STALE_TURNS, establishedTurns, sceneConfirmed, sceneFreshness, sceneFreshnessNote, scenePresentationNote, stateFreshnessNote, turnsUnderRecordedVersion } from './scene-freshness.js'
 import { knowledgeBoundaryWarnings, speakerAuditEvidence } from './speaker-audit.js'
-import { memoryVisibilityContext } from './memory-visibility.js'
+import { attachSecretVisibility, classifyCharacterMemoryVisibility, memoryVisibilityContext } from './memory-visibility.js'
 import { buildEvidencePacket, observeEvidencePacket, authorInputTrustFor } from './evidence.js'
 import {
   CONTEXT_SOURCE, contextProjection, prepareContext, reconcileContext, reusableContext, verifyReusedContext,
@@ -66,13 +92,11 @@ import {
   deactivationReason, deactivationRecord, hasOpenTurn, lastTurnOf, planDeactivationFrames, revalidationReason, revalidationRecord,
 } from './deactivation.js'
 import { captureCommunicationRequest, bindCommunication } from './communication.js'
-import { installLifecycleProbe } from './semantic/lifecycle-probe.js'
 import { SemanticAutopilot, appendQueueLog, autopilotConfig } from './semantic/autopilot.js'
 import { runSemanticPass } from './semantic/runner.js'
 import { messageText } from './semantic/resolve.js'
-import { semanticConfig } from './semantic/scheduler.js'
-import { readPasses, PASS_FILE } from './semantic/pass.js'
-import { callChat, DEFAULT_ENDPOINT, DEFAULT_MODEL } from './semantic/model.js'
+import { semanticConfig, coveredSeq } from './semantic/scheduler.js'
+import { readPasses, readPassLog, passRevision, PASS_FILE, copySemanticCarry } from './semantic/pass.js'
 // M3-A：DSH 原生 Session Fork ↔ 领域故事的最小可靠绑定（纯逻辑，无宿主依赖）。
 import { NativeForkRegistry, DURABLE_BOUNDARY, FORK_BINDING_FILE, FORK_SOURCE_SEKAI } from './native-fork.js'
 import { restoreOfficialFork, inspectOfficialFork } from './fork-restore.js'
@@ -87,7 +111,7 @@ import { readHostSessionEvidence, isHostEvidenceVerified, snapshotFingerprint } 
 import { resolveAuthorInput } from './author-input-binding.js'
 import { resolveForkHistoryView } from './fork-history-view.js'
 import {
-  compatibleRulePack, installRuleIntegrityBoundary, loadRulePack, requireValidRules, ruleIntegrityPolicy, ruleRefusal,
+  compatibleRulePack, installRuleIntegrityBoundary, loadRulePack, requireValidRules, ruleIntegrityPolicy, rulePolicyInfo, ruleRefusal,
   ruleRequestRefusal, RULE_INTEGRITY_CODE,
 } from './rule-integrity.js'
 import { admitRequest as admitRequestAtBoundary, ADMISSION_REFUSAL, REQUEST_ADMISSION_SCHEMA } from './request-admission.js'
@@ -102,12 +126,28 @@ import {
 const HISTORY_HOST_CONTEXTS = new WeakMap()
 export const historyHostContextOf = key => HISTORY_HOST_CONTEXTS.get(key)
 
+/**
+ * Auto-opening waits for the first native author message inside turn 1's
+ * pre-step, after the host has appended `turn/start`. This is the only open
+ * turn that may bind: it must be turn 1, still have no committed message or
+ * step, and have no closed turn. Any later open turn remains rejected.
+ */
+function isBlankNativeOpeningTurn(events) {
+  if (hasOpenTurn(events) !== 1) return false
+  return !(events ?? []).some(event =>
+    event?.type === 'turn/end' || event?.type === 'step/start' ||
+    event?.type === 'user/message' || event?.type === 'assistant/message')
+}
+
 export const name = 'roleplay-lab'
 export const inject = ['webServer', 'sessionProjections']
 
 const PLUGIN_ROOT = dirname(fileURLToPath(import.meta.url))
+const STORY_ARCHIVED_CODE = 'E_STORY_ARCHIVED'
+const STORY_PURGING_CODE = 'E_STORY_PURGING'
+// 当前异步调用链已持有的故事写锁；只用于同一故事锁的可重入判定。
+const STORY_WRITE_SCOPE = new AsyncLocalStorage()
 const SEED_RULES_DIR = join(PLUGIN_ROOT, 'rules')
-const SEED_CARDS_DIR = join(PLUGIN_ROOT, 'cards')
 const PRODUCTION_RULES_DIR = join(PLUGIN_ROOT, '..', 'production-rules')
 
 const DEFAULT_STATE = `# 世界线状态
@@ -159,6 +199,21 @@ const ASSET_LABELS = {
 }
 const BODY_CARD_LABEL = '身体卡'
 const BODY_CARD_BUDGET_CHARS = 30000
+/**
+ * N5：Stage 2 的请求级关键人物资料预算。超过时显式阻断，不静默删卡/截断。
+ * 这是保守的字符预算，真实模型窗口校准留到 R3 验收；作者可通过插件配置
+ * `stage2ContextBudgetChars` 覆盖。
+ */
+const STAGE2_CONTEXT_BUDGET_CHARS = 240000
+/** 显式上下文超限：带机器可读 code 与预算/贡献明细，供诊断与 UI 展示。 */
+export class Stage2ContextOverflowError extends Error {
+  constructor(details) {
+    super(`Stage 2 上下文超限：${details.totalChars}/${details.budgetChars} 字符，已阻断本次请求而不是静默删除人物资料。`)
+    this.name = 'Stage2ContextOverflowError'
+    this.code = 'stage2-context-overflow'
+    this.details = details
+  }
+}
 const SCENE_DESIGN_BUDGET_CHARS = 12000
 /** 规则组合版本：2 起场景种子卡从 mode 中分离、改为场景兜底段。 */
 const RULE_COMPOSITION_VERSION = 2
@@ -280,8 +335,14 @@ function stateHeader(story, state) {
   return `${STATE_PREFIX}${story.id}｜版本 ${story.stateVersion}｜sha256:${state.sha256}｜字符数:${state.chars}】`
 }
 
-function sceneHeader(story, scene) {
-  const present = Array.isArray(scene.present) && scene.present.length > 0 ? scene.present.join('、') : '（无）'
+/**
+ * 显式关闭 Stage 2 的低层旧契约路径保留原有渲染：空名单仍输出“（无）”。
+ * 这是测试级 opt-out，不是历史故事兼容层；Stage 2 默认启用，四态区分在 Stage 2 请求帧生效。
+ */
+function sceneHeader(story, scene, { presence = null, stage2 = false } = {}) {
+  const present = stage2
+    ? presenceText(presence, { legacy: false })
+    : (Array.isArray(scene.present) && scene.present.length > 0 ? scene.present.join('、') : '（无）')
   return `${SCENE_PREFIX}${story.id}｜版本 ${story.sceneVersion ?? 1}｜时间 ${scene.time || '未知'}｜地点 ${scene.location || '未知'}｜光 ${scene.light || '未知'}｜声 ${scene.sound || '未知'}｜在场 ${present}】`
 }
 
@@ -317,20 +378,166 @@ function sceneNeedsSeed(sceneStateValid, designValid, narrativeEstablished) {
   return !sceneStateValid && !designValid && !narrativeEstablished
 }
 
-function sceneBody(scene) {
+function sceneBody(scene, { presence = null, stage2 = false } = {}) {
   return [
     `时间：${scene.time || '未知'}`,
     `地点：${scene.location || '未知'}`,
     `光：${scene.light || '未知'}`,
     `声：${scene.sound || '未知'}`,
-    `在场：${Array.isArray(scene.present) && scene.present.length > 0 ? scene.present.join('、') : '（无）'}`,
+    `在场：${stage2
+      ? presenceText(presence, { legacy: false })
+      : (Array.isArray(scene.present) && scene.present.length > 0 ? scene.present.join('、') : '（无）')}`,
   ].join('\n')
+}
+
+/** Stage 2 是默认人物系统；只有显式 stage2.enabled===false 才走旧路径（仅低层旧契约测试）。 */
+function stage2Of(story) {
+  const raw = story?.stage2
+  if (raw && typeof raw === 'object' && raw.enabled === false) return null
+  return raw && typeof raw === 'object' ? raw : {}
+}
+
+/** 作者控制角色（玩家/作者主视角/显式绑定的作者代理）不得被 consideration 代写自主行动。 */
+function isAuthorControlledCharacter(story, card) {
+  if (!card) return true
+  const aliases = Array.isArray(story?.authorControl?.aliases)
+    ? story.authorControl.aliases.map(String).map(alias => alias.trim()).filter(Boolean)
+    : []
+  return Boolean(
+    (typeof story?.playerCardId === 'string' && story.playerCardId !== '' && story.playerCardId === card.id) ||
+    (typeof story?.viewpointCardId === 'string' && story.viewpointCardId !== '' && story.viewpointCardId === card.id) ||
+    aliases.includes(card.id) || (typeof card.name === 'string' && aliases.includes(card.name)),
+  )
+}
+
+/** 从该人物状态条目的 evidence 中提取引用（不读取任何其他人物/全局状态）。 */
+function considerationEvidenceRefs(character) {
+  const refs = new Set()
+  const dynamic = character && typeof character.dynamic === 'object' && character.dynamic !== null ? character.dynamic : {}
+  for (const list of Object.values(dynamic)) {
+    if (!Array.isArray(list)) continue
+    for (const entry of list) {
+      const evidence = Array.isArray(entry?.evidence) ? entry.evidence : []
+      for (const item of evidence) {
+        const value = typeof item === 'string'
+          ? item
+          : item && typeof item === 'object'
+            ? (item.id ?? item.ref ?? item.eventId ?? item.evidenceId ?? item.sourceId ?? '')
+            : ''
+        const id = String(value).trim()
+        if (id) refs.add(id)
+      }
+    }
+  }
+  return refs
+}
+
+/**
+ * 为一次 consideration 构造“本人可达”的事件视图。
+ *
+ * 不再用“secretFrom 为空”直接推断公开：先把事件的摘要/旁白与账本审计证据交给
+ * memory-visibility 的同一套受限事实绑定，再以目标人物为视角逐事件裁决。
+ * 审计/保守重合/片段未决均按规则参与；只有 `show` 才可成为 public，`scope` 只在
+ * 状态证据引用存在时进入 known，`redact`/`undetermined` 不进入两个集合。
+ * 只读账本，不写任何事实。
+ */
+function considerationEvidenceRows({ events, targetId, stateEvidenceRefs, knowledge = null, cast = [] }) {
+  const active = activeEvents(Array.isArray(events) ? events : [])
+  const docs = []
+  const meta = new Map()
+  for (const event of active) {
+    if (!event || typeof event.id !== 'string') continue
+    const text = String(event.summary ?? '').trim()
+    if (!text) continue
+    const audit = event.evidence?.speakerAudit ?? null
+    const auditRefs = Array.isArray(audit?.refs) ? audit.refs : []
+    const auditStableIds = [...new Set(auditRefs.map(ref => ref?.stableId).filter(Boolean).map(String))]
+    const auditFactIds = [...new Set(auditRefs.map(ref => ref?.factId).filter(Boolean).map(String))]
+    const auditUndetermined = Array.isArray(audit?.undetermined) ? audit.undetermined : []
+    const doc = {
+      id: event.id,
+      kind: event.kind === 'author' ? 'author' : 'event',
+      text,
+      ...(auditRefs.length > 0 ? {
+        auditStableIds,
+        auditFactIds,
+        auditRefs: auditRefs.slice(0, 24).map(ref => ({
+          stableId: ref?.stableId ?? null,
+          factId: ref?.factId ?? null,
+          code: ref?.code ?? null,
+          level: ref?.level ?? null,
+          speakerId: ref?.speakerId ?? null,
+        })),
+      } : {}),
+      ...(auditUndetermined.length > 0 ? { auditUndetermined } : {}),
+      ...(Array.isArray(event.secretFrom) ? { secretFrom: event.secretFrom.map(String) } : {}),
+      ...(event.private === true ? { private: true } : {}),
+      ...(typeof event.visibilityKind === 'string' && event.visibilityKind ? { visibilityKind: event.visibilityKind } : {}),
+    }
+    docs.push(doc)
+    meta.set(event.id, { event, doc })
+  }
+  attachSecretVisibility(docs, knowledge, { cast })
+  const rows = []
+  const publicEventIds = []
+  const knownEventIds = []
+  for (const doc of docs) {
+    const { event } = meta.get(doc.id)
+    const verdict = classifyCharacterMemoryVisibility(doc, targetId, cast)
+    const undetermined = Array.isArray(doc.bindingUndetermined) && doc.bindingUndetermined.length > 0
+    const publiclyVisible = verdict.verdict === 'show' && (event.kind === 'turn' || event.kind === 'author')
+      && event.private !== true && !undetermined
+    // 受限事实的 scope 裁决已逐绑定确认目标人物在 knownBy/主观作者范围内；
+    // 这类旁白/摘要可作为该人物的私有知识保留，避免“告诉过她”的信息因修复泄漏而反被抹掉。
+    // subjective 的 scope 不附带知情授权（entitledPresent 为空），不据此进入 known。
+    const authorizedScope = verdict.verdict === 'scope' && verdict.reason !== 'subjective-belief-not-fact'
+      && Array.isArray(verdict.entitledPresent) && verdict.entitledPresent.map(String).includes(String(targetId))
+    const known = (stateEvidenceRefs.has(event.id) || authorizedScope) && verdict.verdict !== 'redact'
+      && verdict.verdict !== 'undetermined' && !undetermined
+    if (publiclyVisible) publicEventIds.push(event.id)
+    if (known) knownEventIds.push(event.id)
+    if (!publiclyVisible && !known) continue
+    rows.push({
+      id: event.id,
+      seq: Number.isInteger(event.seq) ? event.seq : 0,
+      text: doc.text,
+      ...(publiclyVisible ? { public: true } : { characterId: targetId }),
+    })
+  }
+  return { rows, publicEventIds: [...new Set(publicEventIds)], knownEventIds: [...new Set(knownEventIds)] }
+}
+
+/** 归一化 contactChannels 为 consideration 可用的渠道 id/type；不凭关系标签虚构渠道。 */
+function considerationChannels(raw) {
+  const list = Array.isArray(raw) ? raw : raw == null ? [] : [raw]
+  const out = []
+  const seen = new Set()
+  for (const entry of list) {
+    let id = ''
+    let name = ''
+    let type = 'contact'
+    if (typeof entry === 'string') {
+      id = entry.trim()
+      name = id
+    } else if (entry && typeof entry === 'object') {
+      id = String(entry.channelId ?? entry.id ?? entry.kind ?? entry.type ?? entry.channelType ?? entry.name ?? entry.value ?? '').trim()
+      name = String(entry.label ?? entry.name ?? entry.value ?? entry.id ?? id).trim()
+      type = String(entry.kind ?? entry.type ?? entry.channelType ?? 'contact').trim() || 'contact'
+    }
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, name: name || id, type })
+  }
+  return out
 }
 
 /** 从角色卡 Markdown 提取标题名与 `##` 模块清单（模块原文不拆分，仅索引）。 */
 function parseCard(id, raw) {
+  // 1214 角色卡多为 UTF-8 with BOM。BOM 会挡住 ^# 标题匹配，导致 card.name 变成
+  // "\uFEFF# 角色卡：…"，并连带破坏在场名单匹配、Standing 目标投影、说话人审计与 UI 展示。
+  // 这里只在解析标题时去掉 BOM；raw 与 sha256 保持原始字节一致，不改变资料哈希。
   const lines = raw.split('\n')
-  const titleLine = lines.find(line => line.trim().startsWith('#')) ?? ''
+  const titleLine = (lines.find(line => line.trim().startsWith('#')) ?? '').replace(/^\uFEFF/u, '')
   const name = titleLine.replace(/^#+\s*/, '').replace(/^角色卡[：:]\s*/, '').trim() || id
   const modules = []
   for (const line of lines) {
@@ -377,6 +584,88 @@ const LIFECYCLE_SCHEMA = 'sekai-roleplay-lifecycle/1'
 
 export class RoleplayLabService extends Service {
   contextLifecycleEnabled() { return this.config.contextLifecycle !== false }
+
+  /** N5：可配置的 Stage 2 关键资料预算；非法值回退到保守默认值。 */
+  stage2ContextBudgetChars() {
+    const raw = Number(this.config.stage2ContextBudgetChars)
+    return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : STAGE2_CONTEXT_BUDGET_CHARS
+  }
+
+  /**
+   * N2：把资料可见状态拆成四类，绝不把“当前帧已退出”当成“历史/摘要也无残留”。
+   * 这是只读诊断，不写故事、不改变驻留、不读取 BC 摘要。
+   */
+  stage2Diagnostics(storyId, { nativeSession = null, sessionId = null, turn = null } = {}) {
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    if (!stage2Of(story)) return { version: 1, enabled: false, storyId, message: '该故事已显式关闭 Stage 2' }
+    const residency = residencyStateOf(story)
+    const cards = this.storyCards(story)
+    const scene = readJson(join(this.storyDir(storyId), 'scene.json'), null) ?? {}
+    const presence = resolvePresence({ scene, confirmed: true, sourceSeq: 0 })
+    const resident = { full: [], mini: [], anchors: [] }
+    for (const cardId of this.castOf(story)) {
+      const card = cards.get(cardId)
+      const record = residency?.characters?.[cardId] ?? null
+      // 与 promptPartsForStory 同一判定：effectiveResidency 决定 actual material，
+      // 不能把 unknown+lastKnown/presence-listed 误归为锚点。
+      const resolved = residencyFor({ characterId: cardId, characterName: card?.name, presence, state: residency })
+      const entry = {
+        cardId,
+        name: card?.name ?? cardId,
+        status: resolved.status,
+        effective: resolved.effective,
+        source: resolved.source,
+        lastKnown: resolved.lastKnown ?? null,
+        evidence: record?.evidence ?? null,
+      }
+      if (resolved.effective === RESIDENCY.PRESENT) resident.full.push(entry)
+      else if (resolved.effective === RESIDENCY.ACTIVE_OFFSTAGE) resident.mini.push(entry)
+      else resident.anchors.push(entry)
+    }
+    const receipts = readReceipts(this.dataDir, storyId)
+    let session = nativeSession
+    const resolvedSessionId = session?.id ?? sessionId ?? this.sessionForStory(storyId)
+    if (!session && resolvedSessionId && this.evidenceSessions?.get) {
+      try { session = this.evidenceSessions.get(String(resolvedSessionId))?.deref?.() ?? null } catch { session = null }
+    }
+    const projection = materialProjection(receipts, { coreCardIds: this.castOf(story), nativeSession: session, turn })
+    const historyIds = session ? nativeHistoryMaterials(session, turn, receipts) : null
+    const receiptByKey = new Map(receipts.map(item => [`${item.documentId}:${item.sha256}`, item]))
+    const historyDocuments = historyIds
+      ? [...historyIds].map(key => {
+          const item = receiptByKey.get(key)
+          return { documentId: item?.documentId ?? key.split(':')[0], sha256: item?.sha256 ?? key.split(':')[1], name: item?.name ?? null, kind: item?.kind ?? null }
+        })
+      : []
+    return {
+      version: 1,
+      enabled: true,
+      storyId,
+      resident: {
+        ...resident,
+        bodyCards: (() => {
+          const refs = story.assets?.bodyCards && typeof story.assets.bodyCards === 'object' ? story.assets.bodyCards : {}
+          // 与 promptPartsForStory 的 stage2FullIds 对齐：身体卡只在 Present 完整卡请求中装配。
+          return resident.full.filter(item => refs[item.cardId]?.enabled === true).map(item => ({ cardId: item.cardId, name: item.name }))
+        })(),
+        note: '当前请求实际驻留的人物资料；完整卡/临时小卡/锚点由四态决定。',
+      },
+      requestCarried: {
+        documents: projection.documents,
+        chars: projection.text.length,
+        note: '本轮会随请求携带的动态外置资料；不是世界事实，也不是永久驻留。',
+      },
+      historyResidue: session
+        ? { status: 'known', count: historyDocuments.length, documents: historyDocuments, note: '原生历史 tool 结果里仍能逐字证明存在的资料；当前帧退出不清除历史残留。' }
+        : { status: 'unavailable', count: null, documents: [], reason: '没有可核验的原生子会话；不把“当前帧为空”当成历史无残留。' },
+      summaryResidue: {
+        status: 'unknown',
+        reason: 'Billion Context 等帧外压缩摘要不在本插件公共读取面；不得声称摘要中没有旧人物资料。',
+      },
+      budget: { stage2ContextChars: null, budgetChars: this.stage2ContextBudgetChars(), note: '实际字符数在 promptPartsForStory 装配时计算；超限走 stage2-context-overflow。' },
+    }
+  }
 
   /**
    * Prepare the step's own frame. A step that would write the exact frame already
@@ -945,6 +1234,7 @@ export class RoleplayLabService extends Service {
     this.contextStateOf = contextStateOf
     this.turnRequestWitnesses = new WeakMap()
     this.semanticShutdown = new AbortController()
+    this.backgroundWorker = null
     // M5-C：按 Session 键控，避免 preset 实例跨会话串味。
     this.restoreStates = new WeakMap()
     this.restoreRecords = new Map()
@@ -962,6 +1252,8 @@ export class RoleplayLabService extends Service {
     this.bindings = new Map()
     this.pendingBindings = new Map()
     this.formerBindings = new Map()
+    this.journeyModes = new Map()
+    this.pendingNativeStarts = new Map()
     this.previousBindingStories = new Map()
     this.bindingFileIssue = null
     this.bindingWrites = Promise.resolve()
@@ -1323,7 +1615,12 @@ export class RoleplayLabService extends Service {
     }
   }
 
-  /** 数据目录与合成资料种子（只在缺失时写入，不覆盖作者改动）。 */
+  /**
+   * 数据目录初始化（只建空目录，不部署任何人物的测试资料）。
+   * 正式运行环境不得自动写入合成测试人物卡；开发/合成规则测试仅在
+   * `rulePolicy === 'synthetic-test'` 时按需播种 `source/rules`（不随正式包分发）。
+   * 历史 Phase 1 合成人物卡仅保留为 `source/test/fixtures/cards/orin.md` 开发夹具。
+   */
   ensureLayout() {
     mkdirSync(join(this.dataDir, 'rules'), { recursive: true })
     mkdirSync(join(this.dataDir, 'cards'), { recursive: true })
@@ -1335,13 +1632,6 @@ export class RoleplayLabService extends Service {
         copyFileSync(join(SEED_RULES_DIR, file), join(rulesTarget, file))
       }
     }
-    const cardsTarget = join(this.dataDir, 'cards')
-    const hasAnyCard = readdirSync(cardsTarget).some(file => file.endsWith('.md') || file.endsWith('.txt'))
-    if (existsSync(SEED_CARDS_DIR) && !hasAnyCard) {
-      for (const file of readdirSync(SEED_CARDS_DIR)) {
-        if (file.endsWith('.md')) copyFileSync(join(SEED_CARDS_DIR, file), join(cardsTarget, file))
-      }
-    }
   }
 
   readRulePack() {
@@ -1350,13 +1640,14 @@ export class RoleplayLabService extends Service {
 
   reloadRules() {
     const { pack, policy } = this.readRulePack()
-    this.rulePolicy = policy
     this.rulePack = pack
     this.effectiveRulePolicy = policy
   }
 
   ruleReadiness() {
     const { pack, policy } = this.readRulePack()
+    const configured = this.rulePolicy
+    const expected = rulePolicyInfo(configured)
     const target = join(this.dataDir, 'rules')
     let state = 'unavailable'
     try {
@@ -1370,30 +1661,104 @@ export class RoleplayLabService extends Service {
     const formalRefusal = ruleRefusal(pack, 'formal', true)
     const pureRefusal = ruleRefusal(pack, 'pure', true)
     const valid = !pack.issue && !pack.seedIssue && !formalRefusal && !pureRefusal
+    const isCurrent = Boolean(valid && expected && pack.id === expected.id && pack.version === expected.version && pack.manifestSha256 === expected.manifestSha256 && policy === configured)
+    const upgradeAvailable = Boolean(valid && !isCurrent && expected)
     const manifest = (() => { try { return JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8')) } catch { return null } })()
     const declared = new Set(['manifest.json', ...(Array.isArray(manifest?.files) ? manifest.files.map(file => file.path) : [])].filter(value => typeof value === 'string'))
     const extraFiles = valid && manifest ? readdirSync(target).filter(file => !declared.has(file)) : []
     return {
       valid,
+      current: isCurrent,
+      upgradeAvailable,
+      canUpgrade: upgradeAvailable,
+      upgrade: upgradeAvailable ? {
+        from: { id: pack.id, version: pack.version, manifestSha256: pack.manifestSha256, profile: policy },
+        to: expected,
+        requiresConfirm: true,
+        backupBeforeReplace: true,
+        note: '升级会将现有官方规则目录完整备份到 dataDir/rule-backups/，保留全部故事、会话、记忆、事实与分支；旧故事仅更新规则基线，不重置人物关系或事实。',
+      } : null,
       canDeploy: !valid && ['empty', 'missing-directory'].includes(state) && existsSync(join(PRODUCTION_RULES_DIR, 'manifest.json')),
       extraFiles,
       state,
-      policy,
+      policy: configured,
+      effectivePolicy: policy,
       issue: pack.issue ?? null,
       modeIssues: pack.modeIssues ?? {},
       seedIssue: pack.seedIssue ?? null,
-      pack: { id: pack.id, version: pack.version, expectedId: pack.expectedId, manifestSha256: pack.manifestSha256 },
+      pack: { id: pack.id, version: pack.version, expectedId: pack.expectedId, manifestSha256: pack.manifestSha256, expectedManifestSha256: pack.expectedManifestSha256 },
     }
   }
 
-  deployDefaultRules() {
+  rebaselineStoriesAfterRuleUpgrade(fromPack, toPack) {
+    const root = join(this.dataDir, 'stories')
+    let ids = []
+    try { ids = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).filter(id => safeStoryId(id) !== undefined) } catch { ids = [] }
+    const at = Date.now()
+    let updated = 0
+    for (const id of ids) {
+      const file = join(root, id, 'story.json')
+      const story = readJson(file, null)
+      if (!story || !story.id) continue
+      const mode = story.mode ?? 'formal'
+      const rules = this.rulesForMode(mode)
+      if (!rules) continue
+      const previous = {
+        ruleHash: story.ruleHash ?? null,
+        ruleBaselineStatus: story.ruleBaselineStatus ?? null,
+        rulePackId: story.rulePackId ?? null,
+      }
+      const history = Array.isArray(story.ruleUpgradeHistory) ? story.ruleUpgradeHistory.slice(-8) : []
+      history.push({ at, from: { id: fromPack.id, version: fromPack.version, manifestSha256: fromPack.manifestSha256 }, to: { id: toPack.id, version: toPack.version, manifestSha256: toPack.manifestSha256 }, ...previous })
+      writeJsonFile(file, {
+        ...story,
+        rulePackId: toPack.id,
+        rulePackVersion: toPack.version,
+        rulePackManifestSha256: toPack.manifestSha256,
+        ruleHash: sha256(rules),
+        ruleHashVersion: RULE_COMPOSITION_VERSION,
+        ruleBaselineStatus: 'rule-upgraded',
+        ruleBaselineMigratedAt: at,
+        ruleBaselineNote: '全局规则升级：旧官方规则已备份；仅更新规则基线，不重置人物关系、既有事实、记忆、会话、绑定或分支。',
+        legacyRuleHash: story.ruleHash ?? null,
+        ruleUpgradeHistory: history,
+        updatedAt: at,
+      })
+      updated += 1
+    }
+    return updated
+  }
+
+  deployDefaultRules(options = {}) {
     const before = this.ruleReadiness()
-    if (before.valid) return { status: 'unchanged', readiness: before }
+    if (before.valid && !before.upgradeAvailable) return { status: 'unchanged', readiness: before }
+    if (before.upgradeAvailable) {
+      if (options.confirmUpgrade !== true && options.upgrade !== true) {
+        throw new Error('检测到旧版官方规则包。升级前需作者明确确认；将先完整备份旧 rules，再替换为新版编译运行规则，并仅更新故事规则基线。')
+      }
+      const oldPack = this.rulePack
+      const result = deployRulesTo(PRODUCTION_RULES_DIR, this.dataDir, this.rulePolicy, { upgrade: true })
+      this.reloadRules()
+      const readiness = this.ruleReadiness()
+      if (!readiness.valid || !readiness.current) throw new Error('规则升级后重载校验未通过，请检查备份与规则目录。')
+      const storiesUpdated = this.rebaselineStoriesAfterRuleUpgrade(oldPack, this.rulePack)
+      const record = {
+        at: new Date().toISOString(), from: { id: oldPack?.id, version: oldPack?.version, manifestSha256: oldPack?.manifestSha256 },
+        to: { id: this.rulePack?.id, version: this.rulePack?.version, manifestSha256: this.rulePack?.manifestSha256 },
+        backupPath: result.backupPath ?? null, storiesUpdated, policy: this.rulePolicy,
+        preserved: ['stories', 'sessions', 'memories', 'facts', 'bindings', 'branches'],
+      }
+      try {
+        mkdirSync(this.dataDir, { recursive: true })
+        appendFileSync(join(this.dataDir, 'rule-upgrades.jsonl'), JSON.stringify(record) + '\n', 'utf8')
+      } catch {}
+      return { ...result, status: 'upgraded', readiness, storiesUpdated, upgrade: record }
+    }
     if (!before.canDeploy) throw new Error('只有不存在或为空的规则目录可部署公共规则；已有内容未改动。')
     const result = deployRulesTo(PRODUCTION_RULES_DIR, this.dataDir, this.rulePolicy, { allowEmpty: true })
     this.reloadRules()
     const readiness = this.ruleReadiness()
-    if (!readiness.valid) throw new Error('规则已写入但重载校验仍未通过，请检查具体错误。')
+    if (!readiness.valid || !readiness.current) throw new Error('规则已写入但重载校验仍未通过，请检查具体错误。')
     return { ...result, readiness }
   }
 
@@ -1573,30 +1938,48 @@ export class RoleplayLabService extends Service {
     }
   }
 
-  /** 写状态/场景前快照当前故事目录；只保留最近 10 个。 */
+  /**
+   * 写状态/场景前快照当前故事目录；只保留最近 10 个。
+   *
+   * P0-3：快照本身也是写操作，必须在故事写锁内并重新确认 active。调用方
+   * 通常已持有同一故事写锁；withStoryWrite 对同一 async 调用链可重入，
+   * 因此不会为嵌套调用引入第二个并发窗口或死锁。
+   */
   async snapshotStory(storyId) {
-    const dir = this.storyDir(storyId)
-    const story = readJson(join(dir, 'story.json'), null)
-    if (!story) return null
-    const root = join(dir, 'snapshots')
-    const name = `rev-${String(story.stateVersion ?? 1).padStart(3, '0')}-${Date.now()}`
-    const target = join(root, name)
-    await mkdir(target, { recursive: true })
-    for (const file of ['story.json', 'state.md', PROLOGUE_FILE, 'scene.json', WORLD_FILE, LEDGER_FILE, PROPOSALS_FILE, KNOWLEDGE_FILE, 'material-receipts.json', 'dynamic-cards.json']) {
+    return this.withStoryWrite(storyId, async () => {
+      const dir = this.storyDir(storyId)
+      const story = this.requireActiveStory(storyId)
+      const root = join(dir, 'snapshots')
+      const name = `rev-${String(story.stateVersion ?? 1).padStart(3, '0')}-${Date.now()}`
+      const target = join(root, name)
+      await mkdir(target, { recursive: true })
       try {
-        await copyFile(join(dir, file), join(target, file))
-      } catch {
-        // 缺失的文件不阻塞快照
+        for (const file of ['story.json', 'state.md', PROLOGUE_FILE, 'scene.json', WORLD_FILE, LEDGER_FILE, PROPOSALS_FILE, KNOWLEDGE_FILE, 'material-receipts.json', 'dynamic-cards.json', 'character-state.json', 'channels.json']) {
+          try {
+            await copyFile(join(dir, file), join(target, file))
+          } catch {
+            // 缺失的文件不阻塞快照
+          }
+        }
+        // P0-2：快照必须带内容身份清单。清单在复制完成后按实际落盘内容计算；
+        // 没有清单（或清单与内容不符）的快照不能按版本号被静默当作切点快照。
+        // P0-3：ledgerSeq 与复制均在锁内读取，不会一边复制一边被并发记账推进。
+        // P1-2：损坏账本不能被当作空账本写进快照清单，否则 Fork/Restore 会继承错误切点。
+        const ledgerSeq = assertLedgerReadable(readLedger(dir), '快照身份').lastSeq
+        writeSnapshotManifest(target, { name, story, ledgerSeq })
+      } catch (error) {
+        try { await rm(target, { recursive: true, force: true }) } catch {}
+        throw new Error(`快照身份清单写入失败：${error instanceof Error ? error.message : String(error)}`)
       }
-    }
-    const entries = readdirSync(root, { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
-      .map(entry => entry.name)
-      .sort()
-    for (const old of entries.slice(0, Math.max(0, entries.length - 10))) {
-      await rm(join(root, old), { recursive: true, force: true })
-    }
-    return name
+      const entries = readdirSync(root, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .sort()
+      for (const old of entries.slice(0, Math.max(0, entries.length - 10))) {
+        await rm(join(root, old), { recursive: true, force: true })
+      }
+      return name
+    })
   }
 
   /**
@@ -1664,8 +2047,7 @@ export class RoleplayLabService extends Service {
 
   async writePrologue(storyId, text) {
     if (typeof text !== 'string') throw new Error('前置剧情必须是文本')
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const limit = story.openingHash ? OPENING_TEXT_LIMIT : PROLOGUE_MAX_CHARS
     const next = story.openingHash ? text : text.trim()
     if (charLength(next) > limit) {
@@ -1693,8 +2075,7 @@ export class RoleplayLabService extends Service {
   async writeState(storyId, text) {
     if (typeof text !== 'string' || text.trim() === '') throw new Error('状态文本不能为空')
     const dir = this.storyDir(storyId)
-    const story = readJson(join(dir, 'story.json'), null)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const snapshot = await this.snapshotStory(storyId)
     await writeFile(join(dir, 'state.md'), text, 'utf8')
     this.writeStoryMeta(storyId, { stateVersion: (story.stateVersion ?? 1) + 1 })
@@ -1721,8 +2102,7 @@ export class RoleplayLabService extends Service {
 
   async writeScene(storyId, input) {
     const dir = this.storyDir(storyId)
-    const story = readJson(join(dir, 'story.json'), null)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const current = readJson(join(dir, 'scene.json'), {}) ?? {}
     const provided = (value) => value !== undefined && value !== null
     const text = (value, fallback, label) => {
@@ -1735,21 +2115,92 @@ export class RoleplayLabService extends Service {
       .map(item => item.trim().slice(0, 80))
       .slice(0, 20)
     const fields = ['time', 'location', 'light', 'sound']
-    const touched = fields.some(key => provided(input[key])) || provided(input.present)
+    const stage2 = stage2Of(story) !== null
+    const hasPresenceInput = provided(input.presence) || provided(input.presentNone) || provided(input.presentConfirmed)
+    const touched = fields.some(key => provided(input[key])) || provided(input.present) || hasPresenceInput
     if (!touched) return { ...this.getStory(storyId), changed: false }
     if (provided(input.present) && !Array.isArray(input.present)) throw new Error('场景在场名单必须是数组')
+    if (provided(input.presence) && (typeof input.presence !== 'object' || input.presence === null || Array.isArray(input.presence))) {
+      throw new Error('场景 presence 必须是对象')
+    }
+    let presence
+    if (stage2) {
+      const previous = current.presence && typeof current.presence === 'object' ? current.presence : null
+      if (provided(input.presence)) {
+        presence = normalizePresence(input.presence, { confirmed: true, fallbackNames: provided(input.present) ? names(input.present) : undefined, source: 'author' })
+        if (input.presence.status === 'listed' && provided(input.present)) {
+          const explicit = names(input.present)
+          if (explicit.length) presence.names = explicit
+        }
+      } else if (input.presentNone === true) {
+        presence = normalizePresence({ status: PRESENCE_STATUS.NONE, declared: true }, { confirmed: true, source: 'author' })
+      } else if (provided(input.present) && input.presentConfirmed === false) {
+        presence = normalizePresence({ status: PRESENCE_STATUS.UNCONFIRMED, declared: true }, { confirmed: false, source: 'author' })
+      } else if (provided(input.present)) {
+        const listed = names(input.present)
+        presence = normalizePresence({ status: listed.length ? PRESENCE_STATUS.LISTED : PRESENCE_STATUS.UNLISTED, names: listed, declared: true }, { confirmed: true, source: 'author' })
+      } else if (previous) {
+        presence = normalizePresence({ ...previous, source: 'author' }, { confirmed: true, source: 'author' })
+      } else if (input.presentConfirmed === true) {
+        const listed = names(provided(input.present) ? input.present : current.present)
+        if (!listed.length) throw new Error('确认在场名单时不能使用空名单；请明确使用“现场无人”')
+        presence = normalizePresence({ status: PRESENCE_STATUS.LISTED, names: listed, declared: true }, { confirmed: true, source: 'author' })
+      } else {
+        // 仅更新环境字段：保留作者原意，不凭空制造“无人”或丢失已有名单。
+        const listed = names(current.present)
+        presence = normalizePresence({ status: listed.length ? PRESENCE_STATUS.LISTED : PRESENCE_STATUS.UNLISTED, names: listed, declared: true }, { confirmed: true, source: 'author' })
+      }
+    }
     const scene = {
       time: text(input.time, current.time, 'time'),
       location: text(input.location, current.location, 'location'),
       light: text(input.light, current.light, 'light'),
       sound: text(input.sound, current.sound, 'sound'),
-      present: provided(input.present)
+      present: stage2 ? presenceNames(presence) : (provided(input.present)
         ? names(input.present)
-        : names(current.present),
+        : names(current.present)),
+      ...(stage2 ? { presence } : {}),
     }
+    const scenePath = join(dir, 'scene.json')
+    const sceneBefore = existsSync(scenePath) ? readFileSync(scenePath, 'utf8') : null
     const snapshot = await this.snapshotStory(storyId)
-    writeJsonFile(join(dir, 'scene.json'), scene)
-    this.writeStoryMeta(storyId, { sceneVersion: (story.sceneVersion ?? 1) + 1 })
+    try {
+      writeJsonFile(scenePath, scene)
+      const nextSceneVersion = (story.sceneVersion ?? 1) + 1
+      if (stage2) {
+        const previousPresence = current.presence && typeof current.presence === 'object' ? current.presence : null
+        const characters = this.castOf(story).map(id => ({
+          id,
+          name: this.storyCards(story).get(id)?.name ?? id,
+        }))
+        const residency = residencyAfterScene(residencyStateOf(story), {
+          previousPresence,
+          nextPresence: presence,
+          characters,
+          sceneVersion: nextSceneVersion,
+        })
+        this.writeStoryMeta(storyId, {
+          sceneVersion: nextSceneVersion,
+          stage2: { ...(story.stage2 ?? {}), residency },
+        })
+      } else {
+        this.writeStoryMeta(storyId, { sceneVersion: nextSceneVersion })
+      }
+    } catch (error) {
+      // scene.json / story.json 是两次原子写；第二次失败时恢复原场景，避免半更新。
+      try {
+        if (sceneBefore === null) {
+          if (existsSync(scenePath)) unlinkSync(scenePath)
+        } else writeFileSync(scenePath, sceneBefore, 'utf8')
+      } catch (rollbackError) {
+        const message = error instanceof Error ? error.message : String(error)
+        const rollbackMessage = rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+        const combined = new Error(`${message}；场景回滚失败：${rollbackMessage}`)
+        if (error?.code) combined.code = error.code
+        throw combined
+      }
+      throw error
+    }
     return { ...this.getStory(storyId), snapshot, changed: true }
   }
 
@@ -1757,14 +2208,811 @@ export class RoleplayLabService extends Service {
    * 切换故事模式：只改清单选择，不改规则原文；同时更新规则哈希，
    * 避免把有意切换误报为规则漂移。
    */
+  /**
+   * 作者显式声明驻留转换。只接受结构化证据；模型/后台推断不调用本方法。
+   * 场景只负责 present/active-offstage 的自动证据；长期离场与重新参与等转换
+   * 必须由作者通过本接口（或等价的作者 UI）显式声明，不能用计时器/轮数猜测。
+   */
+  async updateResidency(storyId, characterId, input = {}) {
+    return this.withStoryWrite(storyId, () => this.writeResidency(storyId, characterId, input))
+  }
+
+  writeResidency(storyId, characterId, input = {}) {
+    const dir = this.storyDir(storyId)
+    const story = this.requireActiveStory(storyId)
+    if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能声明驻留状态')
+    const cards = this.storyCards(story)
+    if (typeof characterId !== 'string' || !cards.has(characterId)) throw new Error('人物不在本故事角色卡中')
+    if (!this.castOf(story).includes(characterId)) throw new Error('人物不在本故事当前角色中')
+    const ledger = readLedger(dir)
+    const sourceSeq = Number.isInteger(input.sourceSeq) ? input.sourceSeq : Math.max(1, ledger.lastSeq ?? 0)
+    const evidence = (Array.isArray(input.evidence) ? input.evidence : []).map(item => (
+      item && typeof item === 'object' && item.sourceSeq === undefined
+        ? { ...item, sourceSeq }
+        : item
+    ))
+    const current = residencyStateOf(story)
+    const result = transitionResidency(current, {
+      characterId,
+      to: input.to,
+      evidence,
+      sourceSeq,
+      declaredBy: input.declaredBy ?? 'author',
+      reason: input.reason ?? '',
+      expectedRevision: input.expectedRevision ?? null,
+      generation: input.generation ?? story.generation ?? null,
+      cutoffSeq: input.cutoffSeq ?? story.cutoffSeq ?? null,
+    })
+    if (!result.ok) {
+      const error = new Error(result.reason)
+      error.code = result.code
+      throw error
+    }
+    this.writeStoryMeta(storyId, { stage2: { ...(story.stage2 ?? {}), residency: result.state } })
+    return {
+      ...this.getStory(storyId),
+      residency: result.record,
+      transition: result.transition,
+      changed: true,
+    }
+  }
+
+  /** 只读查看证据化人物状态档案与锚点；不生成小卡。 */
+  characterStateView(storyId) {
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    const state = loadCharacterState(this.storyDir(storyId))
+    const anchors = {}
+    if (state?.characters) {
+      for (const [id, character] of Object.entries(state.characters)) {
+        anchors[id] = buildAnchor(character, {
+          stateRevision: state.revision ?? 0,
+          asOfSeq: character.lastSeq ?? 0,
+          scope: 'detached',
+        })
+      }
+    }
+    return { enabled: Boolean(stage2Of(story)), state, anchors }
+  }
+
+  /**
+   * 写入证据化人物状态条目（作者/前台/后台整理都可显式调用）。
+   * 只更新被指定的角色；不更新世界事实、不写小卡、不触发自动行动。
+   * 所有条目必须带非空 evidence；source 默认 author，调用方不得把模型猜测写成无证据状态。
+   */
+  async recordCharacterState(storyId, characterId, input = {}) {
+    return this.withStoryWrite(storyId, () => this.applyCharacterState(storyId, characterId, input))
+  }
+
+  applyCharacterState(storyId, characterId, input = {}) {
+    const dir = this.storyDir(storyId)
+    const story = this.requireActiveStory(storyId)
+    if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能写人物状态档案')
+    const cards = this.storyCards(story)
+    const id = String(characterId ?? '')
+    const card = cards.get(id)
+    if (!card) throw new Error(`人物不在本故事角色卡中：${id}`)
+    if (!this.castOf(story).includes(id)) throw new Error(`人物不在本故事当前角色中：${id}`)
+    const entries = Array.isArray(input.entries) ? input.entries : (input.entry ? [input.entry] : [])
+    if (entries.length === 0) throw new Error('recordCharacterState 需要 entries')
+    let state = loadCharacterState(dir)
+    if (!state) {
+      state = emptyCharacterState({
+        storyId,
+        branchId: story.branchId ?? storyId,
+        generation: Number.isInteger(story.generation) ? story.generation : 0,
+      })
+    }
+    const expectedRevision = Number.isInteger(input.expectedRevision) ? input.expectedRevision : state.revision
+    if (state.revision !== expectedRevision) {
+      const error = new Error(`人物状态档案 revision 冲突：expected ${expectedRevision}, actual ${state.revision}`)
+      error.code = 'E_REVISION_CONFLICT'
+      throw error
+    }
+    if (!state.characters?.[id]) state = ensureCharacter(state, { cardId: id, name: card.name ?? id, cardRaw: card.raw ?? card.text ?? '' })
+    let next = state
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') throw new Error('状态条目必须是对象')
+      next = addEntry(next, id, {
+        ...item,
+        source: item.source ?? input.source ?? 'author',
+        evidence: item.evidence ?? input.evidence,
+      }, {
+        ...(Array.isArray(item.allowedEvidence) || Array.isArray(input.allowedEvidence)
+          ? { allowedEvidence: item.allowedEvidence ?? input.allowedEvidence }
+          : {}),
+        ...(Number.isFinite(input.now) ? { now: input.now } : {}),
+      })
+    }
+    next = saveCharacterState(dir, next, { expectedRevision })
+    return { state: next, character: next.characters[id], revision: next.revision, changed: true }
+  }
+
+  /**
+   * Stage 2 持久维护队列的服务级入口。
+   *
+   * 当前只提供人工/前台显式入队、领取、租约完成/失败、取消与恢复；不启动后台
+   * 自主行动 worker，不按轮数/事件相关性/活跃度自动入队。队列任务只能做整理类维护，
+   * 自主行动类 type 会被 jobs 模块拒绝。
+   */
+  jobsView(storyId) {
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能查看后台队列')
+    const store = loadJobStore(this.storyDir(storyId))
+    return { enabled: true, store, diagnostics: jobDiagnostics(store) }
+  }
+
+  async enqueueBackgroundJob(storyId, input = {}) {
+    return this.withStoryWrite(storyId, () => {
+      const story = this.requireActiveStory(storyId)
+      if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能入队后台任务')
+      // N3：任何针对作者控制角色的维护/生成任务都不得替作者角色产出行动或内心。
+      const payload = input.payload && typeof input.payload === 'object' ? input.payload : {}
+      const targetIds = [...new Set([
+        payload.characterId, payload.targetCharacterId, payload.targetId,
+        ...(Array.isArray(payload.characterIds) ? payload.characterIds : []),
+      ].filter(id => typeof id === 'string' && id !== ''))]
+      if (targetIds.length > 0) {
+        const cards = this.storyCards(story)
+        for (const id of targetIds) {
+          if (isAuthorControlledCharacter(story, cards.get(id))) {
+            throw new Error('作者控制角色不能进入后台维护任务，更不得由后台代写行动或内心')
+          }
+        }
+      }
+      const dir = this.storyDir(storyId)
+      const store = loadJobStore(dir)
+      const generation = Number.isInteger(input.generation) ? input.generation : (Number.isInteger(story.generation) ? story.generation : 0)
+      const result = enqueueJob(store, {
+        type: input.type,
+        idempotencyKey: input.idempotencyKey,
+        payload: input.payload ?? null,
+        generation,
+        cutoffSeq: input.cutoffSeq ?? null,
+        maxAttempts: input.maxAttempts,
+        timeoutMs: input.timeoutMs,
+        priority: input.priority,
+        now: input.now,
+        jobId: input.jobId,
+      })
+      if (result.created) saveJobStore(dir, result.store, { expectedRevision: store.revision, now: input.now })
+      return { job: result.job, created: result.created, revision: result.store.revision }
+    })
+  }
+
+  /** 领取并写入 running/租约；调用方随后必须 complete/fail/heartbeat，进程崩溃后由恢复入口回收。 */
+  async claimBackgroundJobs(storyId, { workerId, limit = 1, leaseMs, now, generation, types = null } = {}) {
+    return this.withStoryWrite(storyId, () => {
+      const story = this.requireActiveStory(storyId)
+      if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能领取后台任务')
+      const dir = this.storyDir(storyId)
+      const store = loadJobStore(dir)
+      const result = claimJobs(store, {
+        workerId,
+        limit,
+        leaseMs,
+        now,
+        types,
+        generation: Number.isInteger(generation) ? generation : (Number.isInteger(store.generation) ? store.generation : undefined),
+      })
+      if ((result.jobs?.length ?? 0) > 0) saveJobStore(dir, result.store, { expectedRevision: store.revision, now })
+      return { jobs: result.jobs ?? [], revision: result.store.revision }
+    })
+  }
+
+  async heartbeatBackgroundJob(storyId, input = {}) {
+    return this.completeBackgroundAction(storyId, 'heartbeat', input)
+  }
+
+  async completeBackgroundJob(storyId, input = {}) {
+    return this.completeBackgroundAction(storyId, 'complete', input)
+  }
+
+  async failBackgroundJob(storyId, input = {}) {
+    return this.completeBackgroundAction(storyId, 'fail', input)
+  }
+
+  async completeBackgroundAction(storyId, action, input = {}) {
+    return this.withStoryWrite(storyId, () => {
+      const story = this.requireActiveStory(storyId)
+      if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能更新后台任务')
+      const dir = this.storyDir(storyId)
+      const store = loadJobStore(dir)
+      const at = input.now
+      const result = action === 'heartbeat'
+        ? heartbeatJob(store, { jobId: input.jobId, workerId: input.workerId, leaseToken: input.leaseToken, now: at, leaseMs: input.leaseMs })
+        : action === 'complete'
+          ? completeJob(store, { jobId: input.jobId, workerId: input.workerId, leaseToken: input.leaseToken, result: input.result ?? null, now: at })
+          : failJob(store, { jobId: input.jobId, workerId: input.workerId, leaseToken: input.leaseToken, error: input.error, retryable: input.retryable, now: at })
+      if (result.applied) saveJobStore(dir, result.store, { expectedRevision: store.revision, now: at })
+      return { applied: result.applied, job: result.job ?? null, error: result.error ?? null, revision: result.store.revision }
+    })
+  }
+
+  async cancelBackgroundJob(storyId, input = {}) {
+    return this.withStoryWrite(storyId, () => {
+      const story = this.requireActiveStory(storyId)
+      if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能取消后台任务')
+      const dir = this.storyDir(storyId)
+      const store = loadJobStore(dir)
+      const result = cancelJob(store, { jobId: input.jobId, reason: input.reason, now: input.now })
+      if (result.applied) saveJobStore(dir, result.store, { expectedRevision: store.revision, now: input.now })
+      return { applied: result.applied, job: result.job ?? null, error: result.error ?? null, revision: result.store.revision }
+    })
+  }
+
+  async recoverBackgroundJobs(storyId, input = {}) {
+    return this.withStoryWrite(storyId, () => {
+      const story = this.requireActiveStory(storyId)
+      if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能回收后台任务')
+      const dir = this.storyDir(storyId)
+      const store = loadJobStore(dir)
+      const result = recoverExpiredLeases(store, { now: input.now })
+      const changed = (result.recovered?.length ?? 0) > 0
+      if (changed) saveJobStore(dir, result.store, { expectedRevision: store.revision, now: input.now })
+      return { recovered: result.recovered ?? [], requeued: result.requeued ?? [], dead: result.dead ?? [], superseded: result.superseded ?? [], revision: result.store.revision }
+    })
+  }
+
+  /**
+   * 最小后台执行器：默认不启动，不扫描人物、不做自主行动。
+   * 只有显式调用 startBackgroundWorker({handlers}) 后，才按 handler 白名单消费已入队维护任务。
+   */
+  startBackgroundWorker({ handlers, intervalMs = 2000, workerId, storyIds = null, leaseMs } = {}) {
+    if (this.backgroundWorker) return { started: false, reason: 'already-started', workerId: this.backgroundWorker.workerId }
+    if (!handlers || typeof handlers !== 'object' || Array.isArray(handlers)) {
+      throw new Error('后台执行器必须显式提供 handlers（type→async 函数），不会自动推断')
+    }
+    const types = Object.keys(handlers).filter(type => typeof handlers[type] === 'function')
+    if (types.length === 0) throw new Error('后台执行器没有可执行 handler')
+    if (typeof intervalMs !== 'number' || !Number.isFinite(intervalMs) || intervalMs < 50) {
+      throw new Error('后台执行器 intervalMs 非法')
+    }
+    const worker = {
+      workerId: workerId || `stage2-worker-${process.pid}-${randomUUID().slice(0, 8)}`,
+      handlers: { ...handlers },
+      storyIds: Array.isArray(storyIds) ? storyIds.map(String) : null,
+      leaseMs,
+      timer: null,
+      running: false,
+      stopped: false,
+    }
+    const tick = () => {
+      if (worker.stopped || worker.running) return
+      worker.running = true
+      this.runBackgroundWorkerOnce({ handlers: worker.handlers, workerId: worker.workerId, storyIds: worker.storyIds, leaseMs: worker.leaseMs })
+        .catch(error => { worker.lastError = String(error?.message ?? error) })
+        .finally(() => { worker.running = false })
+    }
+    worker.timer = setInterval(tick, intervalMs)
+    worker.timer.unref?.()
+    this.backgroundWorker = worker
+    tick()
+    return { started: true, workerId: worker.workerId, types, intervalMs }
+  }
+
+  stopBackgroundWorker() {
+    const worker = this.backgroundWorker
+    if (!worker) return { stopped: false }
+    worker.stopped = true
+    if (worker.timer) clearInterval(worker.timer)
+    this.backgroundWorker = null
+    return { stopped: true, workerId: worker.workerId }
+  }
+
+  async runBackgroundWorkerOnce({ handlers, workerId, storyIds = null, leaseMs, recover = true } = {}) {
+    if (!handlers || typeof handlers !== 'object') throw new Error('后台执行器缺少 handlers')
+    const types = Object.keys(handlers).filter(type => typeof handlers[type] === 'function')
+    if (types.length === 0) return { claimed: 0, completed: 0, failed: 0, outcomes: [] }
+    const ids = storyIds ?? this.listStories().map(story => story.id)
+    const outcomes = []
+    for (const storyId of ids) {
+      // 每轮先回收过期租约：崩溃 worker 留下的 running 任务在 tick 内自动回到 pending/dead。
+      if (recover) {
+        try {
+          await this.recoverBackgroundJobs(storyId)
+        } catch (error) {
+          if (error?.code !== 'E_STORY_ARCHIVED' && error?.code !== 'E_STORY_PURGING') {
+            outcomes.push({ storyId, recoveryError: String(error?.message ?? error) })
+          }
+        }
+      }
+      let claimed
+      try {
+        claimed = await this.claimBackgroundJobs(storyId, { workerId, limit: 1, types, leaseMs })
+      } catch (error) {
+        outcomes.push({ storyId, claimError: String(error?.message ?? error) })
+        continue
+      }
+      for (const job of claimed.jobs ?? []) {
+        const handler = handlers[job.type]
+        if (typeof handler !== 'function') {
+          await this.failBackgroundJob(storyId, {
+            jobId: job.id, workerId, leaseToken: job.leaseToken,
+            error: 'no-handler', retryable: false,
+          }).catch(() => {})
+          outcomes.push({ storyId, jobId: job.id, type: job.type, status: 'no-handler' })
+          continue
+        }
+
+        const controller = new AbortController()
+        let settled = false
+        let heartbeatInFlight = false
+        let leaseFailure = null
+        let heartbeatTimer = null
+        let timeoutTimer = null
+        const timeoutMs = Number.isFinite(job.timeoutMs) && job.timeoutMs > 0 ? job.timeoutMs : JOB_TIMEOUT_MS
+        const timeoutError = new Error(`后台任务 ${job.type} 超过超时上限 ${timeoutMs}ms`)
+        timeoutError.code = 'E_JOB_TIMEOUT'
+        timeoutError.retryable = true
+        const abortWith = error => {
+          if (!controller.signal.aborted) controller.abort(error)
+        }
+        const clearTimers = () => {
+          if (heartbeatTimer) clearInterval(heartbeatTimer)
+          if (timeoutTimer) clearTimeout(timeoutTimer)
+          heartbeatTimer = null
+          timeoutTimer = null
+        }
+        const remainingLease = Number.isFinite(job.leaseExpiresAt) ? Math.max(0, job.leaseExpiresAt - Date.now()) : JOB_TIMEOUT_MS
+        const heartbeatInterval = Math.max(20, Math.min(2000, Math.floor(remainingLease / 3) || 20))
+        // 续租与取消感知：长 handler 不会因租约到期被别的 worker 抢占；取消/丢失租约会 abort。
+        heartbeatTimer = setInterval(() => {
+          if (settled || heartbeatInFlight) return
+          heartbeatInFlight = true
+          this.heartbeatBackgroundJob(storyId, {
+            jobId: job.id, workerId, leaseToken: job.leaseToken, leaseMs,
+          }).then(result => {
+            if (settled) return
+            if (result.applied) return
+            const code = result.error === 'cancelled'
+              ? 'E_JOB_CANCELLED'
+              : result.error === 'deadline-exceeded' ? 'E_JOB_TIMEOUT' : 'E_JOB_LEASE_LOST'
+            const error = new Error(`后台任务租约已失效：${result.error ?? 'unknown'}`)
+            error.code = code
+            error.retryable = code === 'E_JOB_TIMEOUT'
+            leaseFailure = error
+            abortWith(error)
+          }).catch(error => {
+            if (settled) return
+            const errorObject = error instanceof Error ? error : new Error(String(error))
+            // 归档/清理生命周期会直接取消任务并拒绝续租；worker 应把它记录为取消，不再尝试失败的 fail 写入。
+            if (errorObject.code === 'E_STORY_ARCHIVED' || errorObject.code === 'E_STORY_PURGING') {
+              const cancelled = new Error('故事已归档或清理，后台任务取消')
+              cancelled.code = 'E_JOB_CANCELLED'
+              cancelled.retryable = false
+              leaseFailure = cancelled
+              abortWith(cancelled)
+              return
+            }
+            if (!errorObject.code) errorObject.code = 'E_JOB_LEASE_LOST'
+            errorObject.retryable = errorObject.code === 'E_JOB_TIMEOUT'
+            leaseFailure = errorObject
+            abortWith(errorObject)
+          }).finally(() => { heartbeatInFlight = false })
+        }, heartbeatInterval)
+        heartbeatTimer.unref?.()
+
+        const abortPromise = new Promise(resolve => {
+          const onAbort = () => resolve({ kind: 'aborted', error: controller.signal.reason })
+          if (controller.signal.aborted) onAbort()
+          else controller.signal.addEventListener('abort', onAbort, { once: true })
+        })
+        timeoutTimer = setTimeout(() => {
+          if (!settled) abortWith(timeoutError)
+        }, timeoutMs)
+        timeoutTimer.unref?.()
+        const handlerPromise = Promise.resolve()
+          .then(() => handler({ ...job, signal: controller.signal }, { service: this, storyId, workerId }))
+          .then(value => ({ kind: 'done', value }), error => ({ kind: 'error', error }))
+
+        let result
+        try {
+          result = await Promise.race([handlerPromise, abortPromise])
+        } finally {
+          settled = true
+          clearTimers()
+        }
+
+        if (result.kind === 'done') {
+          try {
+            const completed = await this.completeBackgroundJob(storyId, {
+              jobId: job.id, workerId, leaseToken: job.leaseToken, result: result.value ?? null,
+            })
+            outcomes.push({
+              storyId, jobId: job.id, type: job.type,
+              status: completed.applied ? 'completed' : 'complete-rejected',
+              ...(completed.error ? { error: completed.error } : {}),
+            })
+          } catch (error) {
+            outcomes.push({ storyId, jobId: job.id, type: job.type, status: 'complete-rejected', error: String(error?.message ?? error) })
+          }
+          continue
+        }
+
+        const error = result.error instanceof Error ? result.error : new Error(String(result.error ?? '后台任务被中止'))
+        const code = typeof error.code === 'string' ? error.code : null
+        if (code === 'E_JOB_CANCELLED' || code === 'E_JOB_LEASE_LOST') {
+          outcomes.push({ storyId, jobId: job.id, type: job.type, status: 'aborted', reason: code })
+          continue
+        }
+        const retryable = error.retryable !== false
+        try {
+          const failed = await this.failBackgroundJob(storyId, {
+            jobId: job.id, workerId, leaseToken: job.leaseToken,
+            error: { message: error.message, code }, retryable,
+          })
+          outcomes.push({
+            storyId, jobId: job.id, type: job.type,
+            status: failed.applied ? 'failed' : 'fail-rejected',
+            error: error.message,
+            ...(failed.error ? { rejectReason: failed.error } : {}),
+          })
+        } catch (failError) {
+          outcomes.push({ storyId, jobId: job.id, type: job.type, status: 'fail-rejected', error: error.message, failError: String(failError?.message ?? failError) })
+        }
+      }
+    }
+    const completed = outcomes.filter(item => item.status === 'completed').length
+    const failed = outcomes.filter(item => item.status === 'failed' || item.status === 'no-handler').length
+    return { claimed: outcomes.filter(item => item.jobId).length, completed, failed, outcomes }
+  }
+
+  /**
+   * B3 远程通讯渠道：渠道、消息、逐人回执是通讯证据，不是世界事实。
+   * 所有写入都要求 Stage 2 启用（显式关闭的低层旧契约路径不提供）、人物属于本故事，并绑定到已入账的 turn 事件。
+   */
+  channelsView(storyId) {
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    const state = loadChannels(this.storyDir(storyId)) ?? emptyChannelsState({
+      storyId, branchId: story.branchId ?? null, generation: story.generation ?? 0,
+    })
+    return { state, briefs: channelBriefs(state) }
+  }
+
+  async createChannel(storyId, input = {}) {
+    return this.withStoryWrite(storyId, () => this.writeChannel(storyId, input))
+  }
+
+  writeChannel(storyId, input = {}) {
+    const dir = this.storyDir(storyId)
+    const story = this.requireActiveStory(storyId)
+    if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能登记通讯渠道')
+    const cards = this.storyCards(story)
+    const liveIds = new Set(this.castOf(story))
+    const participants = (Array.isArray(input.participants) ? input.participants : []).map(String)
+    for (const id of participants) {
+      if (!cards.has(id)) throw new Error(`渠道参与者不在本故事角色卡中：${id}`)
+      if (!liveIds.has(id)) throw new Error(`渠道参与者不在本故事当前角色中：${id}`)
+    }
+    let state = loadChannels(dir) ?? emptyChannelsState({ storyId, branchId: story.branchId ?? null, generation: story.generation ?? 0 })
+    const result = addChannel(state, { ...input, participants })
+    state = saveChannels(dir, result.state, { expectedRevision: state.revision })
+    return { channel: result.channel, revision: state.revision, changed: true }
+  }
+
+  async recordChannelMessage(storyId, input = {}) {
+    return this.withStoryWrite(storyId, () => this.writeChannelMessage(storyId, input))
+  }
+
+  writeChannelMessage(storyId, input = {}) {
+    const dir = this.storyDir(storyId)
+    const story = this.requireActiveStory(storyId)
+    if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能登记通讯消息')
+    const cards = this.storyCards(story)
+    const liveIds = new Set(this.castOf(story))
+    const eventId = String(input.eventId ?? '')
+    const ledger = readLedger(dir)
+    const event = activeEvents(ledger.events).find(item => item.id === eventId && item.kind === 'turn')
+    if (!event) throw new Error('通讯消息必须绑定到已入账的 turn 事件')
+    const speakerId = String(input.speakerId ?? '')
+    const recipientIds = (Array.isArray(input.recipientIds) ? input.recipientIds : []).map(String)
+    if (!cards.has(speakerId)) throw new Error(`发送者不在本故事角色卡中：${speakerId}`)
+    if (!liveIds.has(speakerId)) throw new Error(`发送者不在本故事当前角色中：${speakerId}`)
+    for (const id of recipientIds) {
+      if (!cards.has(id)) throw new Error(`接收者不在本故事角色卡中：${id}`)
+      if (!liveIds.has(id)) throw new Error(`接收者不在本故事当前角色中：${id}`)
+    }
+    let state = loadChannels(dir) ?? emptyChannelsState({ storyId, branchId: story.branchId ?? null, generation: story.generation ?? 0 })
+    const result = addChannelMessage(state, {
+      ...input, eventId, speakerId, recipientIds,
+      seq: Number.isInteger(input.seq) ? input.seq : (Number.isInteger(event.seq) ? event.seq : null),
+      atSeq: Number.isInteger(input.atSeq) ? input.atSeq : (Number.isInteger(event.seq) ? event.seq : null),
+      content: String(input.content ?? event.summary ?? ''),
+    })
+    state = saveChannels(dir, result.state, { expectedRevision: state.revision })
+    return { channel: result.channel, message: result.message, revision: state.revision, changed: true }
+  }
+
+  async setChannelReceipt(storyId, input = {}) {
+    return this.withStoryWrite(storyId, () => this.writeChannelReceipt(storyId, input))
+  }
+
+  writeChannelReceipt(storyId, input = {}) {
+    const dir = this.storyDir(storyId)
+    const story = this.requireActiveStory(storyId)
+    if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能更新通讯回执')
+    let state = loadChannels(dir)
+    if (!state) throw new Error('尚未登记任何通讯渠道')
+    const result = setChannelReceipt(state, input)
+    state = saveChannels(dir, result.state, { expectedRevision: state.revision })
+    return { channel: result.channel, message: result.message, revision: state.revision, changed: true }
+  }
+
+  async closeChannel(storyId, channelId) {
+    return this.withStoryWrite(storyId, () => {
+      const dir = this.storyDir(storyId)
+      const story = this.requireActiveStory(storyId)
+      if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能关闭通讯渠道')
+      let state = loadChannels(dir)
+      if (!state) throw new Error('尚未登记任何通讯渠道')
+      const result = closeChannel(state, channelId)
+      state = saveChannels(dir, result.state, { expectedRevision: state.revision })
+      return { channel: result.channel, revision: state.revision, changed: true }
+    })
+  }
+
+  /**
+   * 前台隔离角色考量：生成一次性 CharacterView 与 consideration packet，调用宿主模型，
+   * 返回未提交的候选；不写世界线、不写人物状态、不写 ledger、不共享全局隐藏信息。
+   *
+   * 只读调用；只有前台正文/作者后续通过合法渠道声明，才能把候选变成实际联系/行动。
+   */
+  async considerCharacter(storyId, input = {}) {
+    const bundle = this.getStory(storyId)
+    if (!bundle) throw new Error('故事不存在')
+    const story = bundle.story
+    if (!stage2Of(story)) throw new Error('该故事已显式关闭 Stage 2，不能执行 character_consider')
+    const requestedId = typeof input.characterId === 'string' ? input.characterId.trim() : ''
+    if (!requestedId) throw new Error('character_consider 需要 characterId')
+    const cards = this.storyCards(story)
+    let characterId = requestedId
+    let card = cards.get(characterId)
+    if (!card && characterId.length >= 8) {
+      // 模型偶尔会抄错/截断长角色 id：只有唯一前缀匹配才解析为完整 id；
+      // 多个候选或无法匹配时仍拒绝，并在错误里给出可用的完整 characterId。
+      const matches = [...cards.keys()].filter(id => id.startsWith(characterId))
+      if (matches.length === 1) {
+        characterId = matches[0]
+        card = cards.get(characterId)
+      }
+    }
+    if (!card) {
+      const available = [...cards.entries()].slice(0, 12)
+        .map(([id, item]) => `${id}${item?.name ? `（${item.name}）` : ''}`).join('、')
+      throw new Error(`人物不在本故事角色卡中：${requestedId}。请使用角色卡中的完整 characterId${available ? `；可选：${available}` : ''}。`)
+    }
+    const liveCast = this.castOf(story)
+    if (!liveCast.includes(characterId)) throw new Error(`人物不在本故事当前角色中：${characterId}`)
+    if (isAuthorControlledCharacter(story, card)) {
+      const error = new Error('作者控制角色不能由 character_consider 代写自主行动或内心')
+      error.code = 'author-control'
+      throw error
+    }
+
+    const dir = this.storyDir(storyId)
+    const ledger = readLedger(dir)
+    const fallbackChannels = story.stage2 && typeof story.stage2.contactChannels === 'object' && story.stage2.contactChannels !== null
+      ? story.stage2.contactChannels
+      : {}
+    const fallbackFor = id => (Array.isArray(fallbackChannels[id]) ? fallbackChannels[id] : [])
+
+    let state = loadCharacterState(dir)
+    if (!state) {
+      state = emptyCharacterState({
+        storyId,
+        branchId: story.branchId ?? storyId,
+        generation: Number.isInteger(story.generation) ? story.generation : 0,
+      })
+    }
+    // 缺失时才物化；已有档案（含有效人格核/状态证据）不覆盖、不回写。
+    // 仅物化当前在场集合，退休快照角色仍保留历史档案但不进入本次考量。
+    for (const id of liveCast) {
+      const item = cards.get(id)
+      if (!item || state.characters?.[id]) continue
+      const fallback = fallbackFor(id)
+      state = ensureCharacter(state, {
+        cardId: id,
+        name: item.name ?? id,
+        cardRaw: item.raw ?? item.text ?? '',
+        ...(fallback.length ? { contactChannels: fallback } : {}),
+      })
+    }
+    const character = state.characters?.[characterId]
+    if (!character) throw new Error('人物状态档案无法物化')
+    const residencyState = residencyStateOf(story)
+    const presence = bundle.scene?.presence ?? null
+    const resolved = residencyFor({ characterId, characterName: card.name ?? characterId, presence, state: residencyState })
+    const allEvidenceRefs = considerationEvidenceRefs(character)
+    // 用与记忆帧相同的派生知识视图裁决受限事实；knowledgeView 只在派生缓存过期时
+    // 重建 knowledge.json，不写世界线、人物状态或账本。
+    const knowledge = this.knowledgeView(storyId)
+    const cast = this.castOf(story).map(id => ({ id, name: cards.get(id)?.name ?? id }))
+    const evidence = considerationEvidenceRows({
+      events: ledger.events,
+      targetId: characterId,
+      stateEvidenceRefs: allEvidenceRefs,
+      knowledge,
+      cast,
+    })
+    const view = buildCharacterView({
+      state,
+      characterId,
+      events: evidence.rows,
+      publicEventIds: evidence.publicEventIds,
+      knownEventIds: evidence.knownEventIds,
+    })
+    const anchorScope = resolved.effective === RESIDENCY.PRESENT
+      ? 'present'
+      : resolved.effective === RESIDENCY.ACTIVE_OFFSTAGE
+        ? 'active-offstage'
+        : resolved.effective === RESIDENCY.LONG_TERM_ABSENT
+          ? 'detached'
+          : 'temporary'
+    const anchor = buildAnchor(character, {
+      stateRevision: state.revision ?? 0,
+      asOfSeq: character.lastSeq ?? 0,
+      scope: anchorScope,
+    })
+
+    // 可用渠道与联系人来自已存在的逐人物状态/显式 stage2 配置，不因关系标签生成。
+    const targetChannels = considerationChannels(
+      (Array.isArray(character.contactChannels) && character.contactChannels.length
+        ? character.contactChannels
+        : fallbackFor(characterId)),
+    )
+    const channelMap = new Map(targetChannels.map(channel => [channel.id, channel]))
+    // 联系人只来自当前在场的显式渠道登记：不枚举退休快照，不把所有在场者
+    // 默认当作已知联系人，也不因关系标签虚构渠道。
+    const contacts = []
+    for (const id of liveCast) {
+      if (id === characterId) continue
+      const item = cards.get(id)
+      if (!item) continue
+      const other = state.characters?.[id]
+      const rawChannels = other && Array.isArray(other.contactChannels) && other.contactChannels.length
+        ? other.contactChannels
+        : fallbackFor(id)
+      const channels = considerationChannels(rawChannels)
+      if (channels.length === 0) continue
+      for (const channel of channels) if (!channelMap.has(channel.id)) channelMap.set(channel.id, channel)
+      contacts.push({
+        characterId: id,
+        name: item.name ?? other?.name ?? id,
+        channels: channels.map(channel => channel.id),
+      })
+    }
+    const channelOptions = [...channelMap.values()]
+    const scenePublic = {
+      time: bundle.scene?.time ?? '',
+      location: bundle.scene?.location ?? '',
+      light: bundle.scene?.light ?? '',
+      sound: bundle.scene?.sound ?? '',
+      present: bundle.scene?.present ?? [],
+    }
+    const requestId = typeof input.requestId === 'string' && input.requestId.trim()
+      ? input.requestId.trim()
+      : `consider-${characterId}-${ledger.lastSeq ?? 0}`
+    const packet = buildConsiderationPacket({
+      requestId,
+      character: {
+        id: characterId,
+        name: card.name ?? character.name ?? characterId,
+        persona: card.raw ?? card.text ?? character.persona?.text ?? '',
+      },
+      characterView: {
+        characterId,
+        name: card.name ?? character.name ?? characterId,
+        // 消费一次性 CharacterView 的本人状态投影，而不是原始 character.dynamic。
+        state: view.state,
+        text: view.text,
+        allowedEvidenceRefs: view.allowedEvidenceRefs,
+        privateKnowledge: view.privateKnowledge,
+        evidence: evidence.rows,
+      },
+      anchor,
+      publicContext: {
+        storyTitle: story.title ?? '',
+        scene: scenePublic,
+      },
+      scene: scenePublic,
+      availableEvidence: evidence.rows,
+      contacts,
+      channelOptions,
+      nowSeq: ledger.lastSeq ?? 0,
+      ...(Number.isFinite(Number(input.budget ?? input.maxChars)) && Number(input.budget ?? input.maxChars) > 0
+        ? { budget: Number(input.budget ?? input.maxChars) }
+        : {}),
+    })
+    const modelRequest = buildConsiderationRequest(packet)
+    const system = modelRequest.messages.find(item => item.role === 'system')?.content ?? ''
+    const user = modelRequest.messages.find(item => item.role === 'user')?.content ?? ''
+    const config = semanticConfig({ ...this.semanticConfigFor(story), ...(input.config ?? {}) })
+    let signal = input.signal ?? this.semanticShutdown.signal
+    if (input.signal && typeof AbortSignal.any === 'function') {
+      signal = AbortSignal.any([this.semanticShutdown.signal, input.signal])
+    }
+    const call = this.considerationCall
+      ? modelRequestForCall => this.considerationCall(modelRequestForCall, config, { storyId, characterId })
+      : modelRequestForCall => this.defaultSemanticCall(modelRequestForCall, config, { storyId, purpose: 'character-consider' })
+    let result
+    try {
+      result = await call({ system, user, maxTokens: config.maxTokens, signal })
+    } catch (error) {
+      return {
+        ok: false, considered: false, errorCode: 'model-call-failed',
+        error: String(error?.message ?? error), characterId,
+        residency: resolved.effective, requestId: packet.requestId,
+        fingerprint: packet.meta?.fingerprint ?? null,
+      }
+    }
+    if (!result || result.ok !== true) {
+      return {
+        ok: false, considered: false, errorCode: 'model-call-failed',
+        error: String(result?.error ?? '模型未返回可用结果'), characterId,
+        residency: resolved.effective, requestId: packet.requestId,
+        fingerprint: packet.meta?.fingerprint ?? null,
+        model: result ? {
+          provider: result.provider ?? null, model: result.model ?? null,
+          finish: result.finish ?? null, usage: result.usage ?? null,
+          aborted: Boolean(result.aborted), durationMs: result.durationMs ?? null,
+        } : null,
+      }
+    }
+    let parsed
+    try {
+      parsed = extractJsonObject(result.text)
+    } catch (error) {
+      return {
+        ok: false, considered: false, errorCode: 'invalid-json',
+        error: String(error?.message ?? error), characterId,
+        residency: resolved.effective, requestId: packet.requestId,
+        fingerprint: packet.meta?.fingerprint ?? null,
+        model: {
+          provider: result.provider ?? null, model: result.model ?? null,
+          finish: result.finish ?? null, usage: result.usage ?? null,
+          aborted: Boolean(result.aborted), durationMs: result.durationMs ?? null,
+        },
+      }
+    }
+    const validation = validateConsiderationResult(packet, parsed)
+    const modelMeta = {
+      provider: result.provider ?? null, model: result.model ?? null,
+      finish: result.finish ?? null, usage: result.usage ?? null,
+      aborted: Boolean(result.aborted), durationMs: result.durationMs ?? null,
+    }
+    if (!validation.ok) {
+      return {
+        ok: false, considered: false, errorCode: 'invalid-candidate',
+        errors: validation.errors, characterId, residency: resolved.effective,
+        requestId: packet.requestId, fingerprint: packet.meta?.fingerprint ?? null,
+        model: modelMeta,
+      }
+    }
+    return {
+      ok: true,
+      considered: true,
+      characterId,
+      name: card.name ?? character.name ?? characterId,
+      residency: resolved.effective,
+      candidate: validation.candidate,
+      consideredAction: validation.candidate.decision !== 'none',
+      requestId: packet.requestId,
+      fingerprint: packet.meta?.fingerprint ?? null,
+      diagnostics: packet.meta?.diagnostics ?? null,
+      model: modelMeta,
+    }
+  }
+
   async updateMode(storyId, modeId) {
     return this.withStoryWrite(storyId, () => this.withBindingWrite(() => this.writeMode(storyId, modeId)))
   }
 
   async writeMode(storyId, modeId) {
     const dir = this.storyDir(storyId)
-    const story = readJson(join(dir, 'story.json'), null)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const valid = this.rulePack?.modeList?.some(item => item.id === modeId)
     if (!valid) throw new Error(`未知模式：${modeId}`)
     if (story.mode === modeId) {
@@ -1791,8 +3039,7 @@ export class RoleplayLabService extends Service {
   }
 
   async writeAuthorControl(storyId, aliases) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const list = Array.isArray(aliases)
       ? [...new Set(aliases.map(String).map(alias => alias.trim()).filter(Boolean))].slice(0, 20)
       : []
@@ -1807,8 +3054,7 @@ export class RoleplayLabService extends Service {
 
   async writeViewpoint(storyId, cardId) {
     const dir = this.storyDir(storyId)
-    const story = readJson(join(dir, 'story.json'), null)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const cardIds = Array.isArray(story.cardIds) && story.cardIds.length > 0
       ? story.cardIds
       : (story.cardId ? [story.cardId] : [])
@@ -1823,7 +3069,7 @@ export class RoleplayLabService extends Service {
    * 生成后检查（可程序化部分）：规则哈希漂移 + 元叙述/分析泄漏关键词。
    * 只返回警告与证据，不改写正文。
    */
-  checkText(storyId, text) {
+  checkText(storyId, text, options = {}) {
     const bundle = this.getStory(storyId)
     if (!bundle) throw new Error('故事不存在')
     const body = typeof text === 'string' ? text : ''
@@ -1863,10 +3109,18 @@ export class RoleplayLabService extends Service {
         evidence: body.slice(start, end).replace(/\s+/g, ' ').trim(),
       })
     }
+    // 语言交付告警：只做 Unicode/外文单词检测，绝不改写正文；例外由作者显式配置。
+    const language = checkDeliveryLanguage(body, {
+      allowKana: options.allowKana === true,
+      allowForeign: options.allowForeign === true,
+      exceptions: [...(Array.isArray(story.languagePolicy?.allowTerms) ? story.languagePolicy.allowTerms : []), ...(Array.isArray(options.exceptions) ? options.exceptions : [])],
+    })
+    warnings.push(...language.warnings)
     // 认知越界：引语交给确定性说话人审计；旁白只按关键词警告。只警告，不改正文。
     try {
       const cast = this.castOf(story)
-      const names = Object.fromEntries(cast.map(id => [id, this.storyCards(story).get(id)?.name ?? id]))
+      const castCards = this.storyCards(story)
+      const names = Object.fromEntries(cast.map(id => [id, castCards.get(id)?.name ?? id]))
       const boundary = knowledgeBoundaryWarnings({
         text: body,
         knowledge: this.knowledgeView(storyId),
@@ -1882,6 +3136,7 @@ export class RoleplayLabService extends Service {
     }
     return {
       warnings,
+      language: language.summary,
       ruleHash: currentRuleHash,
       storyRuleHash: story.ruleHash ?? null,
       stateVersion: story.stateVersion ?? 1,
@@ -1986,9 +3241,28 @@ export class RoleplayLabService extends Service {
     const playerCardId = mode === 'pure' ? null
       : materials?.viewpoint ? materialCardId(materials.viewpoint)
       : cardIds.includes(requestedPlayer) ? requestedPlayer : null
+    const stage2Input = input.stage2 && typeof input.stage2 === 'object' && !Array.isArray(input.stage2) ? input.stage2 : null
+    // Stage 2 是默认人物系统：调用方不再需要显式传入 enabled=true。
+    // 仅保留显式 enabled:false 作为内部/测试的旧路径开关，不再为历史故事做迁移。
+    const stage2Enabled = stage2Input === null || stage2Input.enabled !== false
+    const stage2Meta = {
+      enabled: stage2Enabled,
+      schemaVersion: 2,
+      ...(Array.isArray(stage2Input?.activeScope) ? { activeScope: [...new Set(stage2Input.activeScope.filter(id => typeof id === 'string' && validCardIds.includes(id)))] } : {}),
+      ...(stage2Input?.backgroundAssist === true ? { backgroundAssist: true } : {}),
+      ...(stage2Enabled
+        ? { residency: emptyResidencyState(), generation: 0, cutoffSeq: null }
+        : {}),
+    }
     const now = Date.now()
     const id = launch?.storyId ?? `story-${new Date(now).toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}-${randomUUID().slice(0, 6)}`
     const dir = this.storyDir(id)
+    // 已存在的目录不能当作全新故事初始化：历史账本缺失（有历史痕迹）或已有事件时
+    // 必须拒绝写入；损坏账本由 assertLedgerInitializable 以 E_LEDGER_CORRUPT 拒绝。
+    if (existsSync(dir)) {
+      const prior = assertLedgerInitializable(dir, '创建故事')
+      if (prior.events.length > 0) throw new Error('故事目录已存在历史记录，拒绝作为新故事初始化；未写入任何内容。')
+    }
     await mkdir(dir, { recursive: true })
     const story = {
       id,
@@ -2010,7 +3284,7 @@ export class RoleplayLabService extends Service {
       prologueVersion: prologue === '' ? 0 : 1,
       ...(sealed === null ? {} : { openingHash: sha256(sealed) }),
       ...(launch ? { journeyLaunch: { requestId: launch.requestId, fingerprint: launch.fingerprint, firstMessageHash: launch.firstMessageHash } } : {}),
-      // 作者控制角色/别名的显式元数据；只说明归属，不代替自然语言主体识别。
+      ...(stage2Meta === null ? {} : { stage2: stage2Meta }),      // 作者控制角色/别名的显式元数据；只说明归属，不代替自然语言主体识别。
       authorControl: {
         aliases: Array.isArray(input.authorControl?.aliases)
           ? [...new Set(input.authorControl.aliases.map(String).map(alias => alias.trim()).filter(Boolean))].slice(0, 20)
@@ -2020,8 +3294,12 @@ export class RoleplayLabService extends Service {
     await writeFile(join(dir, 'state.md'), DEFAULT_STATE, 'utf8')
     if (sealed !== null) await writeFile(join(dir, OPENING_FILE), sealed, { encoding: 'utf8', flag: 'wx' })
     if (openingWorld) await writeJsonAtomicAsync(join(dir, WORLD_FILE), openingWorld)
-    const scene = start?.worldSource === 'text' && start.city.trim() ? { ...DEFAULT_SCENE, location: start.city.trim() } : DEFAULT_SCENE
-    await writeJsonAtomicAsync(join(dir, 'scene.json'), scene)
+    // 开局分区里的「城市、时间和原作时间点」是作者给出的世界/时间资料，不是
+    // 已经确认的当前场景地点。场景记录在作者真正 PUT /scene 前保持未确认，
+    // 由首拍按规则从作者输入与场景种子确立，避免把城市名自动写成已确认场景。
+    await writeJsonAtomicAsync(join(dir, 'scene.json'), stage2Meta?.enabled
+      ? { ...DEFAULT_SCENE, presence: normalizePresence({ status: PRESENCE_STATUS.UNCONFIRMED, declared: true }, { confirmed: false, source: 'migration' }) }
+      : DEFAULT_SCENE)
     if (prologue !== '') await writeFile(join(dir, PROLOGUE_FILE), prologue, 'utf8')
     await writeJsonAtomicAsync(join(dir, 'story.json'), story)
     return this.getStory(id)
@@ -2040,14 +3318,44 @@ export class RoleplayLabService extends Service {
     throw new Error('无法确定唯一的 DSH 工作区。请先打开目标工作区，再开始旅程。')
   }
 
-  async prepareJourney({ requestId, workspaceId, ...input }) {
+  /**
+   * Stage 4：原生新会话开局。只接受当前 preset 为 roleplay-lab、尚未发送
+   * 作者/助手消息的空白宿主会话；已绑定同一故事的恢复重试除外。
+   */
+  async journeyWorkspaceForSession(sessionId, { allowStoryId = null, nativeOpening = false } = {}) {
+    if (typeof sessionId !== 'string' || !SAFE_ID.test(sessionId)) throw new Error('缺少合法的会话 id。')
+    const host = await sessionRecord(this.ctx, sessionId)
+    if (host?.session?.id !== sessionId || host.session.origin === 'subagent') throw new Error('宿主会话不可验证。')
+    const events = host.events ?? host.live?.snapshotEvents?.() ?? []
+    if (currentPresetOf(host, events) !== this.presetId) throw new Error('所选会话当前不是 DSH Sekai Simulator 模式。')
+    const bound = this.getBinding(sessionId)
+    const resume = bound && allowStoryId && bound.storyId === allowStoryId
+    if (bound && !resume) throw new Error('所选会话已经绑定其他故事。')
+    if (!resume) {
+      if (events.some(event => event?.type === 'user/message' || event?.type === 'assistant/message')) {
+        throw new Error('开局编辑器只能用于尚未发送消息的新会话。')
+      }
+      if (hasOpenTurn(events) && !(nativeOpening && isBlankNativeOpeningTurn(events))) {
+        throw new Error('运行中的会话不能作为开局会话。')
+      }
+      if (this.formerBindings.has(sessionId)) throw new Error('该会话保留其他故事的历史。')
+    }
+    const workspace = this.ctx.get('workspaceRegistry')?.list?.().find(item => item.sessionIds?.includes(sessionId))
+    if (!workspace || !safeStoryId(workspace.id)) throw new Error('所选会话不属于任何可验证的 DSH 工作区。')
+    return { workspace, host, events }
+  }
+
+  async prepareJourney({ requestId, workspaceId, sessionId, ...input }) {
     if (typeof requestId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(requestId)) {
       throw new Error('开局请求身份无效。')
     }
-    const workspace = this.journeyWorkspace(workspaceId)
+    const storyId = 'story-journey-' + requestId
+    const chosenSession = typeof sessionId === 'string' && sessionId ? sessionId : null
+    const workspace = chosenSession
+      ? (await this.journeyWorkspaceForSession(chosenSession, { allowStoryId: storyId })).workspace
+      : this.journeyWorkspace(workspaceId)
     if (!input.opening || typeof input.opening !== 'object') throw new Error('缺少开局资料。')
     const text = journeyUserMessage(input.prologue, input.opening.continuation, input.opening)
-    const storyId = 'story-journey-' + requestId
     const fingerprint = sha256(JSON.stringify(input))
     await this.withStoryWrite(storyId, async () => {
       const existing = readJson(join(this.storyDir(storyId), 'story.json'), null)
@@ -2064,21 +3372,278 @@ export class RoleplayLabService extends Service {
       }
       await this.createStory(input, { storyId, requestId, fingerprint, firstMessageHash: sha256(text) })
     })
-    return this.resumeJourney(storyId, workspace.id)
+    return this.resumeJourney(storyId, workspace.id, chosenSession)
   }
 
-  async resumeJourney(storyId, workspaceId) {
-    const workspace = this.journeyWorkspace(workspaceId)
+  async resumeJourney(storyId, workspaceId, sessionId) {
+    const chosenSession = typeof sessionId === 'string' && sessionId ? sessionId : null
+    const workspace = chosenSession
+      ? (await this.journeyWorkspaceForSession(chosenSession, { allowStoryId: storyId })).workspace
+      : this.journeyWorkspace(workspaceId)
     const story = this.storyMeta(storyId)
     if (!story?.journeyLaunch) throw new Error('找不到已保存的开局请求。')
     const materials = this.storyMaterials(story)
-    const text = journeyUserMessage(this.readPrologueStrict(storyId), materials.continuation, materials)
+    const prologue = this.readPrologueStrict(storyId)
+    const text = journeyUserMessage(prologue, materials.continuation, materials)
     if (sha256(text) !== story.journeyLaunch.firstMessageHash) throw new Error('已保存的开局原文发生变化，无法安全重试。')
-    const binding = await this.ensureStorySession(storyId, { workspaceId: workspace.id })
+    const binding = await this.ensureStorySession(storyId, { workspaceId: workspace.id, sessionId: chosenSession ?? undefined })
     const owner = workspace.sessionIds.includes(binding.sessionId) ? workspace :
       this.ctx.get('workspaceRegistry')?.list?.().find(item => item.sessionIds.includes(binding.sessionId))
     if (!owner) throw new Error('已绑定的会话不属于任何可验证的 DSH 工作区。')
+    // 旧故事可能记录了宿主按字节截断的首条消息标题（含【标签】片段或截断半句）。
+    // 用已保存的开局原文识别旧自动标题，迁移为可读标题后钉住原生会话标题。
+    try {
+      const derived = deriveStoryTitle({
+        title: story.title ?? '',
+        opening: materials,
+        prologue,
+        message: text,
+      })
+      if (derived) this.pinStoryTitle(binding.sessionId, storyId, derived)
+    } catch (error) {
+      this.ctx?.logger?.warn?.('roleplay-lab: 开局标题同步失败: %s', error instanceof Error ? error.message : error)
+    }
     return { storyId, sessionId: binding.sessionId, workspaceId: owner.id, requestId: story.journeyLaunch.requestId, text, attachments: materials.attachments ?? [] }
+  }
+
+  /**
+   * Stage 4：已保存结构化开局、但原生输入框为空时，由明确的“开始推演”
+   * 按钮触发的原生首条消息。复用既有 journeyLaunch 幂等与提示词装配语义；
+   * 只把作者已保存的各分区原文合并为一条可见的首条用户消息，不创作新内容。
+   */
+  async launchBoundJourney(sessionId) {
+    if (typeof sessionId !== 'string' || !SAFE_ID.test(sessionId)) throw new Error('缺少合法的会话 id。')
+    const binding = this.getBinding(sessionId)
+    if (!binding) throw new Error('请先保存故事设定，再开始推演。')
+    const storyId = binding.storyId
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    if (story.journeyLaunch) return this.resumeJourney(storyId, (await this.journeyWorkspaceForSession(sessionId, { allowStoryId: storyId })).workspace.id, sessionId)
+    await this.withStoryWrite(storyId, async () => {
+      const current = this.requireActiveStory(storyId)
+      if (current.journeyLaunch) return
+      const { workspace } = await this.journeyWorkspaceForSession(sessionId, { allowStoryId: storyId })
+      const policy = await this.storyEditPolicy(storyId)
+      if (!policy.editable) throw new Error(policy.reason || '故事已经开始，无法再次发起开局')
+      const materials = this.storyMaterials(current)
+      const text = journeyUserMessage(this.readPrologueStrict(storyId), materials.continuation, materials)
+      if (!text.trim() && !(materials.attachments?.length)) throw new Error('故事设定中没有可发送的开局内容。')
+      const requestId = randomUUID()
+      const fingerprint = sha256(JSON.stringify({ storyId, text, openingHash: current.openingHash ?? null }))
+      this.writeStoryMeta(storyId, {
+        journeyLaunch: { requestId, fingerprint, firstMessageHash: sha256(text) },
+        updatedAt: Date.now(),
+      })
+      void workspace
+    })
+    const { workspace } = await this.journeyWorkspaceForSession(sessionId, { allowStoryId: storyId })
+    return this.resumeJourney(storyId, workspace.id, sessionId)
+  }
+
+  nativeTitleForSession(sessionId, fallbackText = '') {
+    try {
+      const live = this.ctx.get('sessions')?.get?.(sessionId)
+      const snapshot = live ? this.ctx.get('sessionTitle')?.get?.(live) : null
+      const native = typeof snapshot?.title === 'string' ? snapshot.title.trim() : ''
+      if (native && snapshot?.source?.kind !== 'fallback') return native.slice(0, 120)
+    } catch {}
+    // 宿主自动 fallback 标题按固定字节截断首条消息，容易混入【标签】或截断在
+    // 半句上；从首条原文取第一行可读子句作为故事标题。
+    return storyTitleFromText(String(fallbackText ?? ''))
+  }
+
+  async setJourneyMode(sessionId, mode) {
+    if (typeof sessionId !== 'string' || !SAFE_ID.test(sessionId)) throw new Error('缺少合法的会话 id。')
+    const allowed = (this.rulePack?.modeList ?? []).map(item => item.id)
+    if (!allowed.includes(mode)) throw new Error(`无效的 mode，允许值：${allowed.join('、')}`)
+    const binding = this.getBinding(sessionId)
+    await this.journeyWorkspaceForSession(sessionId, binding ? { allowStoryId: binding.storyId } : {})
+    this.journeyModes.set(sessionId, mode)
+    if (!binding) return { mode, storyId: null, changed: false }
+    if (!this.storyMeta(binding.storyId)) throw new Error('故事不存在')
+    const result = await this.writeMode(binding.storyId, mode)
+    return { mode, storyId: binding.storyId, changed: result.changed }
+  }
+
+  startNativeJourney(nativeSession, text = '') {
+    const sessionId = typeof nativeSession?.id === 'string' ? nativeSession.id : ''
+    if (!sessionId) return Promise.resolve(null)
+    const prior = this.pendingNativeStarts.get(sessionId)
+    if (prior) return prior
+    const task = this.startNativeJourneyTask(nativeSession, String(text ?? ''))
+      .finally(() => { if (this.pendingNativeStarts.get(sessionId) === task) this.pendingNativeStarts.delete(sessionId) })
+    this.pendingNativeStarts.set(sessionId, task)
+    return task
+  }
+
+  async startNativeJourneyTask(nativeSession, text) {
+    const sessionId = nativeSession.id
+    if (this.getBinding(sessionId)) return null
+    if (!String(text).trim()) return null
+    // 官方 Fork 的子会话带着父会话历史，不是可供「原生首条」开局的空白会话。
+    // 跳过开局创建，由发送边界按未认领分支给出可见拒绝与认领入口；不要把
+    // 它误报成“开局编辑器只能用于尚未发送消息的新会话”。
+    const host = await sessionRecord(this.ctx, sessionId)
+    if (host?.session?.isSeeded === true || (host?.inheritedEventCount ?? 0) > 0) return null
+    const { workspace } = await this.journeyWorkspaceForSession(sessionId, { nativeOpening: true })
+    if (this.getBinding(sessionId)) return null
+    const title = this.nativeTitleForSession(sessionId, text) || '未命名故事'
+    const mode = this.journeyModes.get(sessionId) === 'pure' ? 'pure' : 'formal'
+    // The native author input itself is the complete opening prompt. Keep it as
+    // the story's opening rawPrompt for saved-material compatibility, but do
+    // not set journeyLaunch: the host already carries this exact user message,
+    // and the first turn must not synthesize a second opening message.
+    const created = await this.createStory({
+      title,
+      mode,
+      opening: { rawPrompt: text, continuation: '', files: [], attachments: [], sections: {}, settings: {} },
+    })
+    const storyId = created?.story?.id
+    if (!storyId) throw new Error('未能创建故事。')
+    const binding = await this.ensureStorySession(storyId, { workspaceId: workspace.id, sessionId, nativeOpening: true })
+    if (!binding?.sessionId) throw new Error('故事已创建，但未能绑定到当前原生会话。')
+    try { this.pinStoryTitle(binding.sessionId, storyId, title) } catch (error) {
+      this.ctx?.logger?.warn?.('roleplay-lab: 原生首条标题同步失败: %s', error instanceof Error ? error.message : error)
+    }
+    return binding
+  }
+
+  // 原生新会话里的故事设定入口：无绑定时读取默认空表单；保存时按需创建故事并
+  // 绑定当前仍未发送消息的 roleplay-lab 空白会话。无任何开局内容时不创建故事，
+  // 会话保持普通对话。旧 journey/start + 首条消息装配语义保持不变。
+  async journeyDraftView(sessionId) {
+    if (typeof sessionId !== 'string' || !SAFE_ID.test(sessionId)) throw new Error('缺少合法的会话 id。')
+    const binding = this.getBinding(sessionId)
+    if (!binding) return { storyId: null, sessionId, editable: true, started: false, mode: this.journeyModes.get(sessionId) === 'pure' ? 'pure' : 'formal', title: '', prologue: '', opening: null }
+    const story = this.storyMeta(binding.storyId)
+    if (!story) throw new Error('故事不存在')
+    const policy = await this.storyEditPolicy(binding.storyId)
+    let materials = null
+    try { materials = this.storyMaterials(story) } catch { materials = null }
+    return {
+      storyId: story.id,
+      sessionId,
+      editable: policy.editable === true,
+      started: policy.editable !== true,
+      mode: story.mode === 'pure' ? 'pure' : 'formal',
+      title: story.title ?? '',
+      prologue: materials ? this.readPrologueStrict(story.id) : '',
+      opening: materials ? {
+        rawPrompt: materials.rawPrompt ?? '',
+        sections: materials.sections ?? {},
+        files: (materials.files ?? []).map(file => ({ name: file.name, kind: file.kind, source: file.source, sha256: file.sha256, role: file.role, text: file.text ?? file.normalizedText ?? '' })),
+        attachments: (materials.attachments ?? []).map(image => ({ key: image.sha256, mediaType: image.mediaType, data: image.data, name: image.name, note: image.note, section: image.section, preview: `data:${image.mediaType};base64,${image.data}` })),
+        viewpoint: materials.viewpoint ?? null,
+        settings: materials.settings ?? {},
+        continuation: materials.continuation ?? '',
+      } : null,
+    }
+  }
+
+  async saveJourneyDraft(sessionId, input = {}) {
+    if (typeof sessionId !== 'string' || !SAFE_ID.test(sessionId)) throw new Error('缺少合法的会话 id。')
+    const binding = this.getBinding(sessionId)
+    const chosen = binding ? { allowStoryId: binding.storyId } : {}
+    const { workspace } = await this.journeyWorkspaceForSession(sessionId, chosen)
+    const modes = (this.rulePack?.modeList ?? []).map(item => item.id)
+    const mode = Object.hasOwn(input, 'mode') ? input.mode : (binding ? this.storyMeta(binding.storyId)?.mode : 'formal')
+    if (!modes.includes(mode)) throw new Error(`无效的 mode，允许值：${modes.join('、')}`)
+    if (!input.opening || typeof input.opening !== 'object' || Array.isArray(input.opening)) throw new Error('缺少开局资料。')
+    const prologue = typeof input.prologue === 'string' ? input.prologue : ''
+    const explicitTitle = typeof input.title === 'string' && input.title.trim() !== '' ? normalizeStoryTitle(input.title) : ''
+    // 未显式填写标题时，新建故事从开局素材派生可读标题；已有绑定先沿用当前标题，
+    // 自动标题的刷新在写入事务内按旧素材判断。
+    const title = explicitTitle
+      || (binding
+        ? (this.storyMeta(binding.storyId)?.title ?? '未命名故事')
+        : (deriveStoryTitle({ opening: input.opening, prologue }) || '未命名故事'))
+    if (charLength(prologue) > OPENING_TEXT_LIMIT) throw new Error('前置剧情超过长度上限。')
+    if (Buffer.byteLength(JSON.stringify(input), 'utf8') > 2_000_000) throw new Error('开局内容过大，请减少图片或资料后再保存。')
+    const hasContent = Boolean((input.opening.rawPrompt ?? '').trim()) ||
+      ['background', 'opening', 'materialDirectives', 'placeTime', 'specialWorld'].some(key => String(input.opening.sections?.[key] ?? '').trim()) ||
+      (Array.isArray(input.opening.files) && input.opening.files.length > 0) ||
+      (Array.isArray(input.opening.attachments) && input.opening.attachments.length > 0)
+    if (!hasContent) {
+      if (binding) throw new Error('开局为空时不会保留故事绑定。请填写至少一项开局内容，或使用故事管理移除这个故事。')
+      return { storyId: null, sessionId, editable: true, started: false, mode, title: '', prologue: '', opening: null }
+    }
+    const materials = normalizeOpening(input.opening, mode, (name, text, kind) => {
+      if (!/\.json$/iu.test(name)) return text
+      try {
+        if (kind === 'world' || kind === 'time') {
+          const data = JSON.parse(text.replace(/^\uFEFF/u, ''))
+          if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length === 0) throw new Error('需要非空 JSON 对象')
+          return text
+        }
+        return normalizeCardDraft({ text, format: 'json' })
+      }
+      catch (error) { throw new Error('无法解析「' + name + '」：' + error.message) }
+    })
+    if (ruleRefusal(this.readRulePack().pack, mode, true)) throw new Error('生产规则或场景种子文件无法核验。请检查规则安装后再开始。')
+    if (materials.files.filter(file => file.kind === 'body' || file.kind === 'supplement')
+      .reduce((size, file) => size + file.normalizedText.length, 0) > BODY_CARD_BUDGET_CHARS) {
+      throw new Error('身体卡与补充资料超过合计 ' + BODY_CARD_BUDGET_CHARS + ' 字符上限。')
+    }
+    const cardIds = materials.files.filter(file => file.kind === 'character').map(file => materialCardId(file.sha256))
+    const cardId = cardIds[0] ?? null
+    const viewpointCardId = mode === 'pure' ? null : materials.viewpoint ? materialCardId(materials.viewpoint) : (cardIds[0] ?? null)
+    const playerCardId = mode === 'pure' ? null : materials.viewpoint ? materialCardId(materials.viewpoint) : null
+    if (!binding) {
+      const createInput = { title, mode, opening: input.opening, prologue }
+      const created = await this.createStory(createInput)
+      const bound = await this.ensureStorySession(created.story.id, { workspaceId: workspace.id, sessionId })
+      if (!bound?.sessionId) throw new Error('故事已创建，但未能绑定到当前会话。')
+      try { this.pinStoryTitle(bound.sessionId, created.story.id, title) } catch (error) {
+        this.ctx?.logger?.warn?.('roleplay-lab: 新故事标题同步失败: %s', error instanceof Error ? error.message : error)
+      }
+      return await this.journeyDraftView(bound.sessionId)
+    }
+    const storyId = binding.storyId
+    await this.withStoryWrite(storyId, async () => {
+      const story = this.storyMeta(storyId)
+      if (!story) throw new Error('故事不存在')
+      const policy = await this.storyEditPolicy(storyId)
+      if (policy.editable !== true) throw new Error('故事已经开始，不能再修改开局设定。')
+      const previousPrologue = this.readPrologueStrict(storyId)
+      let previousOpening = null
+      try { previousOpening = this.storyMaterials(story) } catch { previousOpening = null }
+      const previousAuto = previousOpening ? storyTitleFromOpening(previousOpening, { prologue: previousPrologue }) : ''
+      const placeholderTitle = !story.title || story.title === '未命名故事' || story.title === '未命名推演'
+      // 只有作者显式标题、或仍是旧自动标题时才改动故事标题；作者手动标题在编辑
+      // 开局原文时不会被覆盖。自动标题随旧素材一起刷新。
+      const nextTitle = explicitTitle
+        || ((placeholderTitle || (previousAuto !== '' && story.title === previousAuto))
+          ? (deriveStoryTitle({ opening: input.opening, prologue }) || story.title)
+          : story.title)
+      const sealed = JSON.stringify(materials)
+      const now = Date.now()
+      const next = {
+        ...story,
+        title: nextTitle,
+        mode,
+        rulePackId: this.rulePack?.id ?? story.rulePackId ?? 'missing',
+        ruleHash: sha256(this.rulesForMode(mode)),
+        ruleHashVersion: RULE_COMPOSITION_VERSION,
+        updatedAt: now,
+        openingHash: sha256(sealed),
+        prologueVersion: prologue === '' ? 0 : previousPrologue === prologue ? Math.max(1, story.prologueVersion ?? 1) : Math.max(1, (story.prologueVersion ?? 0) + 1),
+        cardId,
+        cardIds,
+        viewpointCardId,
+        playerCardId,
+      }
+      await writeFile(join(this.storyDir(storyId), OPENING_FILE), sealed, 'utf8')
+      if (prologue === '') await rm(join(this.storyDir(storyId), PROLOGUE_FILE), { force: true })
+      else await writeFile(join(this.storyDir(storyId), PROLOGUE_FILE), prologue, 'utf8')
+      await writeJsonAtomicAsync(join(this.storyDir(storyId), 'story.json'), next)
+    })
+    const savedStory = this.storyMeta(storyId)
+    if (savedStory?.title) {
+      try { this.pinStoryTitle(sessionId, storyId, savedStory.title) } catch (error) {
+        this.ctx?.logger?.warn?.('roleplay-lab: 草稿标题同步失败: %s', error instanceof Error ? error.message : error)
+      }
+    }
+    return await this.journeyDraftView(sessionId)
   }
 
   // ── 事实层（Phase 2 · M5） ────────────────────────────────────────────────
@@ -2087,17 +3652,46 @@ export class RoleplayLabService extends Service {
   // 除非作者采纳，否则不进入事实层、更不进入任何 Prompt 注入。
 
   withStoryWrite(storyId, write) {
+    // P0-3：同一异步调用链已持有该故事写锁时允许重入。snapshotStory 等公共
+    // 方法需要自带 guard/锁；若在每个已持锁入口内再次排队会永久等待自身。
+    const held = STORY_WRITE_SCOPE.getStore()
+    if (held?.has(storyId)) return Promise.resolve().then(write)
     this.pendingStoryWrites ??= new Map()
-    const pending = (this.pendingStoryWrites.get(storyId)?.catch(() => {}) ?? Promise.resolve()).then(write)
+    const previous = this.pendingStoryWrites.get(storyId)?.catch(() => {}) ?? Promise.resolve()
+    const context = held ? new Set([...held, storyId]) : new Set([storyId])
+    const pending = previous.then(() => STORY_WRITE_SCOPE.run(context, write))
     this.pendingStoryWrites.set(storyId, pending)
     return pending.finally(() => {
       if (this.pendingStoryWrites.get(storyId) === pending) this.pendingStoryWrites.delete(storyId)
     })
   }
 
+  /** 普通写入口的统一活跃校验；恢复、清理与迁移路径显式保留 raw 锁。 */
+  requireActiveStory(storyId) {
+    const story = readJson(join(this.storyDir(storyId), 'story.json'), null)
+    if (!story) throw new Error('故事不存在')
+    if (story.purgeStartedAt) {
+      const error = new Error('故事正在永久删除，写操作已拒绝。')
+      error.code = STORY_PURGING_CODE
+      throw error
+    }
+    if (story.deletedAt) {
+      const error = new Error('故事已归档，写操作已拒绝；请先恢复故事。')
+      error.code = STORY_ARCHIVED_CODE
+      throw error
+    }
+    return story
+  }
+
+  withActiveStoryWrite(storyId, write) {
+    return this.withStoryWrite(storyId, () => {
+      this.requireActiveStory(storyId)
+      return write()
+    })
+  }
+
   writeStoryMeta(storyId, patch) {
-    const current = this.storyMeta(storyId)
-    if (!current) throw new Error('故事不存在')
+    const current = this.requireActiveStory(storyId)
     // A synchronous read/merge/rename keeps this commit in the same boundary
     // as the synchronous ledger index update, even after an awaited snapshot.
     writeJsonFile(join(this.storyDir(storyId), 'story.json'), { ...current, ...patch, updatedAt: Date.now() })
@@ -2153,8 +3747,8 @@ export class RoleplayLabService extends Service {
 
   async updateInitialCasting(storyId, input) {
     return this.withStoryWrite(storyId, () => this.withBindingWrite(async () => {
+      const before = this.requireActiveStory(storyId)
       await this.requireInitialEdit(storyId)
-      const before = this.storyMeta(storyId)
       const title = typeof input.title === 'string' ? input.title.trim() : ''
       const cardIds = Array.isArray(input.cardIds) ? [...new Set(input.cardIds)] : []
       const viewpointCardId = input.viewpointCardId
@@ -2171,6 +3765,27 @@ export class RoleplayLabService extends Service {
     }))
   }
 
+  /**
+   * 生命周期边界：归档/恢复时把未终态 job 置为 cancelled，避免旧任务在故事不可写阶段
+   * 继续占用租约，或恢复后被自动重新领取。已终态与已取消任务保持不变。
+   */
+  cancelJobsForLifecycle(storyId, reason) {
+    const dir = this.storyDir(storyId)
+    const store = loadJobStore(dir)
+    let next = store
+    const cancelled = []
+    for (const job of store.jobs) {
+      if (!job || typeof job !== 'object') continue
+      const result = cancelJob(next, { jobId: job.id, reason })
+      if (result.applied) {
+        next = result.store
+        cancelled.push(job.id)
+      }
+    }
+    if (cancelled.length > 0) saveJobStore(dir, next, { expectedRevision: store.revision })
+    return cancelled
+  }
+
   async archiveStory(storyId, confirmedTitle) {
     return this.nativeForks.withWrite(() => this.withStoryWrite(storyId, () => this.withBindingWrite(async () => {
       const story = this.storyMeta(storyId)
@@ -2179,11 +3794,13 @@ export class RoleplayLabService extends Service {
       if (['unverified', 'running', 'missing'].includes(policy.state)) throw new Error(policy.reason)
       if (this.autopilot?.inflight?.has(storyId) || this.manualSemanticStories?.has(storyId)) throw new Error('记忆整理正在运行，请稍后再归档。')
       if (this.listStories().some(item => item.branchOf === storyId)) throw new Error('请先归档活跃的子分支，以保留分支的来源。')
+      // 先取消未终态任务，再封存故事；运行中的 handler 下次心跳会收到取消并中止。
+      const cancelledJobs = this.cancelJobsForLifecycle(storyId, 'story-archived')
       // Keep the on-disk marker readable by previous builds, and retain the binding for send rejection.
       this.writeStoryMeta(storyId, { deletedAt: Date.now() })
       this.archivedStories ??= new Set()
       this.archivedStories.add(storyId)
-      return { archived: true, storyId }
+      return { archived: true, storyId, cancelledJobs }
     })))
   }
 
@@ -2200,8 +3817,10 @@ export class RoleplayLabService extends Service {
       }
       const { deletedAt, ...restored } = story
       writeJsonFile(path, { ...restored, updatedAt: Date.now() })
+      // 归档前/旧版本遗留的 pending/running 任务在恢复后也不得自动复活执行。
+      const cancelledJobs = this.cancelJobsForLifecycle(storyId, 'story-restored')
       this.archivedStories?.delete(storyId)
-      return { restored: true, storyId }
+      return { restored: true, storyId, cancelledJobs }
     })))
   }
 
@@ -2355,10 +3974,15 @@ export class RoleplayLabService extends Service {
       : cardIds
   }
 
+  /** 同一装配范围内只解析一次卡集；storyCards 对无 openingHash 的故事不缓存。 */
+  castNames(story) {
+    const cards = this.storyCards(story)
+    return this.castOf(story).map(id => ({ id, name: cards.get(id)?.name ?? id }))
+  }
+
   /** 一轮正文结束：只写机械可确定的字段。 */
   recordTurn(storyId, input = {}) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const turnSeq = Number(input.turnSeq)
     if (!Number.isFinite(turnSeq) || turnSeq <= 0) throw new Error('缺少有效的 turnSeq')
     if (typeof input.assistantText !== 'string' || input.assistantText.trim() === '') {
@@ -2372,10 +3996,34 @@ export class RoleplayLabService extends Service {
     }
     const dir = this.storyDir(storyId)
     const scene = readJson(join(dir, 'scene.json'), { ...DEFAULT_SCENE })
+    // P1-2：坏账本在记录正文前 fail-closed，不把截断后的事件当作完整历史继续写入。
+    const ledgerAtStart = assertLedgerReadable(readLedger(dir), '记录正文')
     const request = this.communicationRequests?.get(String(input.sessionId))
     const native = this.evidenceSessions?.get(String(input.sessionId))?.deref()
-    const communication = bindCommunication({request:request?.storyId===storyId?request:null,events:native?.snapshotEvents()??[],input,recording:{scene,aliases:story.authorControl?.aliases??[],sceneVersion:story.sceneVersion,stateVersion:story.stateVersion,ledgerSeq:readLedger(dir).lastSeq,cards:this.castOf(story).map(id=>({id,name:this.storyCards(story).get(id)?.name,sha256:this.storyCards(story).get(id)?.sha256}))}})
+    const communicationCards = this.storyCards(story)
+    const communication = bindCommunication({request:request?.storyId===storyId?request:null,events:native?.snapshotEvents()??[],input,recording:{scene,aliases:story.authorControl?.aliases??[],sceneVersion:story.sceneVersion,stateVersion:story.stateVersion,ledgerSeq:ledgerAtStart.lastSeq,cards:this.castOf(story).map(id=>({id,name:communicationCards.get(id)?.name,sha256:communicationCards.get(id)?.sha256}))}})
     const bound = ['bound','review'].includes(communication.status) && communication.request
+    const generationRequest = bound ? communication.request : null
+    // P0-2：atState 的所有生成期身份必须来自生成请求边界，不能取完成时重读的
+    // ledger/digest/world。否则生成期间发生的渠道、人物状态或世界写入会被误记到
+    // 旧轮次，Fork 按旧切点匹配时也会拿到错误的清单摘要。
+    const ledgerSeqAtGeneration = Number.isInteger(generationRequest?.ledgerSeq)
+      ? generationRequest.ledgerSeq
+      : assertLedgerReadable(readLedger(dir), '记录正文').lastSeq
+    const generationWorldVersion = Number.isFinite(Number(generationRequest?.worldVersion))
+      ? Number(generationRequest.worldVersion)
+      : this.worldVersionOf(storyId)
+    let inheritDigest
+    const requestDigest = generationRequest?.inheritDigest
+    if (typeof requestDigest === 'string') {
+      if (!/^[0-9a-f]{64}$/u.test(requestDigest)) throw new Error('无法确认本轮内容身份，未入账：生成请求摘要格式非法')
+      inheritDigest = requestDigest
+    } else {
+      // 兼容没有内容身份字段的旧请求/合成测试；生产请求在 captureCommunicationRequest 中冻结摘要。
+      try { inheritDigest = forkInheritDigest(dir, story) } catch (error) {
+        throw new Error(`无法计算本轮内容身份，未入账：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     const event = buildTurnEvent({
       storyId,
       sessionId: input.sessionId,
@@ -2389,7 +4037,9 @@ export class RoleplayLabService extends Service {
       sceneVersion: bound ? communication.request.sceneVersion : story.sceneVersion ?? 1,
       // M9：只记录本轮装配所用世界资料版本，供旧时间条件在作者 PUT 后安全重置；
       // 不从正文提取日期，也不改变 scene/state 的证据口径。
-      worldVersion: this.worldVersionOf(storyId),
+      worldVersion: generationWorldVersion,
+      inheritDigest,
+      ledgerSeq: ledgerSeqAtGeneration,
     })
     event.evidence.communication = communication
     // M6-I-2：生成后审计只写证据/警告，不改正文、不替作者确认事实、不额外调用模型。
@@ -2399,7 +4049,7 @@ export class RoleplayLabService extends Service {
       event.evidence.speakerAudit = speakerAuditEvidence({
         text: input.assistantText,
         knowledge: this.knowledgeView(storyId),
-        cast: this.castOf(story).map(id => ({ id, name: this.storyCards(story).get(id)?.name ?? id })),
+        cast: this.castNames(story),
         present: auditScene?.present ?? [],
         aliases: story.authorControl?.aliases ?? [],
         playerCardId: story.playerCardId ?? null,
@@ -2428,9 +4078,35 @@ export class RoleplayLabService extends Service {
 
   /** 作者直接录入事实：这是除"正文即事实"之外唯一能写账本的入口。 */
   appendAuthorEvent(storyId, input = {}) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
-    const facts = Array.isArray(input.facts) ? input.facts : []
+    const story = this.requireActiveStory(storyId)
+    // P1-1：watch 是撤回/可见性关联的显式语义重写输入。支持顶层 watch 与 facts[].watch；
+    // 兼容旧调用方（不传 watch），只对合法词项做归一化与诊断，不用 NLP 自动扩散。
+    const watchDiagnostics = []
+    const normalizeWatch = (raw, where) => {
+      if (raw === undefined || raw === null) return []
+      const list = typeof raw === 'string' ? [raw] : raw
+      if (!Array.isArray(list)) throw new Error(where + ' 必须是字符串或字符串数组')
+      const out = []
+      for (const [index, item] of list.entries()) {
+        if (typeof item !== 'string') throw new Error(where + '[' + index + '] 必须是字符串')
+        const term = item.trim().replace(/\s+/gu, ' ')
+        if (term === '') { watchDiagnostics.push({ code: 'watch-empty', where, index }); continue }
+        const length = [...term].length
+        if (length < 2) { watchDiagnostics.push({ code: 'watch-too-short', where, index, term }); continue }
+        if (length > 80) { watchDiagnostics.push({ code: 'watch-too-long', where, index }); continue }
+        if (out.length >= 32) { watchDiagnostics.push({ code: 'watch-limit', where, index }); break }
+        if (!out.some(existing => existing.toLowerCase() === term.toLowerCase())) out.push(term)
+      }
+      return out
+    }
+    const topWatch = normalizeWatch(input.watch, 'watch')
+    const facts = (Array.isArray(input.facts) ? input.facts : []).map((fact, index) => {
+      if (!fact || typeof fact !== 'object' || Array.isArray(fact)) return fact
+      const own = normalizeWatch(fact.watch, 'facts[' + index + '].watch')
+      const watch = topWatch.length > 0 ? [...new Set([...own, ...topWatch])] : own
+      return { ...fact, watch }
+    })
+    if (topWatch.length > 0 && facts.length === 0) watchDiagnostics.push({ code: 'watch-without-facts', where: 'watch' })
     const effects = Array.isArray(input.knowledgeEffects) ? input.knowledgeEffects : []
     // 作者条目可以是结构化事实，也可以是一条自由文本事实（摘要即内容）。
     if (typeof input.summary !== 'string' || input.summary.trim() === '') throw new Error('作者事实需要一条摘要')
@@ -2448,7 +4124,10 @@ export class RoleplayLabService extends Service {
       facts,
       knowledgeEffects: effects,
       secretFrom: Array.isArray(input.secretFrom) ? input.secretFrom : [],
-      evidence: { quote: typeof input.quote === 'string' ? input.quote.slice(0, 2000) : '' },
+      evidence: {
+        quote: typeof input.quote === 'string' ? input.quote.slice(0, 2000) : '',
+        ...(watchDiagnostics.length > 0 ? { watchDiagnostics } : {}),
+      },
     })
     const warning = deduped ? null : this.touchStoryMeta(storyId, { ledgerSeq: entry.seq })
     if (!deduped) {
@@ -2458,12 +4137,12 @@ export class RoleplayLabService extends Service {
         this.ctx.logger?.warn?.('roleplay-lab: 认知重建失败（事实已入账）: %s', error instanceof Error ? error.message : error)
       }
     }
-    return { entry, deduped, warning }
+    return { entry, deduped, warning, watchDiagnostics }
   }
 
   /** 撤回一条事实（只追加，不改历史）。 */
   retractFact(storyId, eventId, input = {}) {
-    if (!this.storyMeta(storyId)) throw new Error('故事不存在')
+    this.requireActiveStory(storyId)
     const { entry } = retractEvent(this.storyDir(storyId), String(eventId ?? ''), { reason: String(input.reason ?? '') })
     this.rebuildStoryKnowledge(storyId)
     return { entry }
@@ -2472,20 +4151,22 @@ export class RoleplayLabService extends Service {
   ledgerView(storyId, { limit = 40 } = {}) {
     if (!this.storyMeta(storyId)) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
-    const { events, corrupt, lastSeq } = readLedger(dir)
+    const ledger = readLedger(dir)
+    const { events, corrupt, lastSeq } = ledger
     const newestFirst = [...events].reverse()
     return {
       lastSeq,
       total: events.length,
       corrupt,
+      // P1-2：工作台看账本时也显示校验诊断；损坏时维护者能看到原因并备份，而不是静默截断。
+      integrity: ledger.integrity,
       events: newestFirst.slice(0, Math.max(1, Math.min(200, Number(limit) || 40))),
     }
   }
 
   /** 候选生成入口：目前由作者/工作台手工提出；模型提取在下一里程碑接入。 */
   createProposal(storyId, input = {}) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     return appendProposal(this.storyDir(storyId), {
       ...input,
       storyId,
@@ -2504,9 +4185,12 @@ export class RoleplayLabService extends Service {
   async writeProposalDecision(storyId, proposalId, input = {}) {
     const decision = input.decision === 'accept' ? 'accept' : (input.decision === 'reject' ? 'reject' : null)
     if (!decision) throw new Error('需要 decision = accept | reject')
+    this.requireActiveStory(storyId)
     const bundle = this.getStory(storyId)
     if (!bundle) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
+    // P1-2：状态落盘/裁决前先确认账本完整；损坏时不得继续采纳候选或复用事件 ID。
+    assertLedgerReadable(readLedger(dir), '候选裁决')
     const { proposals } = listProposals(dir)
     const proposal = proposals.find(item => item.id === proposalId)
     if (!proposal) throw new Error(`候选不存在：${proposalId}`)
@@ -2516,7 +4200,8 @@ export class RoleplayLabService extends Service {
     if (pending && pending.proposalId !== proposalId && proposals.some(item => item.id === pending.proposalId && item.status === 'pending')) {
       throw new Error('另一个采纳操作尚未完成，请先重试该候选')
     }
-    const already = readLedger(dir).events.find(event => event.kind === 'author' && event.sourceProposal === proposalId)
+    const ledgerBeforeDecision = assertLedgerReadable(readLedger(dir), '候选裁决')
+    const already = ledgerBeforeDecision.events.find(event => event.kind === 'author' && event.sourceProposal === proposalId)
     if (decision === 'reject') {
       if (already || pending?.proposalId === proposalId) throw new Error('候选采纳已开始写入，请重试采纳以完成裁决')
       decideProposal(dir, proposalId, { decision, note: String(input.note ?? '') })
@@ -2541,12 +4226,15 @@ export class RoleplayLabService extends Service {
         }
       }
       try {
+        const confirmDigest = forkInheritDigest(dir, this.storyMeta(storyId) ?? story)
         appendEvent(dir, {
           ...buildConfirmedEvent(proposal, {
             changes,
             stateVersion: story.stateVersion ?? 1,
             sceneVersion: story.sceneVersion ?? 1,
             scene: bundle.scene,
+            inheritDigest: confirmDigest,
+            ledgerSeq: assertLedgerReadable(readLedger(dir), '候选裁决').lastSeq,
           }),
           storyId,
         })
@@ -2556,7 +4244,7 @@ export class RoleplayLabService extends Service {
           `状态已写入（v${story.stateVersion ?? 1}），但账本确认未完成：重试会补记同一事实，且不会重复应用状态。原因：${message}`,
         )
       }
-      this.touchStoryMeta(storyId, { ledgerSeq: readLedger(dir).lastSeq })
+      this.touchStoryMeta(storyId, { ledgerSeq: assertLedgerReadable(readLedger(dir), '候选裁决').lastSeq })
     }
     decideProposal(dir, proposalId, { decision, note: String(input.note ?? ''), editedChanges: changes })
     if (this.storyMeta(storyId)?.pendingProposalAcceptance?.proposalId === proposalId) {
@@ -2568,13 +4256,18 @@ export class RoleplayLabService extends Service {
 
   knowledgeView(storyId, assembly = null) {
     if (assembly?.knowledge) return assembly.knowledge
-    if (!this.storyMeta(storyId)) throw new Error('故事不存在')
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
+    // P1-2：知识视图不能从损坏账本的截断前缀静默重建；损坏即显式拒绝。
+    const ledgerForKnowledge = assertLedgerReadable(assembly?.ledger ?? readLedger(dir), '认知读取')
     let payload = readKnowledge(dir)
     const passes = assembly ? (assembly.passes ??= readPasses(dir)) : readPasses(dir)
+    const inScope = passes.filter(pass => Number(pass?.window?.toSeq) <= ledgerForKnowledge.lastSeq)
+    const semanticEnabled = this.semanticConfigFor(story).enabled
     // 只迁移可丢弃的派生文件，不修改旧账本；分支也不能继续沿用父故事的视图标识。
-    // 语义批次不改变 ledgerSeq，所以派生的新鲜度还要单独比对批次日志。
-    if (payload?.derivationVersion !== KNOWLEDGE_DERIVATION_VERSION || payload?.storyId !== storyId || payload?.rebuiltFrom?.ledgerSeq !== (assembly?.ledger ?? readLedger(dir)).lastSeq || (payload?.rebuiltFrom?.semanticRevision ?? null) !== (passes.at(-1)?.seal ?? null)) {
+    // 语义批次不改变 ledgerSeq，所以新鲜度还要比对完整批次修订与实际派生配置。
+    if (payload?.derivationVersion !== KNOWLEDGE_DERIVATION_VERSION || payload?.storyId !== storyId || payload?.rebuiltFrom?.ledgerSeq !== ledgerForKnowledge.lastSeq || (payload?.rebuiltFrom?.semanticRevision ?? null) !== passRevision(inScope) || (payload?.rebuiltFrom?.semanticEnabled ?? null) !== semanticEnabled) {
       payload = this.rebuildStoryKnowledge(storyId)
     }
     if (assembly) assembly.knowledge = payload
@@ -2583,16 +4276,54 @@ export class RoleplayLabService extends Service {
 
   /** 低频语义整理的运行入口。这里不决定"有没有重要事件"，只执行已经写明的到期规则。 */
   semanticConfigFor(story) {
-    return semanticConfig({
-      // 只作审计：实际请求的模型/推理档由 defaultSemanticCall 决定，
-      // 中转若不回显这些字段，批次记录里也不假装服务端确认过。
-      requestedModel: process.env.SEKAI_SEMANTIC_MODEL ?? DEFAULT_MODEL,
-      reasoningEffort: process.env.SEKAI_SEMANTIC_REASONING ?? null,
-      ...(this.semanticSettings ?? {}),
-      ...(story?.semantic ?? {}),
-    })
+    const explicit = { ...(this.semanticSettings ?? {}), ...(story?.semantic ?? {}) }
+    const enabled = explicit.enabled ?? (process.env.SEKAI_SEMANTIC_ENABLED === '1')
+    const config = semanticConfig({ ...explicit, requestedModel: explicit.model ?? null, reasoningEffort: explicit.reasoningEffort ?? null })
+    config.enabled = enabled === true
+    return config
   }
 
+  semanticRuntimeStatus() {
+    return {
+      mode: 'host-model',
+      builtInThirdPartyEndpoint: false,
+      externalEndpoint: null,
+      apiKeySource: 'host session/provider configuration only',
+      defaultStoryEnabled: process.env.SEKAI_SEMANTIC_ENABLED === '1',
+      schedulerInstalled: Boolean(this.autopilot),
+      schedulerEnabled: this.autopilot?.config?.enabled === true,
+      explicitEnable: 'per-story POST /stories/:id/semantic/settings { confirm: true, enabled: true, provider?, model? } 或环境变量 SEKAI_SEMANTIC_ENABLED=1',
+      note: '默认关闭；不存在授权配置时不会调用第三方或宿主模型。启用后只使用宿主已配置模型（不内置外部 endpoint）。',
+    }
+  }
+
+  updateSemanticSettings(storyId, input = {}) {
+    const story = this.requireActiveStory(storyId)
+    const next = { ...(story.semantic ?? {}) }
+    if (Object.hasOwn(input, 'enabled')) {
+      if (typeof input.enabled !== 'boolean') throw new Error('semantic.enabled 必须是布尔值')
+      next.enabled = input.enabled
+    }
+    for (const key of ['provider', 'model', 'reasoningEffort']) {
+      if (!Object.hasOwn(input, key)) continue
+      const value = input[key]
+      if (value === null || value === '') { delete next[key]; continue }
+      if (typeof value !== 'string' || value.trim() === '') throw new Error('semantic.' + key + ' 必须是非空字符串或 null')
+      next[key] = value.trim().slice(0, 160)
+    }
+    for (const key of ['every', 'maxTurnsPerBatch', 'maxTokens']) {
+      if (!Object.hasOwn(input, key)) continue
+      const value = Number(input[key])
+      if (!Number.isFinite(value) || value <= 0) throw new Error('semantic.' + key + ' 必须是正数')
+      next[key] = Math.floor(value)
+    }
+    this.writeStoryMeta(storyId, { semantic: next })
+    // pendingSemantic 由 effective semanticEnabled 决定；开关变化必须同步重建
+    // 派生视图，避免后台语义入口直接读到旧的 knowledge.json。
+    this.rebuildStoryKnowledge(storyId)
+    const updated = this.storyMeta(storyId)
+    return { storyId, config: this.semanticConfigFor(updated), runtime: this.semanticRuntimeStatus() }
+  }
   nativeEventsForStory(storyId) {
     try {
       const sessionId = this.sessionForStory?.(storyId)
@@ -2609,23 +4340,46 @@ export class RoleplayLabService extends Service {
     this.autopilot?.stop()
   }
 
-  defaultSemanticCall({ system, user, maxTokens, signal }, config) {
-    const apiKey = process.env.SEKAI_SEMANTIC_KEY ?? ''
-    // 原生验证时指向本机回环（127.0.0.1），Key 由回环进程持有，不进入宿主进程。
-    const endpoint = config.endpoint ?? process.env.SEKAI_SEMANTIC_ENDPOINT ?? DEFAULT_ENDPOINT
-    const model = config.model ?? process.env.SEKAI_SEMANTIC_MODEL ?? DEFAULT_MODEL
-    const effort = config.reasoningEffort ?? process.env.SEKAI_SEMANTIC_REASONING ?? null
-    const extra = effort ? { reasoning_effort: effort } : {}
-    return callChat({
-      endpoint,
-      apiKey,
-      model,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      maxTokens,
-      extra,
-      signal,
-      timeoutMs: Number(process.env.SEKAI_SEMANTIC_TIMEOUT_MS ?? 240000),
-    })
+  async defaultSemanticCall({ system, user, maxTokens, signal }, config, { storyId = null, purpose = 'roleplay-semantic' } = {}) {
+    // 只走宿主已配置模型：不内置第三方 endpoint、不读取隐藏 API Key。
+    const sessionId = config.sessionId || (storyId ? this.sessionForStory(storyId) : null)
+    if (!sessionId && !(config.provider && config.model)) throw new Error('无法确定语义辅助的宿主模型会话：请先在该故事会话完成一轮，或在故事语义设置中显式指定 provider/model')
+    const target = this.resolveModelTarget(sessionId || undefined, config.provider, config.model)
+    const startedAt = Date.now()
+    const inputText = `${system}\n\n${user}`
+    try {
+      const meta = await this.completeText({
+        ...target, sessionId,
+        maxTokens: Math.max(256, Math.min(8192, Number(maxTokens) || 1600)),
+        purpose, signal,
+        messages: [{ role: 'user', content: [{ type: 'text', text: inputText }] }],
+        returnMetadata: true,
+      })
+      // 兼容旧 completeText 桩（返回字符串）；生产 completeText 返回带 finish/usage 的对象。
+      const legacyText = typeof meta === 'string'
+      const resultText = legacyText ? meta : meta?.text
+      const resultError = legacyText ? null : meta?.error
+      const ok = resultError == null && typeof resultText === 'string' && resultText.trim() !== ''
+      return {
+        ok,
+        text: ok ? resultText : '',
+        status: ok ? 'host-model' : 'host-model-failed',
+        error: resultError ?? (ok ? null : 'empty-content'),
+        provider: target.provider, model: target.model,
+        finish: legacyText ? null : (meta?.finish ?? null),
+        usage: legacyText ? null : (meta?.usage ?? null),
+        aborted: Boolean((legacyText ? false : meta?.aborted) || signal?.aborted),
+        durationMs: Date.now() - startedAt,
+      }
+    } catch (error) {
+      return {
+        ok: false, text: '', status: null,
+        error: String(error?.message ?? error),
+        provider: target.provider, model: target.model,
+        finish: null, usage: null, aborted: Boolean(signal?.aborted),
+        durationMs: Date.now() - startedAt,
+      }
+    }
   }
 
   async semanticPass(storyId, input) {
@@ -2646,12 +4400,20 @@ export class RoleplayLabService extends Service {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
-    const { events } = readLedger(dir)
+    const { events } = assertLedgerReadable(readLedger(dir), '语义整理')
     const passes = readPasses(dir)
-    const cast = this.castOf(story).map(id => ({ id, name: this.storyCards(story).get(id)?.name ?? id }))
+    const cast = this.castNames(story)
     const knowledge = this.knowledgeView(storyId)
     const config = semanticConfig({ ...this.semanticConfigFor(story), ...(override ?? {}) })
-    const invoke = this.semanticCall ?? (request => this.defaultSemanticCall(request, config))
+    // B3：渠道/回执摘要随语义批次进入提示；没有记录时模型不得凭空产生远程 H。
+    let channelRows = []
+    try {
+      const channelState = loadChannels(dir)
+      if (channelState) channelRows = channelBriefs(channelState, { limit: 24 })
+    } catch {
+      channelRows = []
+    }
+    const invoke = this.semanticCall ?? (request => this.defaultSemanticCall(request, config, { storyId }))
     const call = async request => {
       await this.assertBranchable(storyId)
       signal.throwIfAborted()
@@ -2666,6 +4428,7 @@ export class RoleplayLabService extends Service {
       cast,
       aliases: story.authorControl?.aliases ?? [],
       facts: knowledge?.facts ?? [],
+      channels: channelRows,
       query,
       nativeEvents: this.nativeEventsForStory(storyId),
       call,
@@ -2681,19 +4444,21 @@ export class RoleplayLabService extends Service {
   semanticView(storyId) {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
-    const passes = readPasses(this.storyDir(storyId))
+    const { passes, corrupt: corruptPasses } = readPassLog(this.storyDir(storyId))
     const payload = this.knowledgeView(storyId)
     return {
+      runtime: this.semanticRuntimeStatus(),
       config: this.semanticConfigFor(story),
       counts: {
         passes: passes.length,
+        corrupt: corruptPasses.length,
         ran: passes.filter(pass => pass.status === 'ran').length,
         failed: passes.filter(pass => pass.status === 'failed').length,
         accepted: passes.reduce((sum, pass) => sum + (pass.counts?.accepted ?? 0), 0),
         rejected: passes.reduce((sum, pass) => sum + (pass.counts?.rejected ?? 0), 0),
       },
       pending: payload?.pendingSemantic ?? null,
-      coveredSeq: passes.filter(pass => pass.status === 'ran').reduce((max, pass) => Math.max(max, pass.window?.toSeq ?? 0), 0),
+      coveredSeq: coveredSeq(passes),
       passes: passes.map(pass => ({
         batchId: pass.batchId, status: pass.status, trigger: pass.trigger, window: pass.window,
         counts: pass.counts, usage: pass.usage, finish: pass.finish, error: pass.error ?? null,
@@ -2721,7 +4486,7 @@ export class RoleplayLabService extends Service {
       readLedger,
       cast: id => {
         const story = this.storyMeta(id)
-        return story ? this.castOf(story).map(cardId => ({ id: cardId, name: this.storyCards(story).get(cardId)?.name ?? cardId })) : []
+        return story ? this.castNames(story) : []
       },
       knowledgeFacts: id => readKnowledge(this.storyDir(id))?.facts ?? [],
       semanticDefaults: id => this.semanticDefaultsFor(id),
@@ -2749,12 +4514,14 @@ export class RoleplayLabService extends Service {
     signal.throwIfAborted()
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
-    const { events } = readLedger(storyDir)
+    const { events } = assertLedgerReadable(readLedger(storyDir), '语义整理')
     const passes = readPasses(storyDir)
-    const cast = this.castOf(story).map(id => ({ id, name: this.storyCards(story).get(id)?.name ?? id }))
-    const knowledge = readKnowledge(storyDir)
+    const cast = this.castNames(story)
+    // 不能把 readKnowledge 的 null/损坏兜底成空 facts 后启动后台批次：
+    // 走与前台一致的 knowledgeView，缺失/过期时先重建，账本损坏时 fail-closed。
+    const knowledge = this.knowledgeView(storyId)
     const config = this.semanticConfigFor(story)
-    const invoke = this.semanticCall ?? (request => this.defaultSemanticCall(request, config))
+    const invoke = this.semanticCall ?? (request => this.defaultSemanticCall(request, config, { storyId }))
     const call = async request => {
       await this.assertBranchable(storyId)
       signal.throwIfAborted()
@@ -2894,7 +4661,7 @@ export class RoleplayLabService extends Service {
     try { nativeEvents = readHostSessionEvidence(this.ctx, this.sessionForStory(storyId)).events } catch {
       // No verified body: long excerpts remain unavailable; never substitute text.
     }
-    return rebuildKnowledge(this.storyDir(storyId), { cards: this.castOf(story), nativeEvents })
+    return rebuildKnowledge(this.storyDir(storyId), { cards: this.castOf(story), semanticEnabled: this.semanticConfigFor(story).enabled, nativeEvents })
   }
 
   /** 工作台用的聚合视图：账本 + 候选 + 认知。 */
@@ -2948,9 +4715,9 @@ export class RoleplayLabService extends Service {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
-    const ledger = assembly?.ledger ?? readLedger(dir)
+    const ledger = assertLedgerReadable(assembly?.ledger ?? readLedger(dir), '记忆读取')
     const knowledge = this.knowledgeView(storyId, assembly)
-    const cast = this.castOf(story).map(id => ({ id, name: this.storyCards(story).get(id)?.name ?? id }))
+    const cast = this.castNames(story)
     const sessionId = this.sessionForStory(storyId)
     let authorInputTrust = new Map()
     try {
@@ -3025,10 +4792,14 @@ export class RoleplayLabService extends Service {
   memoryView(storyId, { query, sessionId, budgetChars = MEMORY_BUDGET_CHARS, includeRecent = false, excludeCognition = true, cognitionView, worldLines = [] } = {}, assembly = null) {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
-    const { events } = assembly?.ledger ?? readLedger(this.storyDir(storyId))
+    const ledger = assertLedgerReadable(assembly?.ledger ?? readLedger(this.storyDir(storyId)), '记忆读取')
+    const { events } = ledger
     const active = activeEvents(events)
-    if (assembly) assembly.active = active
-    const cached = this.memoryDocsFor(storyId, assembly)
+    // 独立调用（工作台/侧栏）也复用本次同步装配的账本与 active 事件，
+    // 避免 memoryDocsFor 再次全量解析同一账本。
+    const shared = assembly ?? { ledger }
+    shared.active = active
+    const cached = this.memoryDocsFor(storyId, shared)
     const supplied = typeof query === 'string' ? query.trim() : ''
     const sessionQuery = supplied === '' && sessionId ? this.memoryQueryForSession(sessionId) : ''
     const q = supplied || sessionQuery || this.memoryQueryFor(active)
@@ -3120,8 +4891,7 @@ export class RoleplayLabService extends Service {
   }
 
   async writeBodyCard(storyId, cardId, input = {}) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     if (story.openingHash) throw new Error('使用开局固定资料的故事不能通过此入口更换身体卡。')
     const id = String(cardId ?? '')
     if (!this.cards.has(id)) throw new Error(`角色卡不存在：${id}`)
@@ -3177,15 +4947,17 @@ export class RoleplayLabService extends Service {
     return this.bodyCardStatus(storyId)
   }
 
-  /** 多人物身体卡独立注入；仅处理当前 cast，逐文件校验并拒绝超总预算，不截断。 */
-  bodyCardParts(story) {
+  /** 多人物身体卡独立注入；仅处理当前 cast，逐文件校验。Stage 2 strict 下超限由调用方阻断。 */
+  bodyCardParts(story, { cardIds = null, strict = false } = {}) {
     const refs = story.assets && story.assets.bodyCards && typeof story.assets.bodyCards === 'object'
       ? story.assets.bodyCards
       : {}
-    const cast = [...new Set(this.castOf(story))]
+    const allowed = Array.isArray(cardIds) ? new Set(cardIds) : null
+    const cast = [...new Set(this.castOf(story))].filter(id => !allowed || allowed.has(id))
     const blocks = []
     const statuses = []
     const seen = new Map()
+    const overflow = []
     let chars = 0
     for (const cardId of cast) {
       const ref = refs[cardId]
@@ -3207,7 +4979,11 @@ export class RoleplayLabService extends Service {
           continue
         }
         if (chars + asset.chars > BODY_CARD_BUDGET_CHARS) {
-          statuses.push({ cardId, name, enabled: true, included: false, intact: asset.sha256 === ref.sha256, chars: asset.chars, error: `超过身体卡合计 ${BODY_CARD_BUDGET_CHARS} 字符上限` })
+          // 一律记录，不静默跳过。strict（Stage 2）由 promptPartsForStory 抛显式阻断；
+          // 旧路径保持既有装配行为，状态里仍可看到被拒绝的卡。
+          const error = `超过身体卡合计 ${BODY_CARD_BUDGET_CHARS} 字符上限`
+          statuses.push({ cardId, name, enabled: true, included: false, intact: asset.sha256 === ref.sha256, chars: asset.chars, error, overflow: true })
+          overflow.push({ cardId, name, chars: asset.chars, budgetChars: BODY_CARD_BUDGET_CHARS, reason: 'body-card-budget' })
           continue
         }
         blocks.push(`${assetHeader(`${BODY_CARD_LABEL}：${name}`, asset)}\n${asset.raw}`)
@@ -3218,7 +4994,7 @@ export class RoleplayLabService extends Service {
         statuses.push({ cardId, name, enabled: true, included: false, intact: false, chars: 0, error: error instanceof Error ? error.message : String(error) })
       }
     }
-    return { text: blocks.join('\n\n'), meta: { chars, ids: statuses.filter(item => item.included).map(item => item.cardId), statuses, budgetChars: BODY_CARD_BUDGET_CHARS } }
+    return { text: blocks.join('\n\n'), meta: { chars, ids: statuses.filter(item => item.included).map(item => item.cardId), statuses, budgetChars: BODY_CARD_BUDGET_CHARS, overflow } }
   }
 
   // ── 轻量世界常识（M9）：地点注册表 + 日期锚点 + 条件世界资料 ──────────────
@@ -3298,8 +5074,7 @@ export class RoleplayLabService extends Service {
 
   async writeWorld(storyId, input, expectedVersion) {
     const dir = this.storyDir(storyId)
-    const story = readJson(join(dir, 'story.json'), null)
-    if (!story) throw new Error('故事不存在')
+    this.requireActiveStory(storyId)
     const loaded = this.worldOf(storyId)
     if (loaded.status === 'invalid') {
       // 损坏的文件不静默覆盖：先让作者知道，再决定是否覆盖。
@@ -3412,8 +5187,7 @@ export class RoleplayLabService extends Service {
   }
 
   async writeSceneDesign(storyId, location, input = {}) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const place = String(location ?? '').trim()
     if (place === '') throw new Error('缺少场景地点')
     const assets = story.assets && typeof story.assets === 'object' ? { ...story.assets } : {}
@@ -3543,8 +5317,7 @@ export class RoleplayLabService extends Service {
   async writeAsset(storyId, type, input = {}) {
     const label = ASSET_LABELS[type]
     if (label === undefined) throw new Error(`未知资料类型：${type}`)
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
+    const story = this.requireActiveStory(storyId)
     const assets = story.assets && typeof story.assets === 'object' ? { ...story.assets } : {}
     let ref = assets[type] && typeof assets[type] === 'object' ? { ...assets[type] } : {}
 
@@ -3609,7 +5382,7 @@ export class RoleplayLabService extends Service {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
-    const { events } = readLedger(dir)
+    const { events } = assertLedgerReadable(readLedger(dir), '权限审计')
     const active = activeEvents(events)
     const turns = active
       .filter(event => event.kind === 'turn')
@@ -3817,10 +5590,12 @@ export class RoleplayLabService extends Service {
   }
 
   /** 一次纯文本补全（复用宿主 LLM 服务，不新增会话、不写入叙事历史）。 */
-  async completeText({ provider, model, messages, sessionId, maxTokens = 900, purpose = 'roleplay-settlement' }) {
+  async completeText({ provider, model, messages, sessionId, maxTokens = 900, purpose = 'roleplay-settlement', signal, returnMetadata = false }) {
     const llm = this.ctx.get('llm')
     if (!llm || typeof llm.stream !== 'function') throw new Error('宿主未提供 LLM 流接口，无法执行结算')
     let text = ''
+    let finish = null
+    let usage = null
     const request = {
       provider,
       model,
@@ -3830,22 +5605,55 @@ export class RoleplayLabService extends Service {
       purpose,
       toolHistory: [],
     }
+    if (signal !== undefined) request.signal = signal
     storyAuxiliaryRequests.add(request)
-    for await (const chunk of llm.stream(request)) {
-      if (!chunk) continue
-      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
-        text += chunk.text
-        continue
+    try {
+      for await (const chunk of llm.stream(request)) {
+        if (!chunk) continue
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
+          text += chunk.text
+          continue
+        }
+        if (chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && text === '') {
+          text = chunk.block.text || ''
+          continue
+        }
+        if (chunk.type === 'usage') {
+          usage = chunk.usage ?? null
+          continue
+        }
+        if (chunk.type === 'finish') {
+          finish = chunk.reason ?? null
+          continue
+        }
       }
-      if (chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && text === '') {
-        text = chunk.block.text || ''
-        continue
+    } catch (error) {
+      if (returnMetadata) {
+        return {
+          text,
+          finish: finish ?? { kind: signal?.aborted ? 'aborted' : 'error', failure: { message: String(error?.message ?? error) } },
+          usage,
+          aborted: Boolean(signal?.aborted),
+          error: String(error?.message ?? error),
+        }
       }
-      if (chunk.type === 'finish' && chunk.reason && chunk.reason.kind === 'error') {
-        throw new Error('结算模型调用失败')
-      }
+      throw error
     }
-    return text
+    const aborted = Boolean(signal?.aborted || finish?.kind === 'aborted')
+    const failed = finish?.kind === 'error'
+    const meta = {
+      text,
+      finish: finish ?? { kind: aborted ? 'aborted' : 'stop' },
+      usage,
+      aborted,
+      error: failed ? (finish?.failure?.message ?? '结算模型调用失败') : aborted ? 'aborted' : null,
+    }
+    if (!returnMetadata) {
+      if (failed) throw new Error(meta.error)
+      if (aborted) throw new Error('结算模型调用已取消')
+      return text
+    }
+    return meta
   }
 
   /** 实验用：调用轻量/当前模型做结构化事件候选提取，只返回候选文本，不写任何事实。 */
@@ -3856,7 +5664,7 @@ export class RoleplayLabService extends Service {
     if (text.trim() === '') throw new Error('缺少待提取正文')
     const sessionId = input.sessionId || this.sessionForStory(storyId)
     const target = this.resolveModelTarget(sessionId, input.provider, input.model)
-    const cast = this.castOf(story).map(id => this.storyCards(story).get(id)?.name ?? id)
+    const cast = this.castNames(story).map(card => card.name)
     const aliases = story.authorControl && Array.isArray(story.authorControl.aliases) ? story.authorControl.aliases : []
     const prompt = [
       '你是事件抽取器。对下面每个片段输出严格 JSON 数组，不要解释、不要 markdown。',
@@ -3949,8 +5757,8 @@ export class RoleplayLabService extends Service {
     const { events } = readLedger(dir)
     const turns = activeEvents(events).filter(event => event.kind === 'turn').slice(-maxTurns)
     if (turns.length === 0) throw new Error('还没有可结算的正文：先进行至少一轮推演')
-    const cast = this.castOf(story)
-      .map(id => this.storyCards(story).get(id))
+    const settlementCards = this.storyCards(story)
+    const cast = this.castOf(story).map(id => settlementCards.get(id))
       .filter(Boolean)
       .map(card => ({ id: card.id, name: card.name }))
     const prompt = buildSettlementPrompt({
@@ -4007,7 +5815,7 @@ export class RoleplayLabService extends Service {
     const story = this.storyMeta(storyId)
     if (!story) return buildCognitionView(null)
     const payload = this.knowledgeView(storyId, assembly)
-    return buildCognitionView(payload, { cast: this.castOf(story).map(id => ({ id, name: this.storyCards(story).get(id)?.name ?? id })) })
+    return buildCognitionView(payload, { cast: this.castNames(story) })
   }
 
   /** 从当前故事快照生成独立分支：复制状态/场景/账本/候选/认知，不共享绑定与后续写入。 */
@@ -4030,19 +5838,18 @@ export class RoleplayLabService extends Service {
   }
 
   async copyBranch(storyId, input) {
-    if (!this.storyMeta(storyId)) throw new Error('故事不存在')
+    this.requireActiveStory(storyId)
     const verifySource = async () => {
       const records = await this.assertBranchable(storyId)
       for (const record of records) {
         const events = record.live?.snapshotEvents() ?? record.events
         if (rewindMarkerOf(events) || hasOpenTurn(events) !== null) throw new Error('来源会话正在推演或已回退，不能创建当前快照分支')
       }
-      const ledger = readLedger(this.storyDir(storyId))
-      if (ledger.corrupt.length) throw new Error('来源账本无法完整核验，不能创建分支')
+      const ledger = assertLedgerReadable(readLedger(this.storyDir(storyId)), '复制分支')
       return ledger.lastSeq
     }
     const ledgerSeq = await verifySource()
-    const source = this.storyMeta(storyId)
+    const source = this.requireActiveStory(storyId)
     if (source.pendingProposalAcceptance && listProposals(this.storyDir(storyId)).proposals.some(
       item => item.id === source.pendingProposalAcceptance.proposalId && item.status === 'pending')) {
       throw new Error('来源故事的候选采纳尚未完成，请先重试采纳')
@@ -4055,6 +5862,7 @@ export class RoleplayLabService extends Service {
     const title = typeof input.title === 'string' && input.title.trim() !== ''
       ? input.title.trim()
       : `${source.title ?? storyId}（分支）`
+    const generation = (Number(source.generation) || 0) + 1
     const branch = {
       ...source,
       journeyLaunch: undefined,
@@ -4062,6 +5870,10 @@ export class RoleplayLabService extends Service {
       id,
       title,
       branchOf: source.id,
+      branchId: id,
+      generation,
+      cutoffSeq: ledgerSeq,
+      ...(source.stage2?.enabled !== false ? { stage2: { ...(source.stage2 ?? {}), enabled: true, schemaVersion: source.stage2?.schemaVersion ?? 2, generation, cutoffSeq: ledgerSeq } } : {}),
       // 分支没有宿主会话历史：首次推演时放宽记忆的"近期两轮"排除，补齐近期依据。
       branchPrimer: true,
       branchPoint: {
@@ -4077,17 +5889,47 @@ export class RoleplayLabService extends Service {
     try {
       // 同刻分支（不是历史切点）：世界资料与当前日期一起复制，是正确语义——
       // 分支从「此刻」出发，此刻的世界设定与日期就是基线。两分支之后各自 PUT，互不影响。
-      for (const file of ['state.md', PROLOGUE_FILE, OPENING_FILE, 'scene.json', WORLD_FILE, 'ledger.jsonl', 'proposals.jsonl', 'knowledge.json']) {
+      for (const file of ['state.md', PROLOGUE_FILE, OPENING_FILE, 'scene.json', WORLD_FILE, 'ledger.jsonl', 'proposals.jsonl', 'knowledge.json', 'character-state.json', 'channels.json', 'material-receipts.json', 'dynamic-cards.json']) {
         const from = join(sourceDir, file)
         if (existsSync(from)) await copyFile(from, join(targetDir, file))
       }
       if (await verifySource() !== ledgerSeq) throw new Error('来源故事在复制期间发生入账或撤回，请重试')
+      // P1-5：同刻分支共享账本前缀；复制已验证且 window.toSeq <= ledgerSeq 的语义 H 证据
+      // 及对应审计 call。父线在复制后新增的 pass、运行中的 queue 和快照不继承。
+      branch.branchPoint.semanticCarry = copySemanticCarry(sourceDir, targetDir, ledgerSeq)
+      // 同刻分支复制“此刻”的状态档案，但归属新分支/新 generation；
+      // 它不是历史切点回放，不允许子分支继续写父分支的档案。
+      const inheritedState = join(targetDir, 'character-state.json')
+      if (existsSync(inheritedState)) {
+        try {
+          const state = JSON.parse(readFileSync(inheritedState, 'utf8'))
+          state.branchId = id
+          state.generation = generation
+          state.cutoffSeq = ledgerSeq
+          writeJsonFile(inheritedState, state)
+        } catch {
+          rmSync(inheritedState, { force: true })
+        }
+      }
+      // B3：渠道是分支私有的通讯证据；同刻复制但重写归属，之后两分支回执/关闭互不影响。
+      const inheritedChannels = join(targetDir, 'channels.json')
+      if (existsSync(inheritedChannels)) {
+        try {
+          const state = JSON.parse(readFileSync(inheritedChannels, 'utf8'))
+          state.branchId = id
+          state.generation = generation
+          state.cutoffSeq = ledgerSeq
+          writeJsonFile(inheritedChannels, state)
+        } catch {
+          rmSync(inheritedChannels, { force: true })
+        }
+      }
       writeJsonFile(join(targetDir, 'story.json'), branch)
+      this.rebuildStoryKnowledge(id)
     } catch (error) {
       await rm(targetDir, { recursive: true, force: true })
       throw error
     }
-    this.rebuildStoryKnowledge(id)
     return this.getStory(id)
   }
 
@@ -4095,6 +5937,11 @@ export class RoleplayLabService extends Service {
 
   getBinding(sessionId) {
     return this.bindings.get(String(sessionId)) ?? null
+  }
+
+  /** A claimed native first message is creating/binding a story this turn. */
+  nativeJourneyPending(sessionId) {
+    return this.pendingNativeStarts.has(String(sessionId))
   }
 
   storyLedgerForSend(storyId) {
@@ -4109,26 +5956,37 @@ export class RoleplayLabService extends Service {
     return this.withBindingWrite(() => this.writeBinding(sessionId, storyId, options))
   }
 
-  async labelStorySession(sessionId, storyId) {
+  // 将故事标题钉到原生会话（宿主公开 sessionTitle.rename）：一旦被重命名，标题
+  // 来源成为 user，宿主不再用自动 fallback / LLM 标题覆盖。title 为空时仅同步
+  // 故事元数据。宿主标题服务不可用时返回 available: false，不阻断开局。
+  pinStoryTitle(sessionId, storyId, title) {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
-    const controller = this.ctx.get('sessionController')
-    if (!controller?.rename) return { available: false }
-    const mode = story.mode === 'pure' ? 'pure' : 'formal'
-    const branch = story.branchOf || story.nativeForkOf ? '·分支' : ''
-    const title = `[SEKAI·${mode}${branch}] ${story.title}`.slice(0, 180)
-    await controller.rename(sessionId, title)
-    return { available: true, title }
+    const clean = normalizeStoryTitle(title) || normalizeStoryTitle(story.title)
+    if (!clean) return { available: false }
+    if (story.title !== clean && !story.deletedAt) this.writeStoryMeta(storyId, { title: clean })
+    const live = this.ctx.get('sessions')?.get?.(sessionId)
+    const titles = this.ctx.get('sessionTitle')
+    if (!live || !titles?.rename) return { available: false, title: clean }
+    let current = null
+    try { current = typeof titles.get === 'function' ? titles.get(live) : null } catch {}
+    if (current?.title === clean && current?.source?.kind === 'user') return { available: true, title: clean }
+    const accepted = titles.rename(live, clean)
+    return { available: true, title: accepted?.title ?? clean }
   }
 
-  async writeBinding(sessionId, storyId, { verifiedFork = false } = {}) {
+  async labelStorySession(sessionId, storyId) {
+    return this.pinStoryTitle(sessionId, storyId, this.storyMeta(storyId)?.title ?? '')
+  }
+
+  async writeBinding(sessionId, storyId, { verifiedFork = false, nativeOpening = false } = {}) {
     if (typeof sessionId !== 'string' || !SAFE_ID.test(sessionId)) throw new Error('缺少合法的会话 id')
     if (!this.storyMeta(storyId)) throw new Error(`故事 ${storyId} 不存在`)
     const host = await sessionRecord(this.ctx, sessionId)
     if (host?.session?.id !== sessionId || host.session.origin === 'subagent') throw new Error('宿主会话不可验证')
     const events = host.events ?? host.live.snapshotEvents()
     if (currentPresetOf(host, events) !== this.presetId) throw new Error('宿主会话的当前预设不匹配')
-    if (hasOpenTurn(events)) throw new Error('运行中的会话不能改变绑定')
+    if (hasOpenTurn(events) && !(nativeOpening && isBlankNativeOpeningTurn(events))) throw new Error('运行中的会话不能改变绑定')
     if (rewindMarkerOf(events)) throw new Error('已回退的故事会话不能重新绑定')
     const existing = this.getBinding(sessionId)
     if (existing && existing.storyId !== storyId) throw new Error('宿主会话已经绑定其他故事')
@@ -4149,13 +6007,12 @@ export class RoleplayLabService extends Service {
     const pending = new Map(this.pendingBindings)
     pending.delete(storyId)
     await this.persistBindings(new Map(this.bindings).set(sessionId, binding), pending)
-    await this.labelStorySession(sessionId, storyId).catch(error => {
-      this.ctx.logger?.warn?.('roleplay-lab 会话标识更新失败（不影响绑定）：%s', String(error?.message ?? error))
-    })
+    // 绑定只记录身份，不改写宿主会话标题。原生标题由宿主随首条消息生成，
+    // 再通过 session/title 事件回写到故事侧栏；作者手动重命名也走同一事件。
     return binding
   }
 
-  async ensureStorySession(storyId, { workspaceId } = {}) {
+  async ensureStorySession(storyId, { workspaceId, sessionId: chosenSessionId, nativeOpening = false } = {}) {
     return this.withBindingWrite(async () => {
       if (!this.storyMeta(storyId)) throw new Error('故事不存在')
       const existing = this.listBindings().filter(binding => binding.storyId === storyId)
@@ -4163,6 +6020,18 @@ export class RoleplayLabService extends Service {
       if (existing.length === 1) {
         if (!(await this.storySidebar(existing[0].sessionId, true))) throw new Error('已有故事绑定无法核验')
         return existing[0]
+      }
+      const chosen = typeof chosenSessionId === 'string' && chosenSessionId ? chosenSessionId : null
+      if (chosen) {
+        if (this.pendingBindings.get(storyId) && this.pendingBindings.get(storyId) !== chosen) {
+          throw new Error('故事已预留另一个宿主会话')
+        }
+        const registry = this.ctx.get('workspaceRegistry')
+        const workspace = workspaceId ? registry?.get?.(workspaceId) : null
+        if (!workspace || !workspace.sessionIds?.includes(chosen)) throw new Error('所选原生会话不属于指定的 DSH 工作区。')
+        const host = await sessionRecord(this.ctx, chosen)
+        if (host?.session?.id !== chosen) throw new Error('所选原生会话不可验证。')
+        return this.writeBinding(chosen, storyId, { nativeOpening })
       }
       const controller = this.ctx.get('sessionController')
       if (!controller?.create) throw new Error('宿主未提供原生会话创建服务')
@@ -4187,12 +6056,13 @@ export class RoleplayLabService extends Service {
           ...(workspaceId ? { workspaceId } : { cwd: this.config.cwd || process.cwd() }) })
         if (created?.sessionId !== sessionId) throw new Error('宿主未返回预留的会话身份')
       }
-      return this.writeBinding(sessionId, storyId)
+      return this.writeBinding(sessionId, storyId, { nativeOpening })
     })
   }
 
   async adoptMaterial(storyId, documentId, sessionId, confirm) {
     return this.withStoryWrite(storyId, async () => {
+      this.requireActiveStory(storyId)
       const binding = this.getBinding(sessionId)
       if (!binding || binding.storyId !== storyId) throw new Error('当前原生会话不属于此故事。')
       const host = await sessionRecord(this.ctx, sessionId)
@@ -4243,6 +6113,8 @@ export class RoleplayLabService extends Service {
       }
       return childStoryId
     }
+    const parentDir = this.storyDir(normalized.parentStoryId)
+    if (existsSync(join(parentDir, 'story.json'))) this.requireActiveStory(normalized.parentStoryId)
     await mkdir(dir, { recursive: true })
     const now = Date.now()
     const firstCardId = [...this.cards.keys()][0] ?? null
@@ -4256,6 +6128,8 @@ export class RoleplayLabService extends Service {
     const parentStory = this.storyMeta(normalized.parentStoryId)
     const parentPrologue = parentStory ? this.prologueOf(normalized.parentStoryId, Boolean(parentStory.openingHash)) : ''
     if (parentStory?.openingHash) this.storyMaterials(parentStory)
+    const generation = (Number(parentStory?.generation) || 0) + 1
+    const cutoffSeq = Number.isInteger(normalized.ledgerWatermarkAtFork) ? normalized.ledgerWatermarkAtFork : null
     const story = {
       id: childStoryId,
       title: `原生 Fork 分支 · ${childSessionId.slice(0, 24)}`,
@@ -4275,6 +6149,18 @@ export class RoleplayLabService extends Service {
       updatedAt: now,
       // 领域分支用 forkOf（不是 branchOf）：不触发 branchPrimer / evidence 父前缀继承。
       nativeForkOf: normalized.parentStoryId,
+      branchId: childStoryId,
+      generation,
+      cutoffSeq,
+      ...(parentStory?.stage2?.enabled !== false ? {
+        stage2: {
+          enabled: true,
+          schemaVersion: parentStory.stage2?.schemaVersion ?? 2,
+          residency: emptyResidencyState(),
+          generation,
+          cutoffSeq,
+        },
+      } : {}),
       nativeFork: {
         intentId: normalized.intentId,
         sourceKind: FORK_SOURCE_SEKAI,
@@ -4320,6 +6206,9 @@ export class RoleplayLabService extends Service {
    */
   async copyWorldForFork(parentStoryId, childStoryId) {
     const summary = { status: 'none', source: null, dateInherited: false, note: null }
+    // 降级 catch 不能吞掉归档守卫：父故事已归档/正在删除时不得继续创建或继承。
+    const parentDir = this.storyDir(parentStoryId)
+    if (existsSync(join(parentDir, 'story.json'))) this.requireActiveStory(parentStoryId)
     try {
       const parentStory = this.storyMeta(parentStoryId)
       if (!parentStory) return summary
@@ -4655,7 +6544,8 @@ export class RoleplayLabService extends Service {
     const loaded = this.worldOf(storyId)
     const events = host.events ?? host.live.snapshotEvents()
     const rewind = rewindMarkerOf(events)
-    const cardId = this.castOf(story)[0] ?? null
+    // 视角以故事显式记录为准；Pure 没有固定视角中心，不能把首个核心角色当成视角。
+    const cardId = story.viewpointCardId && this.storyCards(story).has(story.viewpointCardId) ? story.viewpointCardId : null
     return {
       ...identity,
       saved: {
@@ -4688,8 +6578,10 @@ export class RoleplayLabService extends Service {
     }
     if (!bundle) return null
     const story = bundle.story
+    const stage2 = stage2Of(story)
     const dir = this.storyDir(storyId)
-    const evidenceLedger = readLedger(dir)
+    // P1-2：提示装配遇到坏账本必须显式失败，不能把截断前缀当作完整历史注入。
+    const evidenceLedger = assertLedgerReadable(readLedger(dir), '提示装配')
     // Shared only by synchronous reads in this assembly. Re-read before accepting evidence.
     const assembly = { ledger: evidenceLedger }
     const cardIds = Array.isArray(story.cardIds) && story.cardIds.length > 0
@@ -4708,11 +6600,55 @@ export class RoleplayLabService extends Service {
       const card = dynamicCardById.get(id)
       return card && currentMaterialIds.has(`${card.documentId}:${card.sha256}`)
     }))
-    const cards = allCards.filter(card => !currentCardIds.has(card.id))
-    let cardText = cards.map(card => `${cardHeader(card)}\n${card.raw}`).join('\n\n')
+    // Stage 2：在场四态唯一解释。presence 状态由 scene.presence 权威声明；旧故事
+    // 不写 presence，走原 confirmed + present 推导。未声明/未列出不得推成“无人”。
+    const presence = stage2
+      ? resolvePresence({ scene: bundle.scene, confirmed: true, sourceSeq: evidenceLedger.lastSeq ?? 0 })
+      : null
+    const stage2PresentIds = stage2
+      ? new Set(allCards.filter(card => presenceHas(presence, card.id) || presenceHas(presence, card.name)).map(card => card.id))
+      : null
+    const residencyState = stage2 ? residencyStateOf(story) : null
+    let characterState = null
+    if (stage2) {
+      try {
+        characterState = loadCharacterState(dir)
+      } catch {
+        // 状态档案损坏不静默伪造内容；本轮只能用完整卡与 presence 装配，诊断由后续状态接口报告。
+        characterState = null
+      }
+    }
+    // Stage 2 驻留四态：物理在场只决定“是否属于当前现场”，资料等级由持久驻留 + 证据
+    // 决定。旧 activeScope 不再作为 present 的替代；unknown 沿用 lastKnown，不自动降级。
+    const stage2ResidencyViews = stage2
+      ? new Map(allCards.map(card => [card.id, residencyFor({ characterId: card.id, characterName: card.name, presence, state: residencyState })]))
+      : null
+    const stage2FullIds = stage2
+      ? new Set(allCards.filter(card => stage2ResidencyViews.get(card.id).effective === 'present').map(card => card.id))
+      : null
+    const stage2MiniIds = stage2
+      ? new Set(allCards.filter(card => stage2ResidencyViews.get(card.id).effective === 'active-offstage').map(card => card.id))
+      : null
+    const stage2AnchorIds = stage2
+      ? new Set(allCards.filter(card => {
+          const material = stage2ResidencyViews.get(card.id).effective
+          return material !== 'present' && material !== 'active-offstage'
+        }).map(card => card.id))
+      : null
+    // 旧故事保持 A3 之前的“已读卡从下一帧去掉”行为；Stage 2 驻留由四态决定，
+    // 不再把历史工具回执或旧 activeScope 当成本轮驻留状态（A3）。
+    const residentCards = stage2 ? allCards.filter(card => stage2FullIds.has(card.id)) : allCards.filter(card => !currentCardIds.has(card.id))
+    const cards = residentCards
+    // M2：Stage 2 的卡由可退休当前帧承载；仅当 contextLifecycle 真正启用时才能清空
+    // system 前缀，否则生命周期关闭会双重丢失。此时回退旧前缀，并包含全部核心卡。
+    let cardText = stage2 && this.contextLifecycleEnabled()
+      ? ''
+      : (stage2 ? allCards : cards).map(card => `${cardHeader(card)}\n${card.raw}`).join('\n\n')
     const rules = this.rulesForMode(story.mode ?? 'formal')
     const stateText = `${stateHeader(story, bundle.state)}\n${bundle.state.raw}`
-    const sceneText = `${sceneHeader(story, bundle.scene)}\n${sceneBody(bundle.scene)}`
+    const sceneText = stage2
+      ? `${sceneHeader(story, bundle.scene, { presence, stage2: true })}\n${sceneBody(bundle.scene, { presence, stage2: true })}`
+      : `${sceneHeader(story, bundle.scene)}\n${sceneBody(bundle.scene)}`
     // M10-4：前置剧情是独立的作者块，不并入 state、不并入 scene。
     // 未填写时返回空串，context-lifecycle 会把它过滤掉，既有帧逐字不变。
     const prologueText = this.prologueOf(storyId, Boolean(materials))
@@ -4765,25 +6701,58 @@ export class RoleplayLabService extends Service {
     const cognition = cognitionView.text
     // 人物目标段：只从作者角色卡的 `## 目标` 取值。与认知段互不替代——
     // 认知回答"谁知道什么"，目标回答"谁要什么"。
-    // 名单来源三态：已确认（当前/最后确认值）按 scene.present 裁剪；未确认时
-    // scene.present 不是名单，改用本故事角色卡兜底，并由标题声明"不代表此刻都在场"。
-    // 无论哪一态，本段都不判断谁真的在场，也不删任何目标。
-    const sceneRecorded = freshness.confirmed
-    const standingNames = sceneRecorded
-      ? (Array.isArray(bundle.scene?.present) ? bundle.scene.present : [])
-      : cards.map(card => card.name)
+    // 名单来源：已确认且列出在场名单 → 按 scene.present 裁剪；未确认或已确认但
+    // 未列出名单 → 用本故事核心角色卡兜底并声明不代表此刻都在场；离场核心角色
+    // 的目标另段保留，避免"暂时离场"取消其自主目标。
+    const presenceStatus = stage2 ? presence.status : (freshness.confirmed ? 'confirmed-legacy' : 'unconfirmed')
+    const sceneRecorded = stage2 ? presence.status !== PRESENCE_STATUS.UNCONFIRMED : freshness.confirmed
+    const presentListed = stage2
+      ? presence.status === PRESENCE_STATUS.LISTED
+      : (sceneRecorded && Array.isArray(bundle.scene?.present) &&
+        bundle.scene.present.some(name => typeof name === 'string' && name.trim() !== ''))
+    const presentNone = stage2 && presence.status === PRESENCE_STATUS.NONE
+    const presentUnlisted = stage2
+      ? presence.status === PRESENCE_STATUS.UNLISTED
+      : (sceneRecorded && !presentListed)
+    const presentUnconfirmed = stage2 ? presence.status === PRESENCE_STATUS.UNCONFIRMED : !sceneRecorded
+    const namedPresent = stage2
+      ? (presentListed ? presence.names : [])
+      : (presentListed ? bundle.scene.present : [])
+    const standingNames = stage2
+      ? namedPresent
+      : (presentListed ? bundle.scene.present : cards.map(card => card.name))
+    // 旧故事保留“已读卡从目标段去重”的既有行为；Stage 2 的驻留由四态承担，不能借
+    // currentCardIds 把已读人物从在场目标中删掉。
+    const standingCards = (stage2 ? allCards : allCards.filter(card => !currentCardIds.has(card.id)))
+      .map(card => ({ id: card.id, name: card.name, raw: card.raw }))
     const standingView = buildStandingView({
-      cards: allCards.filter(card => !currentCardIds.has(card.id)).map(card => ({ id: card.id, name: card.name, raw: card.raw })),
+      cards: standingCards,
       present: standingNames,
       budgetChars: STANDING_BUDGET_CHARS,
       excludeIds: story.playerCardId ? [story.playerCardId] : [],
       presentStale: freshness.aged,
       presentStaleTurns: freshness.turns,
-      presentUnconfirmed: !sceneRecorded,
+      presentUnconfirmed,
+      presentUnlisted,
     })
-    const standing = includeCognition ? standingView.text : ''
-    const bodyCards = this.bodyCardParts(story)
-    const pinnedExtras = materials?.files.filter(file => ['body', 'supplement'].includes(file.kind) && orderedCardIds.includes(materialCardId(file.role)))
+    // Stage 2：离场人物的自主性由轻量锚点 + 按需考虑视图承担，不再把所有离场核心
+    // 目标堆进每轮帧，避免把“离场=活跃”重新引入。旧故事保留原有离场目标段。
+    const offsceneGoalView = stage2
+      ? { text: '', chars: 0, displayedCardIds: [], excluded: [] }
+      : (presentListed
+          ? buildOffsceneGoalView({
+              cards: standingCards,
+              offscene: standingCards.filter(card => !bundle.scene.present.includes(card.name)).map(card => card.name),
+              budgetChars: OFFSCENE_STANDING_BUDGET_CHARS,
+              excludeIds: story.playerCardId ? [story.playerCardId] : [],
+            })
+          : { text: '', chars: 0, displayedCardIds: [], excluded: [] })
+    const standing = includeCognition ? [standingView.text, offsceneGoalView.text].filter(Boolean).join('\n\n') : ''
+    // M2：生命周期关闭时身体卡同样回到旧前缀，不能因 Stage 2 驻留过滤而丢失。
+    const stage2Frames = stage2 && this.contextLifecycleEnabled()
+    const bodyCardIds = stage2Frames ? [...stage2FullIds] : null
+    const bodyCards = this.bodyCardParts(story, { cardIds: bodyCardIds, strict: Boolean(stage2) })
+    const pinnedExtras = materials?.files.filter(file => ['body', 'supplement'].includes(file.kind) && orderedCardIds.includes(materialCardId(file.role)) && (!stage2Frames || stage2FullIds.has(materialCardId(file.role))))
       .map(file => {
         const role = scopedCards.get(materialCardId(file.role))?.name
         return '【故事引用：' + (file.kind === 'body' ? '身体卡' : '补充资料') + '｜' + role + '｜sha256:' + file.sha256 + '】\n' + file.normalizedText
@@ -4794,11 +6763,20 @@ export class RoleplayLabService extends Service {
       ...currentMaterialIds,
     ])
     const dynamicBodyExtras = readReceipts(this.dataDir, storyId)
-      .filter(file => file.adopted === true && ['body', 'supplement'].includes(file.kind) && orderedCardIds.includes(file.associatedCharacterId) && !bodyHashes.has(file.sha256) && !currentMaterialIds.has(`${file.documentId}:${file.sha256}`))
+      .filter(file => file.adopted === true && ['body', 'supplement'].includes(file.kind) && orderedCardIds.includes(file.associatedCharacterId) && (!stage2Frames || stage2FullIds.has(file.associatedCharacterId)) && !bodyHashes.has(file.sha256) && !currentMaterialIds.has(`${file.documentId}:${file.sha256}`))
       .map(file => {
         const role = scopedCards.get(file.associatedCharacterId)?.name ?? file.associatedCharacterId
         return '【故事引用：' + (file.kind === 'body' ? '身体卡' : '补充资料') + '｜' + role + '｜sha256:' + file.sha256 + '】\n' + file.text
       })
+    const rosterView = buildStoryRoster({
+      coreCards: orderedCardIds.map(id => scopedCards.get(id) ?? allCards.find(card => card.id === id)).filter(Boolean).map(card => ({ id: card.id, name: card.name })),
+      present: stage2 ? namedPresent : (sceneRecorded ? (Array.isArray(bundle.scene?.present) ? bundle.scene.present : []) : []),
+      confirmed: stage2 ? sceneRecorded : sceneRecorded,
+      mode: story.mode ?? 'formal',
+      viewpointCardId: story.viewpointCardId ?? null,
+      playerCardId: story.playerCardId ?? null,
+      ...(stage2 ? { presence } : {}),
+    })
     const texture = this.texturePart(story)
     // M9：先按稳定地点 ID 把当前地点映射回**场景设计资料键**，再取资料。
     // `sceneDesignParts()` 只按 `scene.location` 精确匹配（作者改名后旧资料会失联），
@@ -4871,13 +6849,87 @@ export class RoleplayLabService extends Service {
       memoryView = view
       memory = view.frame
       memoryMeta = { chars: memory.length, hits: view.hits.length, excluded: view.excluded.length, quarantined: view.quarantined?.length ?? 0 }
-    } catch {
-      // 记忆检索失败时静默降级为空帧：不影响本轮正常推演。
+    } catch (error) {
+      // P1-2：坏账本不是可忽略的检索降级，必须让装配显式失败。
+      if (error?.code === 'E_LEDGER_CORRUPT') throw error
+      // 其他记忆检索失败时静默降级为空帧：不影响本轮正常推演。
       memory = ''
     }
     const semanticPasses = readPasses(dir)
-    return {
+    const stage2ResidencyMeta = stage2
+      ? {
+          digest: sha256(JSON.stringify(residencyState.characters)),
+          statuses: Object.fromEntries(allCards.map(card => {
+            const view = stage2ResidencyViews.get(card.id)
+            return [card.id, { status: view.status, effective: view.effective, lastKnown: view.lastKnown, material: view.effective === 'present' ? 'full' : (view.effective === 'active-offstage' ? 'runtime-mini' : 'anchor-only') }]
+          })),
+        }
+      : null
+    const stage2ResidencySummary = stage2
+      ? [
+          '【驻留资料等级（四态；只决定资料装配，不是行动许可）】',
+          `完整卡：${allCards.filter(card => stage2FullIds.has(card.id)).map(card => card.name).join('、') || '（无）'}`,
+          `运行时小卡（active-offstage，临时渲染、不持久化）：${allCards.filter(card => stage2MiniIds.has(card.id)).map(card => card.name).join('、') || '（无）'}`,
+          `仅轻量锚点（long-term-absent/unknown）：${allCards.filter(card => stage2AnchorIds.has(card.id)).map(card => card.name).join('、') || '（无）'}`,
+          'unknown 沿用此前有效驻留；未提及/未列出/空名单不自动降级。长期离场不生成、不维护动态小卡;前台仍可通过锚点、状态档案与完整卡考虑其行动；本阶段没有后台自动自主触发，也不按轮数/距离/关系触发。',
+        ].join('\n')
+      : ''
+    // N3：作者控制角色在叙事层也要有硬保护。仅靠 gate/consideration 拒绝不够：
+    // 前台模型仍可能在正文里替作者角色决定行动、内心或主动联系。名单来自
+    // playerCardId/viewpointCardId/aliases；这是叙事边界，不是人物行动模板。
+    const stage2AuthorControlNames = stage2
+      ? [...new Set(allCards.filter(card => isAuthorControlledCharacter(story, card)).map(card => card.name).filter(Boolean))]
+      : []
+    const stage2AuthorControl = stage2 && stage2AuthorControlNames.length > 0
+      ? `【作者控制角色（N3 叙事保护）】${stage2AuthorControlNames.join('、')} 由作者本人决定行动、台词、内心、意图和主动联系；叙事模型只呈现作者已经写出的内容，不得替其生成或补写新的行动、台词、心理、决定或主动联系，也不得借他人之口或叙述替其宣布尚未写出的选择；作者未写之处保持悬置。\n`
+      : ''
+    const stage2Presence = stage2
+      ? [
+          '【在场状态（当前场景记录，非驻留清单）】',
+          presence.status === PRESENCE_STATUS.LISTED
+            ? `作者已确认当前在场名单：${presence.names.join('、')}。名单外人物并非一定离场，需结合其位置/作用域与已发生正文判断。`
+            : (presence.status === PRESENCE_STATUS.NONE
+                ? '作者已明确确认当前现场无人。这不等于人物不存在，也不取消其档案与既有承诺。'
+                : (presence.status === PRESENCE_STATUS.UNLISTED
+                    ? '作者已确认场景记录，但没有列出在场名单。未列出不代表现场无人，不得据此判定任何人物离场或把某人写成在场。'
+                    : '当前场景尚未由作者确认。不得把任何角色当作此刻在场事实，也不得据此判定离场。')),
+          stage2ResidencySummary,
+        ].join('\n')
+      : ''
+    const stage2FullCards = stage2
+      ? cards.map(card => `${cardHeader(card)}\n${card.raw}`).join('\n\n')
+      : ''
+    // active-offstage 的小卡只在本轮临时渲染；不落盘、不每轮更新、不作为独立实体。
+    const stage2MiniCards = stage2
+      ? allCards.filter(card => stage2MiniIds.has(card.id)).map(card => renderRuntimeMiniCard({ card, characterState })).join('\n\n')
+      : ''
+    // 长期离场/unknown 只保留最小锚点；没有任何人格核或当前内心内容。
+    const stage2Anchors = stage2
+      ? allCards.filter(card => stage2AnchorIds.has(card.id)).map(card => {
+          const anchor = anchorForCard({ card, characterState })
+          return renderAnchorText({ card, anchor, residency: stage2ResidencyViews.get(card.id) })
+        }).join('\n\n')
+      : ''
+    const stage2BodyCards = stage2
+      ? [bodyCards.text, ...pinnedExtras, ...dynamicBodyExtras].filter(Boolean).join('\n\n')
+      : ''
+    // B3：渠道/回执记录进入当前请求帧，只证明“曾通过某渠道发送及谁已读/接听”，
+    // 不把消息内容写成世界事实，也不因在群里自动共享给未读成员。
+    let stage2ChannelState = null
+    try { stage2ChannelState = stage2 ? loadChannels(dir) : null } catch { stage2ChannelState = null }
+    const stage2ChannelRows = stage2ChannelState ? channelBriefs(stage2ChannelState, { limit: 16 }) : []
+    const stage2Channels = stage2 && stage2ChannelRows.length > 0
+      ? [
+          '【通讯渠道与回执（B3｜证据记录，非世界事实；仅实际已读/接听者获得内容）】',
+          ...stage2ChannelRows.map(item => {
+            const receipts = Object.entries(item.receipts ?? {}).map(([id, status]) => `${id}=${status}`).join('、') || '（无）'
+            return `- channel=${item.channelId} kind=${item.kind} message=${item.messageId} event=${item.eventId} speaker=${item.speakerId} recipients=${item.recipientIds.join('、')} status=${item.status} receipts=${receipts}`
+          }),
+        ].join('\n')
+      : ''
+    const parts = {
       rules,
+      roster: rosterView.text,
       card: cardText,
       scenePresentation,
       scene: sceneText,
@@ -4887,7 +6939,17 @@ export class RoleplayLabService extends Service {
       prologue,
       standing,
       cognition,
-      bodyCards: [bodyCards.text, ...pinnedExtras, ...dynamicBodyExtras].filter(Boolean).join('\n\n'),
+      bodyCards: stage2Frames ? '' : [bodyCards.text, ...pinnedExtras, ...dynamicBodyExtras].filter(Boolean).join('\n\n'),
+      ...(stage2 ? {
+        stage2: { enabled: true, activeScope: [...stage2MiniIds], residency: stage2ResidencyMeta, generation: story.generation ?? 0, cutoffSeq: story.cutoffSeq ?? null },
+        stage2Presence,
+        stage2AuthorControl,
+        stage2Anchors,
+        stage2Channels,
+        stage2FullCards,
+        stage2MiniCards,
+        stage2BodyCards,
+      } : {}),
       worldContext,
       materialContext: dynamicSupplements,
       sceneDesign: sceneDesign.text,
@@ -4905,6 +6967,12 @@ export class RoleplayLabService extends Service {
         // M9：世界资料随装配一起冻结，供证据包与诊断核对「本轮看到的是哪一版世界」。
         // 它只是**资料**（author-only），没有事实权威，也不进入 sceneText/sceneHash。
         world: { status: worldParts.meta.status, version: worldParts.meta.version, hash: worldParts.meta.hash },
+        // P0-2：生成开始时冻结可继承内容身份，供本轮 atState 与 Fork 快照匹配；
+        // 不能在本轮完成时重算，否则生成期间的写入会被错误地归到旧轮次。
+        inheritDigest: (() => {
+          try { return forkInheritDigest(dir, story) } catch { return null }
+        })(),
+        worldVersion: Number.isFinite(Number(worldParts?.meta?.version)) ? Number(worldParts.meta.version) : null,
         semanticPasses,
         consistent: JSON.stringify(evidenceLedger.events) === JSON.stringify(readLedger(dir).events) &&
           JSON.stringify(bundle.scene) === JSON.stringify(readJson(join(dir, 'scene.json'), { ...DEFAULT_SCENE })) &&
@@ -4915,6 +6983,11 @@ export class RoleplayLabService extends Service {
       meta: {
         storyId: story.id,
         mode: story.mode ?? 'formal',
+        coreCardIds: rosterView.coreCardIds,
+        presentNames: rosterView.presentNames,
+        presentConfirmed: rosterView.presentConfirmed,
+        offsceneCoreCardIds: rosterView.offsceneCoreCardIds,
+        rosterChars: rosterView.chars,
         rulePackId: this.rulePack?.id ?? 'missing',
         ruleIntegrity: this.rulePack ? ruleRefusal(this.rulePack, story.mode ?? 'formal', sceneSeedRequired)?.detail ?? null : null,
         rulePackVersion: this.rulePack?.version ?? '—',
@@ -4923,8 +6996,8 @@ export class RoleplayLabService extends Service {
         cardId: cards[0]?.id ?? null,
         cardIds: cards.map(card => card.id),
         cardNames: cards.map(card => card.name),
-        viewpointCardId: cards[0]?.id ?? null,
-        viewpointCardName: cards[0]?.name ?? null,
+        viewpointCardId: story.viewpointCardId ?? null,
+        viewpointCardName: story.viewpointCardId ? (scopedCards.get(story.viewpointCardId)?.name ?? story.viewpointCardId) : null,
         cardHash: cards[0]?.sha256 ?? null,
         cardHashes: cards.map(card => card.sha256),
         stateVersion: story.stateVersion ?? 1,
@@ -4959,6 +7032,10 @@ export class RoleplayLabService extends Service {
         standingPresentStale: standingView.presentStale,
         standingDisplayed: standingView.displayedCardIds,
         standingExcluded: standingView.excluded,
+        offsceneGoalChars: offsceneGoalView.chars,
+        offsceneGoalBudget: OFFSCENE_STANDING_BUDGET_CHARS,
+        offsceneGoalDisplayed: offsceneGoalView.displayedCardIds,
+        offsceneGoalExcluded: offsceneGoalView.excluded,
         cognitionDisplay: { displayed: cognitionView.displayed, excluded: cognitionView.excluded, conflicts: cognitionView.conflicts, diagnostics: cognitionView.diagnostics },
         bodyCardChars: [bodyCards.text, ...pinnedExtras, ...dynamicBodyExtras].filter(Boolean).join('\n\n').length,
         bodyCardIds: bodyCards.meta.ids,
@@ -5023,6 +7100,30 @@ export class RoleplayLabService extends Service {
         ...(texture.meta.error ? { textureError: texture.meta.error } : {}),
       },
     }
+    if (stage2) {
+      // N5：只计算本插件注入的文本，不猜测宿主模板/工具描述。超限时直接抛错，
+      // 让 agent/request 以显式错误拒绝，而不是悄悄少给人物卡。
+      const contributions = Object.entries(parts)
+        .filter(([, value]) => typeof value === 'string' && value.length > 0)
+        .map(([key, value]) => ({ key, chars: value.length }))
+        .sort((a, b) => b.chars - a.chars)
+      const totalChars = contributions.reduce((sum, item) => sum + item.chars, 0)
+      const budgetChars = this.stage2ContextBudgetChars()
+      const bodyOverflow = bodyCards.meta.overflow ?? []
+      if (bodyOverflow.length > 0 || totalChars > budgetChars) {
+        throw new Stage2ContextOverflowError({
+          storyId,
+          totalChars,
+          budgetChars,
+          bodyBudgetChars: bodyCards.meta.budgetChars,
+          bodyOverflow,
+          contributions: contributions.slice(0, 12),
+        })
+      }
+      parts.meta.stage2ContextChars = totalChars
+      parts.meta.stage2ContextBudget = budgetChars
+    }
+    return parts
   }
 
   /**
@@ -5047,6 +7148,7 @@ export class RoleplayLabService extends Service {
     return {
       ok: true,
       presetId: this.presetId,
+      semanticRuntime: this.semanticRuntimeStatus(),
       dataDir: this.dataDir,
       cwd: typeof this.config.cwd === 'string' && this.config.cwd.trim() !== '' ? this.config.cwd : null,
       rulePack: {
@@ -5101,7 +7203,9 @@ export class RoleplayLabService extends Service {
 export function installAutopilot(ctx, service, overrides = {}) {
   if (typeof ctx?.on !== 'function') return null
   const config = autopilotConfig({
-    enabled: process.env.SEKAI_SCHEDULER_DISABLED !== '1',
+    enabled: overrides.enabled !== false,
+    // 调度器可安装但不自动调用：每个故事默认 enabled=false（见 semanticConfigFor），
+    // 只有作者显式开启该故事或 SEKAI_SEMANTIC_ENABLED=1 才会到期调用宿主模型。
     // M1 弹性触发：every=下界(minRounds)，maxRounds=强制上界，batchAgeMs=5–7 轮的批次年龄阈值。
     // 环境变量：SEKAI_SCHEDULER_EVERY / SEKAI_SCHEDULER_MAX_ROUNDS / SEKAI_BATCH_AGE_MS。
     // batchAgeMs=0 会退化为 M0 的"够 every 轮就触发"，供回归与显式配置使用。
@@ -5129,6 +7233,24 @@ export function installAutopilot(ctx, service, overrides = {}) {
   service.autopilot = autopilot
 
   ctx.on('session/event', (session, event) => {
+    try {
+      const sessionId = String(session?.id ?? '')
+      const binding = sessionId ? service.getBinding(sessionId) : null
+      if (binding && event?.type === 'session/title') {
+        // 宿主自动 fallback 标题来自首条消息字节截断；不覆盖故事标题，避免把
+        // 已保存的可读标题改回带排版片段的自动标题。作者重命名（user）与宿主
+        // 标题模型（provider）的结果仍会同步到故事标题。
+        const sourceKind = event?.data?.source?.kind
+        if (sourceKind !== 'fallback') {
+          const nativeTitle = normalizeStoryTitle(String(event?.data?.title ?? ''))
+          if (nativeTitle && service.storyMeta(binding.storyId)?.title !== nativeTitle) {
+            service.writeStoryMeta(binding.storyId, { title: nativeTitle })
+          }
+        }
+      }
+    } catch (error) {
+      ctx.logger?.warn?.('roleplay-lab: 故事标题与原生会话同步失败: %s', error instanceof Error ? error.message : error)
+    }
     if (event?.type !== 'turn/end' || event?.data?.reason?.kind !== 'completed') return
     try {
       const recorded = service.recordTurnFromSession(session, event)
@@ -5184,7 +7306,10 @@ export function registerRoutes(ctx, service) {
           sendJson(res, 422, { refused: true, code: error.code, error: error.message, detail: error.detail })
           return
         }
-        sendJson(res, error?.code === 'E_WORLD_VERSION_CONFLICT' ? 409 : 400, { error: error instanceof Error ? error.message : String(error) })
+        const status = error?.code === 'E_WORLD_VERSION_CONFLICT' || error?.code === STORY_PURGING_CODE
+          ? 409
+          : error?.code === STORY_ARCHIVED_CODE ? 410 : 400
+        sendJson(res, status, { error: error instanceof Error ? error.message : String(error) })
       }
     },
   })
@@ -5349,7 +7474,7 @@ async function route(req, res, service) {
   if (path === '/rules/deploy-default' && method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
     if (body.confirm !== true) { sendJson(res, 409, { error: '必须由用户明确确认部署公共规则。' }); return }
-    sendJson(res, 200, await service.deployDefaultRules())
+    sendJson(res, 200, await service.deployDefaultRules({ upgrade: body.upgrade === true, confirmUpgrade: body.confirmUpgrade === true }))
     return
   }
 
@@ -5358,9 +7483,32 @@ async function route(req, res, service) {
     return
   }
 
+  if (path === '/journey/launch' && method === 'POST') {
+    const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+    sendJson(res, 200, await service.launchBoundJourney(body.sessionId))
+    return
+  }
+
   if (path === '/journey/start' && method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString('utf8'))
     sendJson(res, 200, await service.prepareJourney(body))
+    return
+  }
+
+  if (path === '/journey/session' && method === 'GET') {
+    sendJson(res, 200, await service.journeyDraftView(url.searchParams.get('sessionId') ?? ''))
+    return
+  }
+
+  if (path === '/journey/session' && method === 'POST') {
+    const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+    sendJson(res, 200, await service.saveJourneyDraft(body.sessionId, body))
+    return
+  }
+
+  if (path === '/journey/mode' && method === 'POST') {
+    const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+    sendJson(res, 200, await service.setJourneyMode(body.sessionId, body.mode))
     return
   }
 
@@ -5395,6 +7543,12 @@ async function route(req, res, service) {
     sendJson(res, 200, await service.resumeJourney(decodeURIComponent(journeyRetry[1]), workspaceId))
     return
   }
+  const stage2DiagnosticsMatch = /^\/stories\/([^/]+)\/stage2-diagnostics$/.exec(path)
+  if (stage2DiagnosticsMatch && method === 'GET') {
+    sendJson(res, 200, service.stage2Diagnostics(decodeURIComponent(stage2DiagnosticsMatch[1])))
+    return
+  }
+
   const storyMatch = /^\/stories\/([^/]+)$/.exec(path)
   if (storyMatch && method === 'GET') {
     const bundle = service.getStory(decodeURIComponent(storyMatch[1]))
@@ -5456,7 +7610,7 @@ async function route(req, res, service) {
   const checkMatch = /^\/stories\/([^/]+)\/check$/.exec(path)
   if (checkMatch && method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-    sendJson(res, 200, service.checkText(decodeURIComponent(checkMatch[1]), body.text ?? ''))
+    sendJson(res, 200, service.checkText(decodeURIComponent(checkMatch[1]), body.text ?? '', { allowKana: body.allowKana === true, allowForeign: body.allowForeign === true, exceptions: Array.isArray(body.exceptions) ? body.exceptions : [] }))
     return
   }
 
@@ -5496,6 +7650,14 @@ async function route(req, res, service) {
     sendJson(res, 200, service.semanticView(decodeURIComponent(semanticViewMatch[1])))
     return
   }
+  const semanticSettingsMatch = /^\/stories\/([^/]+)\/semantic\/settings$/.exec(path)
+  if (semanticSettingsMatch && method === 'POST') {
+    const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+    if (body.confirm !== true) { sendJson(res, 409, { error: '启用或修改后台认知辅助模型调用需要明确确认。' }); return }
+    sendJson(res, 200, service.updateSemanticSettings(decodeURIComponent(semanticSettingsMatch[1]), body))
+    return
+  }
+
   const ledgerMatch = /^\/stories\/([^/]+)\/ledger$/.exec(path)
   if (ledgerMatch) {
     const storyId = decodeURIComponent(ledgerMatch[1])
@@ -5817,6 +7979,7 @@ export async function apply(ctx, config = {}) {
   // 插件 fiber Unload。只有 entry 显式 disabled 才是“停用”；Profile 关闭、
   // 插件被移除或进程崩溃都不写退休事件（见 deactivation.js 的 LIMITS）。
   ctx.effect(() => async () => {
+    service.stopBackgroundWorker()
     service.stopSemanticWork()
     let disabled = false
     try { disabled = ctx.fiber?.entry?.disabled === true } catch { disabled = false }
@@ -5831,8 +7994,6 @@ export async function apply(ctx, config = {}) {
     try { service.writeLifecycleShutdown(ctx.fiber?.entry ?? null) }
     catch (error) { ctx.logger?.warn?.('roleplay-lab 生命周期收尾失败：%s', String(error?.message ?? error)) }
   }, 'roleplay-lab.lifecycle')
-  // 只读探针：本轮先量出宿主真实可用的生命周期事件，再决定调度挂点。
-  if (process.env.SEKAI_LIFECYCLE_LOG) installLifecycleProbe(ctx, 'roleplay-lab')
   installAutopilot(ctx, service)
   const disposeRoutes = registerRoutes(ctx, service)
   // webServer.register 只返回注销函数，不自动随 fiber 释放；显式挂在 fiber 上，

@@ -5,6 +5,18 @@ import { join } from 'node:path'
 export const RULE_INTEGRITY_CODE = 'E_RULE_INTEGRITY'
 
 const POLICIES = {
+  'production-r3': {
+    id: 'author-production-r3-2026-12-15',
+    version: '2026-12-15.r3',
+    manifestSha256: 'a58e24fe01d1a951ad31bfa5a6097041d26d325b337dbd0d8f85cb1e27dac1a7',
+    required: { formal: ['formal'], pure: ['pure'] },
+  },
+  'production-r2': {
+    id: 'author-production-r2-2026-12-15',
+    version: '2026-12-15.r2',
+    manifestSha256: '6ae0e0a65215d3b046f3e3cf5e03fd606967ba3b152c4803879075e92e21be07',
+    required: { formal: ['formal'], pure: ['pure'] },
+  },
   production: {
     id: 'author-production-2026-11-03',
     version: '2026-11-03',
@@ -45,17 +57,36 @@ export function ruleIntegrityPolicy(config) {
 // A bundle upgrade can replace an implicit `production` patch value with the new
 // default. Preserve only a byte-verified official legacy deployment; corruption,
 // unknown packs and explicit user policy choices never enter this fallback.
+export const OFFICIAL_LEGACY_POLICIES = ['production-r2', 'production-beta1', 'production']
+
+export function rulePolicyInfo(policy) {
+  return typeof policy === 'string' && Object.hasOwn(POLICIES, policy)
+    ? { profile: policy, id: POLICIES[policy].id, version: POLICIES[policy].version, manifestSha256: POLICIES[policy].manifestSha256 }
+    : null
+}
+
+export function recognizedOfficialPack(dir, profiles = OFFICIAL_LEGACY_POLICIES) {
+  for (const profile of profiles) {
+    const pack = loadRulePack(dir, profile)
+    if (!pack.issue && !pack.seedIssue && !pack.modeIssues.formal && !pack.modeIssues.pure) return { pack, profile }
+  }
+  return null
+}
+
+// A bundle upgrade may still carry the previous official deployment. Read it
+// so old stories keep working, but mark it legacy in readiness: it is upgraded
+// only by an explicit author action that backs up the old rules first. Corruption,
+// unknown packs and explicit user policy choices never enter this fallback.
 export function compatibleRulePack(dir, configuredPolicy) {
   const primary = loadRulePack(dir, configuredPolicy)
-  if (configuredPolicy !== 'production-beta1' || primary.issue?.problem !== 'wrong-pack') {
+  if (primary.issue?.problem !== 'wrong-pack' || configuredPolicy !== 'production-r3') {
     return { pack: primary, policy: configuredPolicy }
   }
-  const legacy = loadRulePack(dir, 'production')
-  if (legacy.issue) return { pack: primary, policy: configuredPolicy }
+  const legacy = recognizedOfficialPack(dir)
+  if (!legacy) return { pack: primary, policy: configuredPolicy }
   // Once the official legacy manifest is identified, retain its detailed file
-  // diagnostics. A damaged official pack must not be misreported as an unknown
-  // pack under the new policy, and it remains blocked by normal mode checks.
-  return { pack: legacy, policy: 'production' }
+  // diagnostics. A damaged official pack stays blocked by normal mode checks.
+  return { pack: legacy.pack, policy: legacy.profile }
 }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')

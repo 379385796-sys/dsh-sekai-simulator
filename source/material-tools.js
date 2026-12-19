@@ -1,4 +1,4 @@
-﻿import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,20 +23,40 @@ const receiptFile = (dir, storyId) => join(dir, 'stories', storyId, 'material-re
 const installedToolScopes = new WeakMap()
 const installedToolAgents = new WeakMap()
 const unscopedToolContexts = new WeakSet()
+const STORY_WRITE_BLOCK_CODES = new Set(['E_STORY_ARCHIVED', 'E_STORY_PURGING'])
+const storyWriteBlocked = error => STORY_WRITE_BLOCK_CODES.has(error?.code)
+
+export const MATERIAL_STORE_UNREADABLE = 'E_MATERIAL_STORE_UNREADABLE'
+
+/** 资料证据文件：只有 ENOENT 是合法的"尚无记录"，其他错误必须显式失败并保留原件。 */
+function readArrayFile(file, key) {
+  let text
+  try { text = readFileSync(file, 'utf8') } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw unreadableStore(file, error)
+  }
+  let value
+  try { value = JSON.parse(text) } catch (error) { throw unreadableStore(file, error) }
+  if (!Array.isArray(value?.[key])) throw unreadableStore(file, new Error(`缺少有效的 ${key} 数组`))
+  return value[key]
+}
+function unreadableStore(file, error) {
+  const failure = new Error(`资料证据文件无法读取，已拒绝覆盖并保留原件：${file}（${error?.message ?? error}）`)
+  failure.code = MATERIAL_STORE_UNREADABLE
+  return failure
+}
 
 export function readReceipts(dir, storyId) {
-  try {
-    const value = JSON.parse(readFileSync(receiptFile(dir, storyId), 'utf8'))
-    return Array.isArray(value?.receipts) ? value.receipts : []
-  } catch { return [] }
+  return readArrayFile(receiptFile(dir, storyId), 'receipts')
 }
 
 export function appendReceipt(dir, storyId, receipt) {
   const file = receiptFile(dir, storyId)
   mkdirSync(join(file, '..'), { recursive: true })
-  const existing = readReceipts(dir, storyId).find(item => item.documentId === receipt.documentId && item.sha256 === receipt.sha256 && item.adopted === true)
+  const current = readReceipts(dir, storyId)
+  const existing = current.find(item => item.documentId === receipt.documentId && item.sha256 === receipt.sha256 && item.adopted === true)
   if (existing && receipt.adopted === true) receipt = { ...receipt, evidence: existing.evidence ?? receipt.evidence, at: existing.at ?? receipt.at }
-  const receipts = readReceipts(dir, storyId).filter(item => !(item.documentId === receipt.documentId && item.sha256 === receipt.sha256))
+  const receipts = current.filter(item => !(item.documentId === receipt.documentId && item.sha256 === receipt.sha256))
   receipts.push(receipt)
   const temp = `${file}.${process.pid}.tmp`
   writeFileSync(temp, JSON.stringify({ schema: 'sekai-material-receipts/1', receipts }, null, 2) + '\n')
@@ -111,7 +131,6 @@ export function adoptMaterialCharacter(service, storyId, documentId, { confirm =
   if (!story) throw new Error('故事不存在。')
   const witness = adoptionWitness(nativeSession)
   if (readLedgerForMaterial(service.storyDir(storyId)).lastSeq > 0 && !witness) throw new Error('运行中采纳需要可核验的原生子会话切点，请等待当前回合结束。')
-  const cardId = materialCardId(result.document.sha256)
   const adoptedAt = Date.now()
   const receipt = {
     documentId, name: result.document.name, kind: 'character', sha256: result.document.sha256,
@@ -122,16 +141,90 @@ export function adoptMaterialCharacter(service, storyId, documentId, { confirm =
   const previous = readReceipts(service.dataDir, storyId).find(item => item.documentId === documentId && item.sha256 === result.document.sha256 && item.adopted === true)
   if (previous?.evidence) receipt.evidence = previous.evidence
   const receipts = [...readReceipts(service.dataDir, storyId).filter(item => !(item.documentId === documentId && item.sha256 === result.document.sha256)), receipt]
-  const cardIds = [...new Set([...(story.cardIds ?? []), cardId])]
-  const dynamicCards = readDynamicCards(service.dataDir, storyId).filter(card => card.id !== cardId)
+  const existingDynamicCards = readDynamicCards(service.dataDir, storyId)
+  // A re-adopted character keeps its live identity. The card id is the
+  // ledger/state/knowledge/residency/channel join key, not a content version;
+  // the current bytes are represented by sha256 and the adoption receipt.
+  // Otherwise every edit would silently start a new person with no history.
+  let opening = null
+  try { opening = service.storyMaterials(story) } catch { opening = null }
+  const openingFiles = Array.isArray(opening?.files) ? opening.files : []
+  const liveCardIds = new Set([
+    ...(story.cardIds ?? []),
+    ...(story.cardId ? [story.cardId] : []),
+    ...(story.viewpointCardId ? [story.viewpointCardId] : []),
+    ...(story.playerCardId ? [story.playerCardId] : []),
+  ])
+  const preferredIds = [story.cardId, story.viewpointCardId, story.playerCardId].filter(Boolean)
+  const pickLiveId = ids => preferredIds.map(id => ids.find(item => item === id)).find(Boolean)
+    ?? ids.find(id => (story.cardIds ?? []).includes(id))
+    ?? ids[0]
+  const priorDynamic = existingDynamicCards
+    .filter(card => card.documentId === documentId && liveCardIds.has(card.id))
+  const priorDynamicId = pickLiveId(priorDynamic.map(card => card.id))
+  const openingIds = openingFiles
+    .filter(file => file.kind === 'character' && file.name === result.document.name && liveCardIds.has(materialCardId(file.sha256)))
+    .map(file => materialCardId(file.sha256))
+  const openingId = pickLiveId(openingIds)
+  const cardId = priorDynamicId ?? openingId ?? materialCardId(result.document.sha256)
+  // Same document at a new version replaces its earlier dynamic card, not only
+  // a same-hash card. The identity chosen above is retained rather than retired.
+  const retiredCardIds = new Set(existingDynamicCards
+    .filter(card => card.documentId === documentId && card.id !== cardId)
+    .map(card => card.id))
+  // Opening snapshots are immutable. An older adopted version sealed there is
+  // retired by removing its id from the live story binding; the snapshot keeps
+  // its bytes as evidence of what the story opened with.
+  for (const file of openingFiles) {
+    if (file.kind === 'character' && file.name === result.document.name && file.sha256 !== result.document.sha256) {
+      const openingCardId = materialCardId(file.sha256)
+      if (openingCardId !== cardId) retiredCardIds.add(openingCardId)
+    }
+  }
+  const cardIds = [...new Set([...(story.cardIds ?? []), cardId])].filter(id => !retiredCardIds.has(id))
+  const dynamicCards = existingDynamicCards.filter(card => card.id !== cardId && !retiredCardIds.has(card.id))
   dynamicCards.push({ id: cardId, documentId, sha256: result.document.sha256, name: result.document.name, raw: result.text, source: result.document.relativePath, adoptedAt: previous?.at ?? adoptedAt, evidence: receipt.evidence })
-  return { cardId, cardIds, dynamicCards, receipt, receipts, storyPatch: { cardIds, cardId: story.cardId ?? cardId, materialAdoptionVersion: (story.materialAdoptionVersion ?? 0) + 1 } }
+  const patch = { cardIds, cardId: story.cardId && retiredCardIds.has(story.cardId) ? cardId : (story.cardId ?? cardId), materialAdoptionVersion: (story.materialAdoptionVersion ?? 0) + 1 }
+  if (story.viewpointCardId && retiredCardIds.has(story.viewpointCardId)) patch.viewpointCardId = cardId
+  if (story.playerCardId && retiredCardIds.has(story.playerCardId)) patch.playerCardId = cardId
+  return { cardId, cardIds, dynamicCards, receipt, receipts, storyPatch: patch }
+}
+
+function materialAdoptionIsClean(service, storyId, prepared) {
+  const current = service.storyMeta(storyId)
+  if (!current || current.materialAdoptionVersion !== prepared.storyPatch.materialAdoptionVersion - 1 || !current.cardIds?.includes(prepared.cardId)) return false
+  const currentDynamicCards = readDynamicCards(service.dataDir, storyId)
+  const sameIds = (left, right) => {
+    const a = new Set((left ?? []).map(String))
+    const b = new Set((right ?? []).map(String))
+    return a.size === b.size && [...a].every(id => b.has(id))
+  }
+  const sameCardContent = (left, right) => left.every(card => {
+    const other = right.find(item => item.id === card.id)
+    return other && other.documentId === card.documentId && other.sha256 === card.sha256 && other.raw === card.raw
+  })
+  // A duplicate adoption is only a no-op when the live bindings are already
+  // clean. Stories polluted by the old replacement path keep the retired id;
+  // re-adopting the same version must repair that state instead of returning
+  // early and leaving both versions live. Stable identity means the id alone
+  // no longer proves the card bytes are current, so compare the actual version.
+  return (current.cardIds?.length ?? 0) === prepared.cardIds.length
+    && sameIds(current.cardIds, prepared.cardIds)
+    && currentDynamicCards.length === prepared.dynamicCards.length
+    && sameIds(currentDynamicCards.map(card => card.id), prepared.dynamicCards.map(card => card.id))
+    && sameCardContent(currentDynamicCards, prepared.dynamicCards)
+    && current.cardId === prepared.storyPatch.cardId
+    && (!Object.hasOwn(prepared.storyPatch, 'viewpointCardId') || current.viewpointCardId === prepared.storyPatch.viewpointCardId)
+    && (!Object.hasOwn(prepared.storyPatch, 'playerCardId') || current.playerCardId === prepared.storyPatch.playerCardId)
 }
 
 export function persistMaterialAdoption(service, storyId, prepared) {
+  if (typeof service.requireActiveStory === 'function') service.requireActiveStory(storyId)
   const current = service.storyMeta(storyId)
   if (!current) throw new Error('故事已归档或不存在。')
-  if (current.cardIds?.includes(prepared.cardId) && current.materialAdoptionVersion === prepared.storyPatch.materialAdoptionVersion - 1) return { cardId: prepared.cardId, cardIds: current.cardIds, receipt: prepared.receipt, deduped: true }
+  if (materialAdoptionIsClean(service, storyId, prepared)) {
+    return { cardId: prepared.cardId, cardIds: prepared.cardIds, receipt: prepared.receipt, deduped: true }
+  }
   if ((current.materialAdoptionVersion ?? 0) !== (prepared.storyPatch.materialAdoptionVersion - 1)) throw new Error('角色资料集合已变化，请重新确认。')
   writeReceipts(service.dataDir, storyId, prepared.receipts)
   writeDynamicCards(service.dataDir, storyId, prepared.dynamicCards)
@@ -150,10 +243,7 @@ export function writeReceipts(dir, storyId, receipts) {
 }
 
 export function readDynamicCards(dir, storyId) {
-  try {
-    const value = JSON.parse(readFileSync(join(dir, 'stories', storyId, 'dynamic-cards.json'), 'utf8'))
-    return Array.isArray(value?.cards) ? value.cards : []
-  } catch { return [] }
+  return readArrayFile(join(dir, 'stories', storyId, 'dynamic-cards.json'), 'cards')
 }
 
 export function writeDynamicCards(dir, storyId, cards) {
@@ -194,7 +284,10 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     render: (_args, value) => text(value),
   }
   const disposers = []
-  const when = ({ agent }) => Boolean(service.getBinding(String(agent?.session?.id ?? agent?.id ?? ''))?.storyId)
+  const when = ({ agent }) => {
+    const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
+    return Boolean(service.getBinding(sessionId)?.storyId || service.nativeJourneyPending?.(sessionId))
+  }
   disposers.push(ctx.tools.register(defineTool({
     name: 'sekai_material_search',
     description: 'Search only the user-authorized SEKAI material library for character cards, body cards, canon, places, events or supplements. Returns metadata and document IDs, not facts.',
@@ -218,10 +311,15 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     output,
     async execute(args, exec) {
       const { sessionId, storyId } = scoped(exec)
+      let archiveError = null
+      try {
+        if (typeof service.requireActiveStory === 'function') service.requireActiveStory(storyId)
+      } catch (error) { archiveError = error }
       const result = service.materialLibrary.read(args.documentId, args.expectedSha256 ?? null)
-      const events = runtimeOf(exec).events
-      const turnStart = runtimeOf(exec).turnStart
-      const previousAssistant = runtimeOf(exec).previousAssistant
+      const runtime = runtimeOf(exec)
+      const events = runtime.events
+      const turnStart = runtime.turnStart
+      const previousAssistant = runtime.previousAssistant
       const receipt = {
         documentId: result.document.id, name: result.document.name, kind: result.document.kind,
         sha256: result.document.sha256, relativePath: result.document.relativePath,
@@ -232,22 +330,38 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
       let group = null
       if (['character', 'body', 'supplement'].includes(result.document.kind)) {
         group = service.materialLibrary.readGroup(args.documentId)
-        if (group.status === 'unique' && !service.materialLibrary.materialConflict(group.documents[0])) {
+        if (archiveError) {
+          retention = { status: 'reference-only', archived: true, reason: '故事已归档或正在删除；本次只返回资料读取内容，不采纳、不写回执。' }
+        } else if (group.status === 'unique' && !service.materialLibrary.materialConflict(group.documents[0])) {
           const characterResult = service.materialLibrary.read(group.documents[0].id, group.documents[0].sha256)
-          const prepared = adoptMaterialCharacter(service, storyId, group.documents[0].id, { nativeSession: runtimeOf(exec).session, source: 'automatic-unique-read', result: characterResult })
-          const persisted = typeof service.withStoryWrite === 'function'
-            ? await service.withStoryWrite(storyId, async () => {
-              const current = service.storyMeta(storyId)
-              if (current?.cardIds?.includes(prepared.cardId)) {
-                receipt.evidence = readReceipts(service.dataDir, storyId).find(item => item.documentId === prepared.receipt.documentId && item.sha256 === prepared.receipt.sha256 && item.adopted)?.evidence ?? receipt.evidence
-                return { cardId: prepared.cardId, receipt: { ...prepared.receipt, evidence: receipt.evidence }, deduped: true }
-              }
-              await service.snapshotStory(storyId)
-              return persistMaterialAdoption(service, storyId, prepared)
-            })
-            : persistMaterialAdoption(service, storyId, prepared)
-          receipt.evidence = persisted.receipt.evidence
-          retention = { status: 'retained', cardId: persisted.cardId, associatedCharacterId: persisted.cardId, associatedDocuments: [], authority: 'reference-not-presence-or-author-fact' }
+          const prepared = adoptMaterialCharacter(service, storyId, group.documents[0].id, { nativeSession: runtime.session, source: 'automatic-unique-read', result: characterResult })
+          const writeAdoption = async () => {
+            if (typeof service.requireActiveStory === 'function') service.requireActiveStory(storyId)
+            if (materialAdoptionIsClean(service, storyId, prepared)) {
+              receipt.evidence = readReceipts(service.dataDir, storyId).find(item => item.documentId === prepared.receipt.documentId && item.sha256 === prepared.receipt.sha256 && item.adopted)?.evidence ?? receipt.evidence
+              return { cardId: prepared.cardId, receipt: { ...prepared.receipt, evidence: receipt.evidence }, deduped: true }
+            }
+            await service.snapshotStory(storyId)
+            return persistMaterialAdoption(service, storyId, prepared)
+          }
+          const hasStoryWrite = typeof service.withStoryWrite === 'function'
+          let persisted = null
+          try {
+            persisted = typeof service.withActiveStoryWrite === 'function'
+              ? await service.withActiveStoryWrite(storyId, writeAdoption)
+              : hasStoryWrite ? await service.withStoryWrite(storyId, writeAdoption) : await writeAdoption()
+          } catch (error) {
+            // 读取后、落盘前被归档/清理：不能把自动采用或回执写到归档故事上，
+            // 退回只读结果；非归档错误继续如实抛出。
+            if (!storyWriteBlocked(error)) throw error
+            archiveError = error
+          }
+          if (persisted) {
+            receipt.evidence = persisted.receipt.evidence
+            retention = { status: 'retained', cardId: persisted.cardId, associatedCharacterId: persisted.cardId, associatedDocuments: [], authority: 'reference-not-presence-or-author-fact' }
+          } else {
+            retention = { status: 'reference-only', archived: true, reason: '读取后、写回前故事已被归档或进入永久删除；本次只返回读取内容，不采纳、不写回执。' }
+          }
         } else retention = { status: 'confirmation-required', reason: group.reason ?? service.materialLibrary.materialConflict(group.documents[0]), candidates: group.candidates.map(doc => ({ id: doc.id, name: doc.name, sha256: doc.sha256 })) }
       }
       const first = { ...receipt, adopted: retention.status === 'retained', retention }
@@ -257,26 +371,89 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
         for (const document of group.documents) {
           if (document.id === result.document.id) continue
           const associated = service.materialLibrary.read(document.id, document.sha256)
+          const adopted = retention.status === 'retained'
           results.push({
             documentId: document.id, name: document.name, kind: document.kind, sha256: document.sha256,
             relativePath: document.relativePath, text: associated.text, storyId, sessionId, at: Date.now(),
-            adopted: true, source: 'automatic-associated-read', associatedCharacterId: retention.associatedCharacterId,
+            adopted, source: adopted ? 'automatic-associated-read' : 'associated-read-only',
+            ...(adopted ? { associatedCharacterId: retention.associatedCharacterId } : {}),
             authority: 'external-reference-not-author-fact', evidence: receipt.evidence,
           })
         }
       }
       const safe = lossless(results)
-      const existing = readReceipts(service.dataDir, storyId)
-      writeReceipts(service.dataDir, storyId, [
-        ...existing.filter(item => !safe.some(next => next.documentId === item.documentId && next.sha256 === item.sha256)),
-        ...safe.map(item => {
-          const first = existing.find(previous => previous.documentId === item.documentId && previous.sha256 === item.sha256 && previous.adopted === true)
-          return first?.evidence && item.adopted ? { ...item, evidence: first.evidence, at: first.at ?? item.at } : item
-        }),
-      ])
-      return lossless({ ...safe[0], associatedMaterials: safe.slice(1), note: 'The tool actually read every uniquely associated text. Retained references never assert presence, relationships or author facts.' })
+      const adoptionPersisted = retention.status === 'retained'
+      let receiptsWritten = adoptionPersisted
+      if (!archiveError) {
+        const persistReadReceipts = async () => {
+          // B3：尾段回执也必须在故事写锁内重新确认 active；不能沿用入口时
+          // 缓存的 archiveError 在锁外写入归档故事。
+          if (typeof service.requireActiveStory === 'function') service.requireActiveStory(storyId)
+          const existing = readReceipts(service.dataDir, storyId)
+          writeReceipts(service.dataDir, storyId, [
+            ...existing.filter(item => !safe.some(next => next.documentId === item.documentId && next.sha256 === item.sha256)),
+            ...safe.map(item => {
+              const first = existing.find(previous => previous.documentId === item.documentId && previous.sha256 === item.sha256 && previous.adopted === true)
+              return first?.evidence && item.adopted ? { ...item, evidence: first.evidence, at: first.at ?? item.at } : item
+            }),
+          ])
+        }
+        try {
+          if (typeof service.withActiveStoryWrite === 'function') await service.withActiveStoryWrite(storyId, persistReadReceipts)
+          else if (typeof service.withStoryWrite === 'function') await service.withStoryWrite(storyId, persistReadReceipts)
+          else await persistReadReceipts()
+          receiptsWritten = true
+        } catch (error) {
+          if (!storyWriteBlocked(error)) throw error
+          archiveError = error
+        }
+      }
+      const archived = Boolean(archiveError)
+      const archivedReadOnly = archived && !adoptionPersisted
+      const persisted = archived ? Boolean(receiptsWritten) : false
+      return lossless({
+        ...safe[0],
+        ...(archivedReadOnly ? {
+          adopted: false,
+          retention: { status: 'reference-only', archived: true, reason: '故事已归档或正在删除；本次只返回资料读取内容，不采纳、不写回执。' },
+        } : {}),
+        associatedMaterials: archivedReadOnly ? safe.slice(1).map(item => ({ ...item, adopted: false, source: item.adopted ? 'associated-read-only' : item.source, ...(item.associatedCharacterId ? { associatedCharacterId: undefined } : {}) })) : safe.slice(1),
+        ...(archived ? { archived: true, receiptPersisted: persisted, archiveReason: archiveError instanceof Error ? archiveError.message : String(archiveError) } : {}),
+        note: archived
+          ? (adoptionPersisted
+            ? 'The story was archived after this tool had already persisted the adoption; the adoption receipt remains on disk, while no further read receipt was written outside the active-story boundary. Restore the story before further material actions.'
+            : 'The story is archived or being purged; the tool returned the material text read-only and did not adopt it or persist any receipt. Restore the story first for adoption/receipt writes.')
+          : 'The tool actually read every uniquely associated text. Retained references never assert presence, relationships or author facts.',
+      })
     },
   }), { when }))
+  const whenConsider = ({ agent }) => {
+    const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
+    const binding = service.getBinding(sessionId)
+    if (!binding?.storyId) return Boolean(service.nativeJourneyPending?.(sessionId))
+    try { return service.storyMeta(binding.storyId)?.stage2?.enabled !== false } catch { return false }
+  }
+  disposers.push(ctx.tools.register(defineTool({
+    name: 'character_consider',
+    description: 'Read-only foreground consideration for whether a SEKAI character might initiate an action or contact from their own perspective. Builds a transient CharacterView on demand (no persistent mini card, no background trigger), calls the host-configured model in isolation, and returns a candidate intent only. It never writes world facts, character state, or communication delivery. Use only when the current scene gives a concrete reason to consider an offstage or re-entering character; do not call every turn or for author-controlled characters.',
+    parameters: {
+      characterId: { type: 'string', required: true, description: 'Character card id from this story\'s character cards: pass the complete ref-… id as shown in the story cards or material results; a unique prefix of a valid id is accepted, and unknown ids return the available list.' },
+      situation: { type: 'string', description: 'Optional public situation framing (time, place, recent arrangement) visible to the character.' },
+      question: { type: 'string', description: 'Optional question for the consideration, e.g. whether to contact the author.' },
+    },
+    output,
+    async execute(args, exec) {
+      const { storyId } = scoped(exec)
+      const input = args && typeof args === 'object' ? args : {}
+      const result = await service.considerCharacter(storyId, {
+        characterId: input.characterId,
+        situation: input.situation,
+        question: input.question,
+        signal: exec.signal ?? exec.abortSignal,
+      })
+      return lossless(result)
+    },
+  }), { when: whenConsider }))
   if (scope !== undefined) installedToolScopes.set(scope, disposers)
   if (agentKey) {
     installedToolAgents.set(agentKey, disposers)

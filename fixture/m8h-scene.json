@@ -1,0 +1,8 @@
+{
+  "_disclosure": "合成重建夹具（非历史原件）。原 home/roleplay-lab/stories/story-20261111084903-1eed71/scene.json 与 captures wire 均不可得；本文件按 scene-presentation.test.mjs 的 partsFor 契约提供最小场景形状（time/location/light/sound/present），不声称与历史 M8-G wire 逐字对应。",
+  "time": "清晨",
+  "location": "旧站台",
+  "light": "薄雾",
+  "sound": "远处钟声",
+  "present": ["沈舟", "伊莱"]
+}

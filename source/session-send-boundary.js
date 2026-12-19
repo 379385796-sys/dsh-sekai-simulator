@@ -5,12 +5,14 @@ import { isDeepStrictEqual } from 'node:util'
 import { admissionDeniedStream } from './request-admission.js'
 import { FORK_REFUSAL, NativeForkRefusal } from './native-fork.js'
 
-const UNCLAIMED = { code: 'E_SEKAI_FORK_UNCLAIMED', reason: '此故事 Fork 没有已验证的预登记与认领，已阻止发送。请在故事世界使用「认领官方分支」核对历史切点。' }
+const UNCLAIMED = { code: 'E_SEKAI_FORK_UNCLAIMED', reason: '此会话是尚未认领的 SEKAI 原生分支，已阻止发送。请在本会话输入区上方的「此会话是尚未认领的原生分支」提示中核对历史切点并确认恢复，完成后再发送。' }
 const REWOUND = { code: 'E_SEKAI_STORY_REWOUND', reason: '此故事的原生聊天已执行 Rewind，账本仍保留原轮次。此会话只能查看记录，不能继续推演。' }
 const UNVERIFIED = { code: 'E_SEKAI_SESSION_BOUNDARY_UNVERIFIED', reason: '无法核对故事会话的持久边界，已阻止发送。' }
 
 const BINDING_FILE = { code: 'E_SEKAI_BINDINGS_UNAVAILABLE', reason: '故事绑定文件损坏或无法读取，已阻止发送。请恢复绑定文件并重新加载。' }
 const BINDING_MISSING = { code: 'E_SEKAI_BINDING_MISSING', reason: '此会话保留 SEKAI 故事身份，但当前缺少故事绑定，已阻止发送。' }
+const SETUP_REQUIRED = { code: 'E_SEKAI_SETUP_REQUIRED', reason: '请先打开「故事设定」完成开局并保存，再发送消息；保存后即可在这个会话开始推演。' }
+const PENDING_OPENING_ATTACHMENTS = { code: 'E_SEKAI_OPENING_ATTACHMENTS_PENDING', reason: '故事设定里有已保存的图片。直接发送原生消息不会附带它们；请点击「开始推演」发送已保存设定，或在「故事设定」中移除图片后再直接发送。' }
 const HISTORY_MISMATCH = { code: 'E_SEKAI_BINDING_HISTORY_MISMATCH', reason: '原生会话已完成的正文与故事账本不一致，已阻止发送。未自动补记历史。' }
 
 function sourceKind(event) {
@@ -89,7 +91,7 @@ function historyMatchesLedger(events, storyId, sessionId, ledger) {
   return recorded.size === 0
 }
 
-export async function sessionSendRefusal(ctx, service, sessionId, observedSession) {
+export async function sessionSendRefusal(ctx, service, sessionId, observedSession, checks = {}) {
   if (typeof sessionId !== 'string' || !sessionId) return null
   let host
   try { host = observedSession ?? await sessionRecord(ctx, sessionId) }
@@ -132,8 +134,10 @@ export async function sessionSendRefusal(ctx, service, sessionId, observedSessio
   const firstStoryEvent = events.findIndex(event =>
     sourceKind(event)?.startsWith?.('roleplay-lab/') ||
     (event.type === 'agent-preset/selected' && event.data?.agentPreset === service.presetId))
-  const storyHistory = session.agentPreset === service.presetId || storyPreset || firstStoryEvent >= 0 || parentBound
-  if (!known && !storyHistory) return null
+  // 原生新会话里选择了 SEKAI Agent 时，先引导作者完成「故事设定」并保存开局；
+  // 保存会建立故事绑定，随后才能发送。切回其他 Agent 的普通会话不受影响。
+  const priorStoryEvents = events.some(event => sourceKind(event)?.startsWith?.('roleplay-lab/'))
+  if (!known && !priorStoryEvents && !parentBound && !claim) return storyPreset ? SETUP_REQUIRED : null
   if (rewindMarkerOf(events)) return REWOUND
   if (!binding) return noMapping
 
@@ -149,6 +153,13 @@ export async function sessionSendRefusal(ctx, service, sessionId, observedSessio
     return source?.kind === CONTEXT_SOURCE && (source.sessionId !== sessionId || source.storyId !== binding.storyId)
   })
   if (wrongStory) return UNVERIFIED
+  if (checks.pendingAttachments && !story.journeyLaunch) {
+    let materials = null
+    try { materials = service.storyMaterials(story) } catch { /* 损坏的引用快照由既有读取路径报告 */ }
+    if ((materials?.attachments?.length ?? 0) > 0 && !events.some(event => event.type === 'assistant/message')) {
+      return PENDING_OPENING_ATTACHMENTS
+    }
+  }
   const ledger = service.storyLedgerForSend?.(binding.storyId)
   if (ledger && !historyMatchesLedger(ownEvents, binding.storyId, sessionId, ledger)) return HISTORY_MISMATCH
   return null
@@ -159,7 +170,7 @@ export function installSessionSendBoundary(ctx, service) {
   // checks the target Session before the scoped narration admission and all adapters.
   ctx.on('llm/stream', async function* (options, next) {
     let refusal
-    try { refusal = await sessionSendRefusal(ctx, service, options.sessionId) }
+    try { refusal = await sessionSendRefusal(ctx, service, options.sessionId, undefined, { pendingAttachments: true }) }
     catch { refusal = UNVERIFIED }
     if (refusal) {
       ctx.logger?.info?.('roleplay-lab send refused: %s session=%s purpose=%s', refusal.code, options.sessionId, options.purpose ?? 'narration')

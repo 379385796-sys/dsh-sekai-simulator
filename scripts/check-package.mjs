@@ -48,7 +48,7 @@ if (!pkg.peerDependencies?.['@deepseek-ai/dsh-llm']) fail('缺少 @deepseek-ai/d
 if (!pkg.peerDependencies?.['@deepseek-ai/dsh-home-paths']) fail('缺少 @deepseek-ai/dsh-home-paths peerDependency（运行时实际 import）');
 else ok('peerDependencies 含 cordis / dsh-llm / dsh-home-paths');
 if (pkg.dependencies?.zod !== '4.4.3') fail(`zod 依赖应固定 4.4.3，实际 ${pkg.dependencies?.zod}`);
-for (const required of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES/zod-LICENSE', 'legacy-production-rules/manifest.json']) {
+for (const required of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES/zod-LICENSE', 'production-rules/manifest.json']) {
   if (!existsSync(join(root, required))) fail(`发布/回退必需文件缺失：${required}`);
   else ok(`存在 ${required}`);
 }
@@ -122,8 +122,9 @@ else {
     }
     fail(`patch 行 ${row.id} 引用未知包：${row.name}`);
   }
-  if (!/ruleIntegrity:\s*production(?:-beta1)?\b/.test(patch)) fail('patch 未声明受支持的 production 规则策略');
-  else ok(`patch 声明 ${patch.match(/ruleIntegrity:\s*(production(?:-beta1)?)\b/)?.[1]}`);
+  const declaredRulePolicy = (patch.split('ruleIntegrity:')[1] || '').trim().split(/[^A-Za-z0-9-]/)[0];
+  if (!['production', 'production-beta1', 'production-r2', 'production-r3'].includes(declaredRulePolicy)) fail('patch 未声明受支持的 production 规则策略');
+  else ok(`patch 声明 ${declaredRulePolicy}`);
 }
 
 // 5) 运行时 import 全部可解析
@@ -161,17 +162,43 @@ for (const file of sourceFiles) {
 }
 ok(`扫描 ${sourceFiles.length} 个服务端模块、${importCount} 条 import，全部可解析`);
 
-// 6) 生产规则包存在且清单可解析
+// 6) 生产规则包存在、schema 正确、逐文件哈希与内容约束
 const ruleManifest = join(root, 'production-rules/manifest.json');
 if (!existsSync(ruleManifest)) fail('production-rules/manifest.json 缺失');
 else {
   const manifest = JSON.parse(readFileSync(ruleManifest, 'utf8'));
   const sha = createHash('sha256').update(readFileSync(ruleManifest)).digest('hex');
-  ok(`生产规则清单 ${manifest.id}@${manifest.version}，manifest sha256 ${sha.slice(0, 12)}…`);
+  ok(`生产规则清单 ${manifest.id}@${manifest.version}，schema ${manifest.schema}，manifest sha256 ${sha.slice(0, 12)}…`);
+  if (manifest.schema !== 'sekai-rule-pack/2') fail(`生产规则清单 schema 应为 sekai-rule-pack/2，实际 ${manifest.schema}`);
+  if (manifest.source?.manuscriptDistributed === false) ok('清单声明不随包分发研究原稿');
+  else fail('清单缺少 manuscriptDistributed:false');
+  const forbiddenNames = ['角色推演总则 v6.1.4.txt', '纯角色推演指南 v1.1.6.txt', '角色推演总则 v6.1.3.txt', '纯角色推演指南 v1.1.5.txt', '角色推演调用表 v1.6.1.txt', '纯角色推演调用表 v1.3.3.txt', '角色推演场景种子卡 v1.4.1.txt'];
   for (const file of manifest.files ?? []) {
     const abs = join(root, 'production-rules', file.path);
-    if (!existsSync(abs)) fail(`生产规则文件缺失：${file.path}`);
+    if (!existsSync(abs)) { fail(`生产规则文件缺失：${file.path}`); continue; }
+    const bytes = readFileSync(abs);
+    const actual = createHash('sha256').update(bytes).digest('hex');
+    if (actual !== file.sha256) fail(`生产规则文件哈希不一致：${file.path}`);
+    const text = bytes.toString('utf8');
+    if (text.charCodeAt(0) === 0xFEFF) fail(`生产规则文件不应带 BOM：${file.path}`);
+    if (bytes.length !== Buffer.byteLength(text, 'utf8')) fail(`生产规则文件编码异常：${file.path}`);
+    if (!text.endsWith('\n')) fail(`生产规则文件应以 LF 结尾：${file.path}`);
+    if (forbiddenNames.some(name => text.includes(name))) fail(`生产规则文件含原稿文件名/旧原稿标题：${file.path}`);
+    if (/必查（6\s*条|生成即写回|写回是锁|戏剧节点停止|停止分两级/u.test(text)) fail(`生产规则文件含已废弃机制：${file.path}`);
+    if (file.chars !== text.length) fail(`生产规则字符数不一致：${file.path}`);
+    if (text.includes('\r')) fail(`生产规则文件应为 LF：${file.path}`);
   }
+  const names = (manifest.files ?? []).map(file => file.path).sort();
+  if (JSON.stringify(names) !== JSON.stringify(['formal.runtime.txt', 'pure.runtime.txt', 'scene-seed.runtime.txt'])) fail('生产规则文件集应为 formal/pure/scene-seed 三个运行文件');
+  else ok('生产运行文件 3 个（formal/pure/scene-seed），无原稿 TXT');
+  const declared = new Set(['manifest.json', ...names]);
+  for (const name of readdirSync(join(root, 'production-rules'))) if (!declared.has(name)) fail(`production-rules 含未声明文件：${name}`);
+}
+
+// 6b) 正式发行文档与白名单声明
+for (const required of ['README.md', 'CHANGELOG.md', 'docs/INSTALL.zh-CN.md']) {
+  if (!existsSync(join(root, required))) fail(`正式发行文档缺失：${required}`);
+  else ok(`存在正式发行文档 ${required}`);
 }
 
 // 7) 可选：检查 tarball 内容
@@ -182,6 +209,10 @@ if (tarballFlag > 0) {
   else {
     const buf = gunzipSync(readFileSync(tgz));
     const entries = [];
+    const contents = new Map();
+    // npm/pnpm pack 对 Unicode 长路径写 PAX 扩展头（type=x，path=...），
+    // 紧随其后的普通头名字只是 PaxHeader 占位；不做还原会漏检这些文件。
+    let paxPath = null;
     for (let offset = 0; offset + 512 <= buf.length; ) {
       const header = buf.subarray(offset, offset + 512);
       if (header.every((b) => b === 0)) break;
@@ -189,20 +220,132 @@ if (tarballFlag > 0) {
       const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
       const sizeOctal = header.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
       const size = parseInt(sizeOctal || '0', 8) || 0;
-      entries.push(prefix ? `${prefix}/${name}` : name);
+      const type = String.fromCharCode(header[156] || 48);
+      const body = buf.subarray(offset + 512, offset + 512 + size);
+      const declared = prefix ? `${prefix}/${name}` : name;
+      if (type === 'x' || type === 'g' || type === 'L') {
+        if (type === 'L') paxPath = body.toString('utf8').replace(/\0.*$/, '');
+        else {
+          // PAX 记录格式： "<长度> <key>=<value>\n"
+          let cursor = 0;
+          while (cursor < body.length) {
+            const end = body.indexOf(0x0a, cursor);
+            if (end < 0) break;
+            const record = body.subarray(cursor, end).toString('utf8');
+            cursor = end + 1;
+            const space = record.indexOf(' ');
+            if (space < 0) continue;
+            const pair = record.slice(space + 1);
+            const eq = pair.indexOf('=');
+            if (eq < 0) continue;
+            if (pair.slice(0, eq) === 'path') paxPath = pair.slice(eq + 1);
+          }
+        }
+        offset += 512 + Math.ceil(size / 512) * 512;
+        continue;
+      }
+      const full = type === 'x' ? declared : (paxPath ?? declared);
+      paxPath = null;
+      entries.push(full);
+      if (type === '0' || type === '\0') contents.set(full, body);
       offset += 512 + Math.ceil(size / 512) * 512;
     }
     const must = [
       'package/package.json', 'package/source/index.js', 'package/source/client.js',
-      'package/source/cordis.patch.yml', 'package/production-rules/manifest.json',
-      'package/legacy-production-rules/manifest.json', 'package/LICENSE',
+      'package/source/agent.js', 'package/source/cordis.patch.yml', 'package/source/deploy-production-rules.mjs',
+      'package/source/sekai-ui/cover.webp', 'package/source/sekai-ui/portrait.webp', 'package/source/sekai-ui/scene.webp',
+      'package/source/locale/en.json',
+      'package/production-rules/manifest.json',
+      'package/production-rules/formal.runtime.txt', 'package/production-rules/pure.runtime.txt',
+      'package/production-rules/scene-seed.runtime.txt', 'package/LICENSE',
       'package/THIRD_PARTY_NOTICES.md', 'package/THIRD_PARTY_LICENSES/zod-LICENSE',
-      'package/validation/README.md',
+      'package/README.md', 'package/CHANGELOG.md', 'package/docs/INSTALL.zh-CN.md',
     ];
     for (const name of must) if (!entries.includes(name)) fail(`tarball 缺少 ${name}`);
-    if (entries.some((name) => name.includes('node_modules/'))) fail('tarball 不应包含 node_modules');
-    if (entries.some((name) => name.includes('/source/test/'))) fail('tarball 不应包含 source/test');
-    ok(`tarball 内容 ${entries.length} 项，关键文件齐全，无 node_modules / 测试目录`);
+    // 正式安装包采用明确的发行白名单：白名单之外的文件一律拒绝，避免测试/夹具/诊断/历史材料入包。
+    const allowedExact = new Set(must);
+    const allowedFile = (name) => {
+      if (allowedExact.has(name)) return true;
+      if (!name.startsWith('package/')) return false;
+      const rest = name.slice('package/'.length);
+      if (rest.startsWith('source/')) {
+        if (rest.startsWith('source/test/') || rest.startsWith('source/rules/') || rest.startsWith('source/node_modules/')) return false;
+        if (rest === 'source/README.md' || rest === 'source/THIRD_PARTY_NOTICES.md' || rest === 'source/package.json') return false;
+        if (rest.endsWith('.test.mjs') || rest.endsWith('.test.js')) return false;
+        // 运行源码目录不携带 Markdown：人物卡、说明稿等资料必须放到作者数据目录或开发夹具，不得以运行资源入包。
+        return /^source\/.+\.(?:js|mjs|json|txt|webp|yml)$/.test(rest);
+      }
+      if (rest.startsWith('production-rules/')) return /^production-rules\/[^/]+$/.test(rest);
+      if (rest.startsWith('THIRD_PARTY_LICENSES/')) return /^THIRD_PARTY_LICENSES\/[^/]+$/.test(rest);
+      return false;
+    };
+    const allowedDirs = new Set();
+    for (const name of entries) {
+      if (name.endsWith('/')) continue;
+      if (!allowedFile(name)) continue;
+      let dir = name;
+      while (dir.includes('/')) {
+        dir = dir.slice(0, dir.lastIndexOf('/'));
+        allowedDirs.add(dir + '/');
+      }
+    }
+    const forbiddenPatterns = [
+      [/node_modules\//, '不应包含 node_modules'],
+      [/\/source\/test\//, '不应包含 source/test 测试源码'],
+      [/\/source\/rules\//, '不应包含 source/rules 合成测试规则'],
+      [/\/source\/cards\//, '不应包含 source/cards 测试人物卡目录'],
+      [/\/cards\/[^/]+\.(?:md|txt)$/, '不应包含人物卡/测试人物卡文件'],
+      [/\/legacy-production-rules\//, '不应默认携带旧版规则原稿'],
+      [/production-rules\/[^/]*(?:总则|指南|调用表|种子卡)[^/]*\.txt$/u, '不应携带原稿 TXT'],
+      [/\/docs\/(?!INSTALL\.zh-CN\.md$)/, 'docs 只允许 INSTALL.zh-CN.md'],
+      [/\/AGENTS\.md$/, '不应包含维护者接续文档 AGENTS.md'],
+      [/\/validation\//, '不应包含 validation 历史验证材料'],
+      [/\/scripts\//, '不应包含开发脚本'],
+      [/\/release\//, '不应包含历史候选安装包/发布锁'],
+      [/\.tgz$/, '不应包含安装包'],
+      [/\/(?:probes|corpus|fixture|production-rule-fixture|_stage\d|_r2_work|baseline_snapshot)\//, '不应包含测试夹具/沙箱/历史工作目录'],
+      [/\/(?:\.git|\.DS_Store|Thumbs\.db|node_modules)\b/, '不应包含 Git 元数据或系统垃圾文件'],
+      [/\.(?:log|tmp|bak|orig|rej)$/, '不应包含日志/临时文件'],
+      [/\/source\/(?:README\.md|THIRD_PARTY_NOTICES\.md|package\.json)$/, '不应包含 source 下的旧开发文档/旧清单'],
+      [/\/RELEASE_NOTES[^/]*\.md$/, '不应包含独立发布公告文件（发行摘要由 GitHub Release 提供，演进记录统一在 CHANGELOG.md）'],
+    ];
+    for (const [pattern, message] of forbiddenPatterns) {
+      const hit = entries.find((name) => pattern.test(name));
+      if (hit) fail(`tarball ${message}：${hit}`);
+    }
+    const nonWhitelisted = [];
+    for (const name of entries) {
+      if (name.endsWith('/')) {
+        if (!allowedDirs.has(name) && name !== 'package/') nonWhitelisted.push(name);
+        continue;
+      }
+      if (!allowedFile(name)) nonWhitelisted.push(name);
+    }
+    if (nonWhitelisted.length) fail(`tarball 含白名单外文件（${nonWhitelisted.length} 项）：${nonWhitelisted.slice(0, 12).join(', ')}${nonWhitelisted.length > 12 ? ' …' : ''}`);
+    if (!entries.some((name) => name === 'package/production-rules/formal.runtime.txt') || !entries.some((name) => name === 'package/production-rules/pure.runtime.txt') || !entries.some((name) => name === 'package/production-rules/scene-seed.runtime.txt')) fail('tarball 缺少编译运行规则文件');
+    ok(`tarball 内容 ${entries.length} 项，关键文件齐全，全部在白名单内，无测试/夹具/诊断/历史材料`);
+    // 合成测试人物卡不得以任何文本形式入包（包括改名的 Phase 1 合成卡）。
+    for (const [name, bytes] of contents) {
+      if (!/\.(?:md|txt|json|yml)$/.test(name)) continue;
+      const text = bytes.toString('utf8');
+      if (text.includes('PHASE1-CARD') || text.includes('合成测试角色')) fail(`tarball 含 Phase 1 合成测试人物卡内容：${name}`);
+    }
+    if (!entries.some((name) => name.startsWith('package/source/cards/'))) ok('tarball 不含 source/cards 测试人物卡目录');
+    // 逐字节比对包内普通文件与当前工作树，防止"包结构正确但内容不是本轮产物"。
+    // npm pack 会规范化根 package.json 的末尾换行，JSON 语义一致时允许这一处差异。
+    let compared = 0;
+    let normalized = 0;
+    for (const [name, bytes] of contents) {
+      if (!name.startsWith('package/')) continue;
+      const rel = name.slice('package/'.length);
+      const local = join(root, rel);
+      if (!existsSync(local)) { fail(`tarball 文件在工作树中不存在：${rel}`); continue; }
+      const current = readFileSync(local);
+      if (current.equals(bytes)) { compared += 1; continue; }
+      if (rel === 'package.json' && current.toString('utf8').trimEnd() === bytes.toString('utf8').trimEnd()) { normalized += 1; continue; }
+      fail(`tarball 内容与工作树不一致：${rel}`);
+    }
+    ok(`tarball ${contents.size} 个普通文件逐字节核对：${compared} 个完全一致${normalized ? `，${normalized} 个 pack 末尾换行规范化` : ''}`);
     const sha = createHash('sha256').update(readFileSync(tgz)).digest('hex');
     ok(`tarball sha256 ${sha}`);
   }

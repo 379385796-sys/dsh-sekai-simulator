@@ -51,6 +51,9 @@ export function normalizeResponse(value) {
       eventId: text(item.eventId),
       hearerId: item.hearerId === null ? null : text(item.hearerId),
       speakerId: item.speakerId === null ? null : text(item.speakerId),
+      // B3：远程/电话/消息的 H 必须由渠道记录与回执证明，不能靠“两人不同框”放宽门禁。
+      channelId: item.channelId === null || item.channelId === undefined || item.channelId === '' ? null : text(item.channelId),
+      messageId: item.messageId === null || item.messageId === undefined || item.messageId === '' ? null : text(item.messageId),
       start: finite(item.start) ? Math.trunc(item.start) : null,
       end: finite(item.end) ? Math.trunc(item.end) : null,
       quote: text(item.quote),
@@ -88,18 +91,28 @@ const SYSTEM = `你是 SEKAI 的「认知整理子代理」。你只读一批已
 - start/end 可以省略：程序会在该轮正文里按原话唯一定位。若你确定下标，也可以给出，
   但必须满足 text.slice(start,end) === quote；不确定就不要写。
 - H 的 quote 必须是引号内的原话，不超过 300 字；proposition 用原话，不概括。
+- 电话、语音、短信、群聊等非物理同场的 H：必须从【渠道记录】中选择与轮次、发送者、接收者匹配的 channelId 与 messageId；只有该接收者的回执为 read 或 answered 才算听到/读到，未读、未接、未送达、queued、missed、unanswered、unreachable 不得作为 H。不要自行编造 channelId/messageId，没有匹配记录就输出 U。
+- 群聊按逐人回执判断：只对实际已读/接听的 hearer 输出 H；其他成员不得因为“在群里”就自动共享内容。
 - "心想/梦见/如果/要是/明天会说/本来要说/打算说"不是已经发生的交流。
 - 不输出世界事实、事件真相、未来剧情。
 - 不确定就输出 U，或降低 confidence；不要为凑数编造。
 
 输出：只输出一个 JSON 对象，不要解释、不要声明缺口、不要提问、不要 Markdown 围栏。`
 
+/** 批次里的在场标签必须保留四态语义，不能把 unlisted/unconfirmed 缩写成“（无）”。 */
+function presenceLabel(item) {
+  if (item.presenceStatus === 'none') return '（无）'
+  if (item.presenceStatus === 'unlisted') return '未列出（不表示无人）'
+  if (item.presenceStatus === 'unconfirmed') return '未确认'
+  return (Array.isArray(item.present) && item.present.length ? item.present.join('、') : '（无）')
+}
+
 /**
  * 组装一次批次请求。
  * events 必须已经过 resolve.js 的全文解析；excerpt-only 的事件不进入语义批处理，
  * 否则模型会"读懂"一段程序无法证明属于本轮正文的摘录。
  */
-export function buildBatchRequest({ storyId, batchId, trigger, window, cast = [], aliases = [], events = [], knownLines = [], nowSeq = 0 }) {
+export function buildBatchRequest({ storyId, batchId, trigger, window, cast = [], aliases = [], events = [], knownLines = [], channels = [], nowSeq = 0 }) {
   const roster = cast.map(card => `${card.id}=${card.name}`).join('；')
   const lines = []
   lines.push(`【批次】story=${storyId} batch=${batchId} trigger=${trigger?.kind ?? 'batch-window'} 当前最后事件序号=${nowSeq}`)
@@ -107,18 +120,29 @@ export function buildBatchRequest({ storyId, batchId, trigger, window, cast = []
   lines.push(`【作者控制身份】${aliases.length ? aliases.join('、') : '无'}`)
   lines.push(`【已有认知摘要】${knownLines.length ? '' : '（无）'}`)
   for (const line of knownLines.slice(0, 24)) lines.push(`- ${line}`)
-  lines.push('【轮次】按时间顺序；每段前的在场名单是该轮请求实际的 scene.present。')
+  // B3：只列已登记的渠道/消息/逐人回执；没有记录就不应产生远程 H。
+  if (Array.isArray(channels) && channels.length > 0) {
+    lines.push('【渠道记录（仅证明发送与回执，不改变 H/B/U 类型）】')
+    for (const item of channels.slice(-24)) {
+      const receipts = Object.entries(item.receipts ?? {}).map(([id, status]) => `${id}=${status}`).join('、') || '（无）'
+      lines.push(`- channel=${item.channelId} kind=${item.kind} message=${item.messageId} event=${item.eventId} speaker=${item.speakerId} recipients=${item.recipientIds.join('、')} status=${item.status} receipts=${receipts}`)
+    }
+  } else {
+    lines.push('【渠道记录】无。远程/电话/消息场景的 H 只能输出 U，除非正文有已登记且已读/接听的匹配记录。')
+  }
+  lines.push('【轮次】按时间顺序；每段前的在场名单是该轮请求的实际在场依据；未列出/未确认不等于无人。')
   for (const item of events) {
     lines.push('')
-    lines.push(`### ${item.eventId} | 第${item.turnSeq}轮 | seq=${item.seq} | 在场：${item.present.join('、') || '（无）'} | 地点：${item.location || '未知'} | 时间：${item.time || '未知'} | 来源：${item.tier}（${item.text.length}字）`)
+    lines.push(`### ${item.eventId} | 第${item.turnSeq}轮 | seq=${item.seq} | 在场：${presenceLabel(item)} | 地点：${item.location || '未知'} | 时间：${item.time || '未知'} | 来源：${item.tier}（${item.text.length}字）`)
     lines.push(item.text)
   }
   lines.push('')
   lines.push('【输出格式｜必须逐字遵守】')
-  lines.push('{"candidates":[{"type":"H","eventId":"e-000002","hearerId":"ye","speakerId":"xu","start":10,"end":25,"quote":"原文逐字片段","reception":"full","basis":"action-attribution","proposition":"同一段原文","confidence":0.9,"attribution":{"start":0,"end":9,"quote":"归属片段"},"notes":""}]}')
+  lines.push('{"candidates":[{"type":"H","eventId":"e-000002","hearerId":"ye","speakerId":"xu","start":10,"end":25,"quote":"原文逐字片段","reception":"full","basis":"action-attribution","proposition":"同一段原文","confidence":0.9,"attribution":{"start":0,"end":9,"quote":"归属片段"},"channelId":null,"messageId":null,"notes":""}]}')
   lines.push('- 顶层只有 candidates 一个键；没有候选就输出 {"candidates":[]}。')
   lines.push('- type 只能是 H（听到原话）/B（形成理解或误解）/U（无法判断）。')
   lines.push('- hearerId 是听到的人，speakerId 是说话的人；两者都必须是上面名单里的 id。')
+  lines.push('- 物理同场的 H 可省略 channelId/messageId；非物理同场（电话/消息/群聊）必须给出匹配的 channelId 与 messageId，且该 hearer 回执为 read 或 answered。')
   lines.push('- quote 必须与正文逐字一致（含标点）；start/end 可省略，程序会唯一定位。')
   lines.push(`- 只处理上面 ${events.length} 个轮次。除该 JSON 外不要输出任何字符。`)
   return {

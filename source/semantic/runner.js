@@ -12,6 +12,7 @@ import { resolveEventText } from './resolve.js'
 import { gateCandidates, verifyBinding } from './gate.js'
 import { pendingTurns, planBatch, semanticConfig } from './scheduler.js'
 import { appendPass, batchIdFor, CALL_DIR, hashOf } from './pass.js'
+import { PRESENCE_STATUS, presenceNames, resolvePresence } from '../stage2/presence.js'
 
 const activeIdsOf = (events) => {
   const status = new Map(events.map(event => [event.id, event.status ?? 'committed']))
@@ -33,10 +34,23 @@ function knownLinesFrom(facts = [], cast = [], limit = 24) {
   return lines
 }
 
-function presentNamesOf(event, cast) {
-  const present = event?.evidence?.communication?.request?.scene?.present
-  if (Array.isArray(present) && present.length > 0) return present
-  return (event.actors ?? []).map(id => cast.find(card => card.id === id)?.name ?? id)
+function presenceInfoOf(event, cast) {
+  const scene = event?.evidence?.communication?.request?.scene
+  // Stage 2：四态 presence 是唯一在场依据；unlisted/unconfirmed 不能回退到
+  // event.actors 推断“在场”，none 才是真的无人。旧请求没有 presence 时保持原逻辑。
+  if (scene?.presence && typeof scene.presence === 'object' && !Array.isArray(scene.presence)) {
+    const presence = resolvePresence({ scene, confirmed: true, source: scene.presence.source ?? 'legacy' })
+    return {
+      present: presence.status === PRESENCE_STATUS.LISTED ? presenceNames(presence) : [],
+      presenceStatus: presence.status,
+    }
+  }
+  const present = scene?.present
+  if (Array.isArray(present) && present.length > 0) return { present, presenceStatus: 'legacy' }
+  return {
+    present: (event.actors ?? []).map(id => cast.find(card => card.id === id)?.name ?? id),
+    presenceStatus: 'legacy',
+  }
 }
 
 /**
@@ -51,6 +65,7 @@ export async function runSemanticPass({
   cast = [],
   aliases = [],
   facts = [],
+  channels = [],
   query = '',
   nativeEvents = [],
   call,
@@ -92,10 +107,12 @@ export async function runSemanticPass({
       excluded.push({ eventId: event.id, seq: event.seq, tier: resolved.tier, reason: `binding-${binding.reason}` })
       continue
     }
+    const presence = presenceInfoOf(event, cast)
     batch.set(event.id, {
       event,
       resolved,
-      present: presentNamesOf(event, cast),
+      present: presence.present,
+      presenceStatus: presence.presenceStatus,
       turnSeq: event.evidence?.communication?.request?.turn ?? null,
       location: event.location ?? event.evidence?.communication?.request?.scene?.location ?? '',
       time: event.evidence?.communication?.request?.scene?.time ?? '',
@@ -118,12 +135,14 @@ export async function runSemanticPass({
     cast,
     aliases,
     knownLines: knownLinesFrom(facts, cast),
+    channels,
     nowSeq: toSeq,
     events: ordered.map(item => ({
       eventId: item.event.id,
       seq: item.event.seq,
       turnSeq: item.turnSeq,
       present: item.present,
+      presenceStatus: item.presenceStatus,
       location: item.location,
       time: item.time,
       tier: item.resolved.tier,
@@ -208,7 +227,7 @@ export async function runSemanticPass({
     return { status: 'failed', reason: normalized.reason, pass: failed, plan, excluded }
   }
 
-  const gated = gateCandidates({ candidates: normalized.candidates, batch, cast: castMap, aliases, activeIds: activeIdsOf(events) })
+  const gated = gateCandidates({ candidates: normalized.candidates, batch, cast: castMap, aliases, activeIds: activeIdsOf(events), channels })
   const pass = appendPass(storyDir, {
     ...base,
     status: 'ran',

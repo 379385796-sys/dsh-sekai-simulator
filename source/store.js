@@ -16,11 +16,11 @@
  *
  * 本模块不依赖 cordis 或任何宿主 API，可直接用 node --test 单测。
  */
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { deriveCommunication } from './communication.js'
-import { readPasses, verifyPass } from './semantic/pass.js'
+import { passRevision, readPasses, verifyPass } from './semantic/pass.js'
 import { pendingWindow } from './semantic/scheduler.js'
 import { stableFactId } from './evidence-link.js'
 
@@ -58,17 +58,32 @@ export function normalizeProposition(proposition) {
 }
 
 /**
- * 文本摘录：账本不复制整轮正文，只保留可核验的引用（头尾摘录 + 全文哈希）。
- * 正文权威仍在会话日志里，账本只做"发生了什么"的可追溯索引。
+ * 文本摘录：账本不把整轮正文当作事实，只保留可核验的引用（头尾摘录 + 全文哈希）。
+ * P1-3：长正文可选保存完整副本（含独立哈希）供中段事实检索与语义解析使用；
+ * 完整副本只是原文证据，不升级为事实，也不能绕过作者确认。
  */
-export function excerpt(text, { head = 480, tail = 160 } = {}) {
+export const FULL_TEXT_LIMIT = 12000
+
+export function excerpt(text, { head = 480, tail = 160, includeFullText = false } = {}) {
   const raw = typeof text === 'string' ? text : ''
   const compact = raw.replace(/\r\n/g, '\n').trim()
   const max = head + tail
   const quote = compact.length <= max
     ? compact
     : (tail > 0 ? `${compact.slice(0, head)}\n……\n${compact.slice(-tail)}` : compact.slice(0, head))
-  return { quote, textChars: raw.length, textHash: sha256(raw) }
+  const result = { quote, textChars: raw.length, textHash: sha256(raw) }
+  if (includeFullText && compact.length > max) {
+    if (raw.length <= FULL_TEXT_LIMIT) {
+      // 保留原始字节（不 trim/不改行尾），使 fullText 可由既有 textHash 直接核验。
+      result.fullText = raw
+      result.fullTextChars = raw.length
+      result.fullTextHash = sha256(raw)
+    } else {
+      // 超限时只标记“原文未完整保存”，不把前缀伪装成全文；语义入口可回退原生消息。
+      result.fullTextTruncated = true
+    }
+  }
+  return result
 }
 
 function firstLine(text) {
@@ -147,7 +162,9 @@ export function appendJsonl(file, row) {
 
 /**
  * 读取 JSONL。坏行单独收集，不阻塞其余行；返回顺序即写入顺序。
- * @returns {{rows: object[], corrupt: {line: number, reason: string, sample: string}[]}}
+ * 只有"文件不存在"是合法的初始化状态；权限、I/O 错误、目录或解码失败
+ * 必须带 code 返回，绝不能伪装成空历史（否则派生/追加会复用已有序号）。
+ * @returns {{rows: object[], corrupt: {line: number, reason: string, sample: string}[], readError: string|null}}
  */
 export function readJsonl(file) {
   const rows = []
@@ -155,8 +172,9 @@ export function readJsonl(file) {
   let text = ''
   try {
     text = readFileSync(file, 'utf8')
-  } catch {
-    return { rows, corrupt }
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { rows, corrupt, readError: null }
+    return { rows, corrupt, readError: `读取失败（${error?.code ?? 'UNKNOWN'}）：${error?.message ?? error}` }
   }
   const lines = text.split('\n')
   for (let index = 0; index < lines.length; index += 1) {
@@ -175,7 +193,7 @@ export function readJsonl(file) {
     }
     rows.push(parsed)
   }
-  return { rows, corrupt }
+  return { rows, corrupt, readError: null }
 }
 
 // ── 账本 ────────────────────────────────────────────────────────────────────
@@ -204,11 +222,118 @@ export function assertCommittable(entry) {
   }
 }
 
+// 账本完整性：损坏、重复 ID、重复/非法 seq 是致命失败；旧夹具缺 id 仅诊断，
+// 兼容历史数据，但不能作为新写入的起点。
+export const LEDGER_CORRUPT_CODE = 'E_LEDGER_CORRUPT'
+export function ledgerIntegrity(events = [], corrupt = []) {
+  const fatal = []
+  const diagnostics = []
+  for (const item of asArray(corrupt)) {
+    fatal.push({ code: 'corrupt-line', line: item?.line ?? null, reason: String(item?.reason ?? '损坏行') })
+  }
+  const seenIds = new Map()
+  const seenSeqs = new Map()
+  for (const event of asArray(events)) {
+    const id = typeof event?.id === 'string' ? event.id.trim() : ''
+    if (id === '') {
+      diagnostics.push({ code: 'missing-id', seq: event?.seq ?? null })
+    } else {
+      if (seenIds.has(id)) fatal.push({ code: 'duplicate-id', id, seq: event?.seq ?? null })
+      else seenIds.set(id, event?.seq ?? null)
+    }
+    const seq = event?.seq
+    if (!Number.isInteger(seq) || seq <= 0) {
+      fatal.push({ code: 'invalid-seq', id: id || null, seq: seq ?? null })
+    } else if (seenSeqs.has(seq)) {
+      fatal.push({ code: 'duplicate-seq', seq, ids: [seenSeqs.get(seq), id || null] })
+    } else {
+      seenSeqs.set(seq, id || null)
+    }
+  }
+  return { ok: fatal.length === 0, fatal, diagnostics, corrupt: asArray(corrupt).length, byId: seenIds }
+}
+
+/** 损坏账本不得静默参与派生、装配或继续追加。 */
+export function assertLedgerReadable(ledger, context = '账本') {
+  const integrity = ledger?.integrity ?? ledgerIntegrity(ledger?.events ?? [], ledger?.corrupt ?? [])
+  if (!integrity.ok) {
+    const first = integrity.fatal[0]
+    const detail = integrity.fatal.slice(0, 5).map(item => item.code === 'corrupt-line' ? `第 ${item.line} 行损坏` : item.code).join('、')
+    const error = new Error(`账本完整性校验失败（${context}）：${first?.code ?? 'unknown'}${detail ? `（${detail}）` : ''}；请先修复账本，系统不会把损坏数据当作有效事实。`)
+    error.code = LEDGER_CORRUPT_CODE
+    error.integrity = integrity
+    error.detail = { context, failures: integrity.fatal }
+    throw error
+  }
+  return ledger
+}
+
+/** 账本曾存在、但当前读不到的只读判定码。 */
+export const LEDGER_HISTORY_MISSING_CODE = 'E_LEDGER_HISTORY_MISSING'
+
+/**
+ * 账本缺失 ≠ 全新故事：只读盘点"这里曾经有账本"的直接工件。
+ *
+ * 只认"只有在账本至少提交过一次事件后才可能出现"的工件：故事被推进的账本水位/
+ * 回合标记、已落盘的派生知识、语义批次/调度调用审计、带账本边界的快照。
+ * 不把候选、角色状态、频道、资料回执、空快照当作历史——候选可以在新故事尚未
+ * 入账前合法存在，角色状态/频道/资料读取也不是入账证据。
+ * 也不把 semantic-queue.json / semantic-queue.log.jsonl 当作历史：它们是执行态与
+ * 诊断日志，autopilot 在首轮账本提交前就可能写入（如 author-binding 诊断、
+ * noteQuery 排队、noteDisposed 落盘），若算作证据会把合法的新故事首轮误判为
+ * "历史账本丢失"而拒绝。命中任意一项即 fail-closed，绝不把空历史当初始化起点。
+ */
+export function ledgerHistoryEvidence(storyDir) {
+  const evidence = []
+  const readJson = (...parts) => {
+    try { return JSON.parse(readFileSync(join(storyDir, ...parts), 'utf8')) } catch { return null }
+  }
+  const nonEmptyFile = name => {
+    try { return statSync(join(storyDir, name)).size > 0 } catch { return false }
+  }
+  const nonEmptyDir = name => {
+    try { return readdirSync(join(storyDir, name)).length > 0 } catch { return false }
+  }
+  const story = readJson('story.json')
+  if (Number(story?.ledgerSeq) > 0) evidence.push('story.json#ledgerSeq')
+  if (typeof story?.lastTurnId === 'string' && story.lastTurnId.trim() !== '') evidence.push('story.json#lastTurnId')
+  const derived = readJson(KNOWLEDGE_FILE)?.rebuiltFrom
+  if (Number(derived?.ledgerSeq) > 0 || Number(derived?.events) > 0 || Number(derived?.semanticPasses) > 0) evidence.push('knowledge.json#rebuiltFrom')
+  if (nonEmptyFile('semantic-passes.jsonl')) evidence.push('semantic-passes.jsonl')
+  if (nonEmptyDir('semantic-calls')) evidence.push('semantic-calls/')
+  // 只有带账本边界的快照 manifest 才算历史；ledgerSeq=0 的开局快照不证明曾入账。
+  let entries = []
+  try { entries = readdirSync(join(storyDir, 'snapshots'), { withFileTypes: true }) } catch {}
+  if (entries.some(entry => entry.isDirectory() && Number(readJson('snapshots', entry.name, 'snapshot.json')?.ledgerSeq) > 0)) evidence.push('snapshots/#ledgerSeq')
+  return evidence
+}
+
+/**
+ * 初始化/追加/重建的统一闸门：账本损坏照旧拒绝；账本不存在（或为空）但存在
+ * 历史痕迹时也拒绝，避免把"历史账本丢失"当成"全新故事"继续写或重建空视图。
+ */
+export function assertLedgerInitializable(storyDir, context = '账本') {
+  const ledger = assertLedgerReadable(readLedger(storyDir), context)
+  if (ledger.events.length === 0) {
+    const evidence = ledgerHistoryEvidence(storyDir)
+    if (evidence.length > 0) {
+      const error = new Error(`账本缺失但存在历史记录痕迹（${evidence.join('、')}），拒绝作为全新故事初始化（${context}）；请先恢复 ${LEDGER_FILE} 或备份后人工处理。`)
+      error.code = LEDGER_HISTORY_MISSING_CODE
+      error.detail = { storyDir, evidence }
+      throw error
+    }
+  }
+  return ledger
+}
+
 export function readLedger(storyDir) {
-  const { rows, corrupt } = readJsonl(join(storyDir, LEDGER_FILE))
+  const { rows, corrupt, readError } = readJsonl(join(storyDir, LEDGER_FILE))
+  // 读取错误与坏行一样是致命的完整性失败：让 assertLedgerReadable / corrupt 计数
+  // 在派生、发送、追加和 storyEditPolicy 上都能 fail-closed，且保留原始诊断。
+  const allCorrupt = readError ? [...corrupt, { line: null, reason: readError, sample: '' }] : corrupt
   const sorted = [...rows].sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))
   const lastSeq = sorted.reduce((max, row) => Math.max(max, Number(row.seq) || 0), 0)
-  return { events: sorted, corrupt, lastSeq }
+  return { events: sorted, corrupt: allCorrupt, readError, lastSeq, integrity: ledgerIntegrity(sorted, allCorrupt) }
 }
 
 /** 账本状态归约：append-only 存储 + 读取时计算有效状态。 */
@@ -232,16 +357,23 @@ export function activeEvents(events) {
  * @returns {{entry: object, deduped: boolean}}
  */
 export function appendEvent(storyDir, input = {}) {
-  const { events, lastSeq } = readLedger(storyDir)
+  const ledger = assertLedgerInitializable(storyDir, '追加事件')
+  const { events, lastSeq } = ledger
   const turnId = nonEmpty(input.turnId) ? input.turnId : null
   if (turnId !== null) {
     const existing = events.find(event => event.kind === 'turn' && event.turnId === turnId)
     if (existing) return { entry: existing, deduped: true }
   }
   const seq = lastSeq + 1
+  const nextId = eventId(seq)
+  if (events.some(event => event.id === nextId)) {
+    const error = new Error(`账本拒绝：生成的事件 ID ${nextId} 与已有事件冲突，停止追加。`)
+    error.code = LEDGER_CORRUPT_CODE
+    throw error
+  }
   const entry = {
     schema: SCHEMA,
-    id: eventId(seq),
+    id: nextId,
     seq,
     storyId: String(input.storyId ?? basename(storyDir)),
     turnId,
@@ -269,17 +401,19 @@ export function appendEvent(storyDir, input = {}) {
 
 /** 更正既有事实：不改原行，追加一条 retract 记录。 */
 export function retractEvent(storyDir, eventIdValue, { reason = '' } = {}) {
-  const { events } = readLedger(storyDir)
+  const { events } = assertLedgerReadable(readLedger(storyDir), '撤回事件')
   const target = events.find(event => event.id === eventIdValue)
   if (!target) throw new Error(`账本拒绝：找不到事件 ${eventIdValue}`)
   if (target.kind === 'retract') throw new Error('账本拒绝：不能撤回撤回记录')
+  const targetPropositions = asArray(target.facts).map(fact => String(fact?.proposition ?? '').trim()).filter(Boolean)
+  const targetStableIds = asArray(target.facts).map(fact => stableFactId(fact?.proposition ?? '')).filter(Boolean)
   return appendEvent(storyDir, {
     kind: 'retract',
     authority: 'author',
     derivation: 'author-edit',
     summary: `撤回 ${eventIdValue}：${reason}`.trim(),
     supersedes: eventIdValue,
-    evidence: { reason },
+    evidence: { reason, targetEventId: eventIdValue, targetPropositions, targetStableIds },
   })
 }
 
@@ -300,8 +434,10 @@ export function buildTurnEvent({
   actors,
   stateVersion,
   sceneVersion,
+  inheritDigest,
+  ledgerSeq,
 }) {
-  const assistant = excerpt(assistantText)
+  const assistant = excerpt(assistantText, { includeFullText: true })
   const author = excerpt(authorText, { head: 240, tail: 0 })
   return {
     storyId,
@@ -325,10 +461,20 @@ export function buildTurnEvent({
       quote: assistant.quote,
       textChars: assistant.textChars,
       textHash: assistant.textHash,
+      ...(assistant.fullText !== undefined
+        ? { fullText: assistant.fullText, fullTextChars: assistant.fullTextChars, fullTextHash: assistant.fullTextHash }
+        : {}),
+      ...(assistant.fullTextTruncated ? { fullTextTruncated: true } : {}),
       authorChars: author.textChars,
       // Provenance consistency only; this hash never grants author action authority.
       authorTextHash: author.textHash,
-      atState: { stateVersion: Number(stateVersion) || 1, sceneVersion: Number(sceneVersion) || 1, ...(Number.isFinite(Number(worldVersion)) ? { worldVersion: Number(worldVersion) } : {}) },
+      atState: {
+        stateVersion: Number(stateVersion) || 1,
+        sceneVersion: Number(sceneVersion) || 1,
+        ...(Number.isFinite(Number(worldVersion)) ? { worldVersion: Number(worldVersion) } : {}),
+        ...(Number.isInteger(Number(ledgerSeq)) && Number(ledgerSeq) >= 0 ? { ledgerSeq: Number(ledgerSeq) } : {}),
+        ...(typeof inheritDigest === 'string' && inheritDigest ? { inheritDigest } : {}),
+      },
     },
   }
 }
@@ -389,7 +535,12 @@ export function appendProposal(storyDir, input = {}) {
  * 存储仍是 append-only，历史裁决可完整回看。
  */
 export function listProposals(storyDir) {
-  const { rows, corrupt } = readJsonl(join(storyDir, PROPOSALS_FILE))
+  const { rows, corrupt, readError } = readJsonl(join(storyDir, PROPOSALS_FILE))
+  if (readError) {
+    const error = new Error(`候选日志无法读取，已拒绝裁决与追加：${readError}`)
+    error.code = LEDGER_CORRUPT_CODE
+    throw error
+  }
   const proposals = []
   const byId = new Map()
   for (const row of rows) {
@@ -433,7 +584,7 @@ export function decideProposal(storyDir, proposalId, { decision, note = '', edit
 }
 
 /** 采纳后转正的事件：只有作者确认这一步能产生 author 事件。 */
-export function buildConfirmedEvent(proposal, { changes, stateVersion, sceneVersion, scene } = {}) {
+export function buildConfirmedEvent(proposal, { changes, stateVersion, sceneVersion, scene, inheritDigest, ledgerSeq } = {}) {
   const list = asArray(changes)
   const knowledgeChanges = list.filter(change => change.target === 'knowledge')
   return {
@@ -462,7 +613,12 @@ export function buildConfirmedEvent(proposal, { changes, stateVersion, sceneVers
     evidence: {
       proposalId: proposal.id,
       quote: String((proposal.evidence && proposal.evidence.quote) || ''),
-      atState: { stateVersion: Number(stateVersion) || 1, sceneVersion: Number(sceneVersion) || 1 },
+      atState: {
+        stateVersion: Number(stateVersion) || 1,
+        sceneVersion: Number(sceneVersion) || 1,
+        ...(Number.isInteger(Number(ledgerSeq)) && Number(ledgerSeq) >= 0 ? { ledgerSeq: Number(ledgerSeq) } : {}),
+        ...(typeof inheritDigest === 'string' && inheritDigest ? { inheritDigest } : {}),
+      },
     },
   }
 }
@@ -539,7 +695,7 @@ export function readKnowledge(storyDir) {
  * 秘密范围只能来自作者条目的 secretFrom。没有来源的认知条目不会凭空出现（IN6）。
  */
 export function rebuildKnowledge(storyDir, { cards = [], semanticEnabled = true, nativeEvents = [] } = {}) {
-  const { events, lastSeq } = readLedger(storyDir)
+  const { events, lastSeq } = assertLedgerInitializable(storyDir, '重建知识')
   const semanticPasses = readPasses(storyDir)
   const payload = deriveKnowledge(events, { cards, storyId: basename(storyDir), lastSeq, at: Date.now(), semanticPasses, semanticEnabled, nativeEvents })
   writeJsonAtomic(join(storyDir, KNOWLEDGE_FILE), payload)
@@ -598,6 +754,11 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
         eventIds: [item.eventId],
         eventSeq: item.eventSeq,
         sceneVersion: item.sceneVersion ?? null,
+        channelId: item.channelId ?? null,
+        messageId: item.messageId ?? null,
+        channelKind: item.channelKind ?? null,
+        channelDelivery: item.channelDelivery ?? null,
+        proofBasis: item.proofBasis ?? 'physical-presence',
       })
     }
   }
@@ -868,7 +1029,10 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
       events: active.length,
       at,
       semanticPasses: inScopePasses.length,
-      semanticRevision: inScopePasses.at(-1)?.seal ?? null,
+      // 完整输入修订 + 实际影响派生的开关：只比末批 seal 会漏掉中间批次
+      // 损坏/移除，也会在切换语义开关时沿用旧 pendingSemantic。
+      semanticRevision: passRevision(inScopePasses),
+      semanticEnabled: semanticEnabled === true,
     },
     pendingSemantic,
     facts: list,

@@ -1,0 +1,559 @@
+# CHANGELOG
+
+本文件是 **SEKAI Simulator 1.0.1** 的完整演进记录，按 Stage 1–6 组织，面向维护者与后续 Agent。目标不是罗列测试流水账或原始 Debug 日志，而是让读者快速理解：
+
+- 每个阶段交付了什么功能与机制；
+- 每个重要 Bug 的症状、根因与修复方式；
+- 做过哪些架构迁移、为什么迁移；
+- 哪些设计已经废弃、替代方案是什么（**不要重新引入**）；
+- 兼容性与旧数据处理方式；
+- 重要设计决策、机制边界、最终验收结果与已知限制。
+
+> 阅读顺序建议：先看「快速索引」与「重要设计决策与机制边界」，再按 Stage 查阅。
+> 当前正式版本：**v1.0.1 Stable**（上一公开版本：v1.0.1-beta.2）。支持宿主：DeepSeek Harness Desktop **0.2.2-rc.5 / Windows**；不承诺 0.2.3 / 0.3.0。
+> 生产规则包：`author-production-r3-2026-12-15@2026-12-15.r3`。
+> 最终验证：**1130 项测试 / 24 套件，1129 通过、0 失败、1 显式跳过**（历史 wire 证据缺失，见 Stage 5）；最终安装包已在隔离 rc.5 宿主完成真实规则部署、普通会话、Formal/Pure/图片真实模型与 Billion Context 复验。最终包字节数与 SHA-256 以 `release/SHA256SUMS.txt`、`release/release-lock-1.0.1.json` 与 GitHub Release v1.0.1 为准（包内不写自身哈希）。
+> 安装、升级、回退与删除边界见 [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。
+
+## 快速索引
+
+| 阶段 | 主题 | 关键结果 |
+|---|---|---|
+| Stage 1 | 规则体系、事实/认知/记忆基础、Formal/Pure | 生产规则 R3 与旧策略升级；9 项真实链缺陷修复 |
+| Stage 2 | 动态人物、旅程、资料、分支、归档、删除 | 五分区开局；31 项修复（复核 3 项撤回）；40 轮真实推演 |
+| Stage 3 | 四系统协作、统一上下文、安全边界 | 3 项 P0、6 项 P1、P7/P8；Billion Context 独立性与真实压缩验证 |
+| Stage 4 | 原生会话产品化、标题、生命周期、删除边界 | 原生新会话融合、三种开局；独立工作台/旅程列表废弃 |
+| Stage 5 | 真实宿主/真实模型验收、准入根因、工程收尾 | 最终包真实验证；普通会话隔离；标题/规则/分支/删除；最终 1130 项测试 |
+| Stage 6 | 发布工程化与清理 | 移除合成测试人物卡；文档收敛；公开仓库与 Release 发布、下载校验 |
+
+## 模块与文件职责索引
+
+| 位置 | 职责 |
+|---|---|
+| `source/index.js` | 插件服务入口、故事/账本/场景/人物/资料/考虑/分支/删除等核心服务与装配；旧版巨型入口逐步拆分后的总装 |
+| `source/store.js` | 故事目录、账本、锁、原子写、完整性、快照与历史证据读取；损坏/缺失 fail-closed |
+| `source/agent.js` | `roleplay-lab` 预置 agent：请求装配、准入 pre-step、工具注册、上下文装配与生命周期挂接 |
+| `source/client.js` | 预构建客户端 bundle：原生槽位、五分区故事设定、故事侧栏、规则部署提示、Fork 认领横幅、数据维护、Fork/归档/删除交互 |
+| `source/plugin-admission.js` | 插件准入策略：已知来源、`plugin:<pkg>` 归属、默认白名单、显式 deny、提示段/工具/消息过滤 |
+| `source/story-title.js` | 从作者原文派生确定性短标题、标题规范化与比较 |
+| `source/opening-materials.js` / `source/material-library.js` / `source/material-tools.js` | 开局资料、授权资料库、检索/读取、版本回执与工具 |
+| `source/semantic/*`（`pass.js`、`scheduler.js`、`resolve.js`、`autopilot.js`） | 语义整理批次、派生知识、调度与失败边界（`lifecycle-probe.js` 已移除） |
+| `source/context-lifecycle.js` / `source/communication.js` / `source/memory.js` / `source/memory-visibility.js` / `source/evidence-link.js` / `source/speaker-audit.js` | 上下文帧退役、通信渠道、记忆与可见性、证据关联、说话人审计 |
+| `source/fork-restore.js` / `source/snapshot-identity.js` / `source/session-send-boundary.js` | 原生 Fork 认领、切点与快照身份、发送边界拒绝 |
+| `source/deletion.js` / `source/deletion-adapters.js` | “清理 SEKAI 数据”与“删除故事及所选原生会话”的边界、对账、重试与 fail-closed |
+| `source/stage2/jobs.js` | 后台任务租约、超时、恢复与对账 |
+| `source/resources`（`production-rules/`、`source/cordis.patch.yml`、`source/locale/en.json`、`source/sekai-ui/*.webp`） | 编译规则运行时、宿主组合补丁、locale 与图标资源 |
+| `source/test/` | 工程测试（不随包分发）：Stage 1–6 回归、真实宿主夹具、合成卡夹具 |
+| `scripts/` | `build-release.ps1`、`check-package.mjs`、`verify-release.mjs`（开发工具，不随包分发） |
+
+---
+
+## Stage 1 — 规则体系、事实/认知/记忆基础与 Formal/Pure
+
+### 新增功能与机制
+
+- **Formal / Pure 双模式**：Formal 支持作者角色与主视角；Pure 无固定视角，按第三人称公共连续历史推演。共享规则流水线中 Pure 不再携带 Formal 专属表述（回球/刻度/作者操控角色/戏剧节点等）。
+- **生产规则 R3**：`author-production-r3-2026-12-15@2026-12-15.r3`；安装包仅携带编译后的 `formal.runtime.txt`、`pure.runtime.txt`、`scene-seed.runtime.txt` 与 `manifest.json`，研究原稿不随包分发。
+- **规则策略与升级**：识别 `production-r2`、`production-beta1` 与 `production` 旧策略并升级；旧规则部署前备份到 `dataDir/rule-backups/…`，`rule-upgrades.jsonl` 留痕；故事状态与场景逐字保留；`ruleBaselineStatus: rule-upgraded` 与 `ruleUpgradeHistory` 记录来源。默认策略 `production-r3`。
+- **事实与证据基础**：Append-only Ledger 与哈希完整性保护；作者确认事实、候选事实、事实撤回与修正；客观事实/主观信念/误信/听闻/秘密/未知区分；证据关联；损坏数据安全拒绝。
+- **人物认知与可见性**：`CharacterView` 独立知识边界；人物只依据自身可见信息行动；秘密不自动成为共同记忆；传闻、误解与真相分离。
+- **动态人物与场景基础**：核心人物卡、在场/离场、场景 `present`、`viewpointCardId`、离场核心角色目标投影、人物状态与关系；出现、离场、回归不靠强制行动伪造。
+- **语义辅助默认关闭**：仅在显式 `confirm:true` 且证据充分时写入派生知识；预算内无完整证据时拒绝写入，不静默补全。
+- **语言告警**：逐回合语言/规则告警，经会话 dock 的 `StoryTurnWarnings` 展示，而不是只存在于工作台挂载时。
+- **资料与身体卡**：人物卡、身体卡、资料读取与引用；资料读取不等于人物出场，也不等于作者确认事实。
+
+### 重要架构迁移
+
+- 旧规则原稿（总则 v6.x、指南、调用表、场景种子卡）→ R3 编译运行时三文件 + manifest 清单；规则包身份成为部署/校验/发布锁的硬约束。
+- 规则策略从“单文件/全量覆盖”迁移为“manifest 清单 + 备份 + 升级记录”；非空、未知或损坏规则目录不覆盖。
+- 人物视角从“取 cast 首卡”迁移为显式 `story.viewpointCardId`（Pure 无固定视角）。
+
+### 已修复 Bug
+
+| 症状 | 根因 | 解决 |
+|---|---|---|
+| 含 UTF-8 BOM 的角色卡名称变成 `\uFEFF# 角色卡：…`，破坏在场匹配、目标投影、说话人审计与侧栏展示 | `parseCard` 未剥离 BOM | 仅在解析标题时剥离 BOM；卡片 `raw`/SHA-256 不变 |
+| Pure 故事把首张核心卡当视角写进侧栏与 Prompt meta | 旧代码以 cast 首卡冒充视角 | 严格读取显式 `viewpointCardId`；Pure 无固定视角 |
+| 快速开局写入城市/时间后，核心角色被误标离场 | 空 `present` 被当成“作者确认无人” | “已确认场景但未列出在场名单”不判定任何核心角色离场，不阻断 Standing |
+| 场景把未确认地点写成已确认地点 | 开局字段缺省被当成确认 | 未确认字段保持未确认 |
+| UI 核心卡数量误标“在场角色” | 统计口径混用 | 区分核心卡数量与在场名单 |
+| 离场核心角色目标投影丢失 | 投影只覆盖在场名单 | 独立离场目标投影 + 预算约束 |
+| 语言/规则告警在工作台挂载时可见、会话中不可见 | 告警仅挂在旧工作台 | 会话 dock 挂载 `StoryTurnWarnings` |
+| 旧规则/旧包升级、部署、包检查、文档与发布锁不一致 | 多入口规则身份 | 统一 manifest/策略/备份/锁校验 |
+| Pure 规则残留 Formal 表述 | 共享模块未清理 | 编译器新增 Pure 残留扫描（真回球/回球点、刻度、作者操控角色、戏剧节点），R3 运行包重新编译并通过 |
+
+### 重要设计决策与边界
+
+- **Formal 与 Pure 的规则边界互不污染**：Formal 的作者角色/主视角与 Pure 的第三人称公共历史分开；共享机制不等于共享规则表述。
+- **不实现 `pending_beat`、动态意图状态机、自动心理事实写入**；不强制 NPC 主动行动；人物独立性通过认知、关系、目标与自主考虑实现，而不是强制剧本。
+- **作者意图不等于人物选择**：人物可以拒绝、误解、偏离作者期待；但必须建立在自身可见依据上。
+- **资料读取 ≠ 出场 ≠ 事实确认**；只有账本中经过确认的事实才具有客观世界权威。
+- **语义辅助默认关闭**；不确定时拒绝写入，而不是猜测。
+
+### 验收结果（历史基线）
+
+- 阶段内工程测试：770 项，761 通过、9 项因历史夹具缺失失败；历史缺件（`bound.mjs`、`corpus/cases.json` 等）**不伪造、不计为通过**。
+- 真实用户链：Pure 4 轮、Formal 4 轮（Formal 第 3 轮 2 次资料工具 search+read）；规则包硬件校验、旧规则升级、备份回退与 1214 角色卡 BOM 解析均已验证。
+- 未做全人物 40 轮质量验收（留待 Stage 2 及之后）。
+
+---
+
+## Stage 2 — 动态人物、旅程与长期记忆
+
+### 新增功能与机制
+
+- **单界面五分区开局**：背景历史、开场、时间与地点（城市/时间/原作时间点）、世界补充、人物与资料（外置资料及读取要求）；综合 Prompt 由五区与作者角色/视角/资料要求组成；空分区不提交、Placeholder 不入正文、混合合并。
+- **原生图文**：宿主文件、拖拽、粘贴；预览/排序/移除；图片说明；原生图片内容块；附件 id 为 SHA-256；参考信息不是事实。
+- **资料工具与授权**：仅已绑定 SEKAI 会话可用 `sekai_material_search` / `sekai_material_read`；自然语言读取要求触发“先检索再读取”；授权目录持久化、受限检索/读取、版本回执与派生帧 revision；同版本不重复采纳；生成前快照与资料采纳在同一写锁内。
+- **动态人物**：核心卡、Runtime Small Card、逐人物状态/关系/情绪/目标/习惯、在场与离场、长期缺席与回归、人物考虑与自主行动；资料更新与身份连续性。
+- **官方 Fork**：以宿主 `messageSeq` 与生成前 State/Scene 快照绑定精确前缀；资料切点隔离；不可变资料哈希复用；证据不足时要求分别确认 State 与 Scene；幂等认领。
+- **归档/恢复/删除**：归档为可恢复软删除（保留目录/账本/快照/会话）；“仅删 SEKAI 资料”保留原生聊天与外部原始资料；“删除故事及所选原生会话”按明确选择逐项核验、可重试；删除能力缺失时阻断。
+- **安装体验**：首启规则缺失诊断、用户确认部署、不覆盖非空/未知目录、完整性校验后重载、分支自检结构化原因、损坏会话仍可管理。
+- **会话生命周期**：故事与原生会话绑定、重启恢复、多工具多 Step；标题标识 `[SEKAI·formal]` / `[SEKAI·pure]`（后续 Stage 4/5 改为作者可见短标题与原生同步）。
+- **长期记忆与上下文**：记忆索引、检索、证据关联、人物可见性、事实撤回后的记忆失效；上下文帧复用、退休与 revision；语义整理与派生知识；后台任务租约与恢复。
+
+### 关键架构迁移
+
+- 开局从“多步向导/独立工作台”迁移为“单界面五分区 + 综合 Prompt”，并最终在 Stage 4 并入原生新会话。
+- 资料目录与版本引用从零散路径参数迁移为持久化授权目录 + 受限检索/读取 + 版本回执 + revision。
+- 官方 Fork 从“继承当前最新状态”迁移为“精确前缀 + 生成前快照 + 资料切点隔离 + 证据不足要求确认”。
+- 删除从直接删除改为“范围明确 + 能力探测 + 逐项核验 + 部分失败重试”；Stage 4/5 进一步与原生会话生命周期对齐。
+- 人物卡/身体卡/资料更新采用版本与身份绑定，重新采纳旧版本时以当前绑定为准，历史版本保留为证据。
+
+### 已修复 Bug（开发候选内部回归，共 31 条）
+
+**工具调用与资料读取（6）**
+
+1. 每步重复注册工具导致失败 → Agent 创建/恢复时注册一次。
+2. 工具注册晚于工具表冻结 → 提前注册。
+3. `INVALID_TOOL_OUTPUT`（undefined 输出）→ 清洗输出。
+4. 中英文前后缀/版本命名解析失败 → 统一解析规则。
+5. 自动采纳绕过快照事务 → 在同一写锁内创建快照。
+6. 授权目录新增不刷新 → TTL 刷新与扫描。
+
+**开局与上下文装配（6）**
+
+7. 图片 note/section 未进入请求 → 统一装配。
+8. 图片分区硬编码 → 按分区渲染。
+9. 部分分区缺图片按钮 → 统一附件入口。
+10. 城市/世界补充重复装配 → 去重。
+11. 来源漂移误报 → 与本轮实际装配比较。
+12. 压缩后开局世界上下文失效 → 独立持有世界上下文并在后续轮次重注入。
+
+**官方历史分支（9）**
+
+13. 幂等检查读错字段/短路 → 修正认领状态判定。
+14. 自检失败态为空、无原因 → 结构化失败原因。
+15. 缺快照确认后空账本假成功 → 拒绝并分别确认 State/Scene。
+16. 账本继承父身份/整对象展开快照 → 白名单字段 + 继承标注。
+17. 目录恢复非原子 → 临时目录 + rename + 回滚 + 锁。
+18. 未闭合切点/多父候选 → 拒绝或取最近祖先。
+19. 只读视图入口/口径不一 → 统一只读口径。
+20. 无已提交轮次时无解释 → 结构化原因。
+21. 开局哈希导致分支全回合拒绝 → 快照含则校验；不含则用不可变哈希证明，否则移除并标记历史不可用。
+
+**故事生命周期与数据安全（7）**
+
+22. `row is not defined` 导致删除不可用 → 修复作用域与路径。
+23. rc.5 核心无 `deleteSession` → 通过 archive-manager 扩展适配与能力探测；缺失时阻断（Stage 5 起明确该能力属于适配器而非 rc.5 原生能力）。
+24. 已有删除任务时“仅删资料”走错流程 → 任务类型隔离。
+25. 重复删除返回 400 → 墓碑幂等“已完成”。
+26. 删除锁重入/部分失败无法续做 → 锁与断点续做。
+27. 归档恢复后旧删除任务残留 → 失效旧任务。
+28. 损坏会话不可管理 → 可读原因 + 保留清理入口。
+
+**安装与界面（3）**
+
+29. 主视角回填/回退第一张卡 → 使用真实字段，不猜测。
+30. 额外规则文件无提示 → 按 manifest 清单提示。
+31. 资料人物计数不刷新 → 实时状态刷新。
+
+**复核后撤回或改判（3，不计入修复数）**
+
+- 世界文件重复重写：实际为幂等/必要写入，非缺陷。
+- “开始旅程无响应”：脚本选择器问题，非产品缺陷。
+- 归档不立即删除：有意的可恢复软删除，非缺陷。
+
+### 设计决策与边界
+
+- **人物自主行动不是强制 NPC 行动**：是否主动行动由人物目标、处境与模型判断决定；不引入每回合强制事件。
+- **动态资料采纳不等于事实**：采纳只建立资料引用与版本；人物出场、事实确认仍需各自证据。
+- **分支需要人工确认**：证据不足时不能自动选择 State/Scene；缺失快照必须分别确认，不能用父故事最新状态冒充切点。
+- **删除范围最小化**：不主动删除外部 Memory、Billion Context、第三方便签或用户源资料；只处理 SEKAI 数据与作者明确选择的原生会话。
+
+### 验收结果与限制
+
+- 8 个候选包迭代；审计 20 条编号；3 个修复批次。
+- **40 轮真实推演**：Formal 父线 18 + Formal 官方分支 12 + Pure 独立故事 10（约 94 次请求）。
+- 4 项发布前补验：真实视觉理解通过；自然语言读取 3 步 2 读通过；真实压缩后连续性 13%→5% 通过；删除范围部分通过（前候选全链路；最终候选确认框未自动点击，人工确认步骤未自动化）。
+- 测试：759 项，751 通过、8 项历史夹具无法执行（不伪造、不计通过）。
+- 已知限制：模型可能不调用资料工具；图片理解依赖模型/Provider；宿主版本变化可能导致 Fork/删除能力差异；分支需人工确认；删除能力依赖宿主/适配器；不宣称“真实意识”或人物连续性全面提升。
+
+---
+
+## Stage 3 — 协作性、统一上下文与安全边界
+
+### 四系统职责与权威
+
+| 系统 | 职责 | 不做什么 |
+|---|---|---|
+| **故事账本/事实** | 客观事实、候选事实、撤回、修正、作者确认；唯一事实权威 | 不把语义猜测、模型摘要或传闻直接写成事实 |
+| **Memory** | 来源化经历、召回与证据关联 | 不把 semantic heard 当作 confirmed；不替代账本裁决事实 |
+| **动态人物** | 完整卡/小卡/人物状态/关系/情绪/目标 | 完整卡人格是最高人物权威；状态不是世界事实；小卡不是事实权威 |
+| **上下文生命周期** | 活动帧、revision、hash、当前装配与退休 | 以 live `cardIds` 与活动帧为准，不裁决事实真伪 |
+| **Billion Context** | 会话历史压缩、摘要与检索 | 只处理会话历史；不进 SEKAI 权威；不替代账本、人物认知或资料可见性 |
+
+### 修复与收口
+
+**P0（3）**
+
+| 项 | 症状/风险 | 根因与解决 |
+|---|---|---|
+| P0-1 | 秘密经 turn 摘要/旁白进入不知情角色的记忆与 consideration | 叙事摘要/旁白被当作可传播经历；修复后摘要与旁白只作叙事来源，不进入人物亲历证据；记忆写入与 consideration 读取两端都执行可见性过滤（`stage3-p0-1-secret-narration.test.mjs`） |
+| P0-2 | Fork 快照切点错误/继承未来状态 | 快照身份未绑定，切点可以越过分支点；引入 `snapshot-identity.js` 与切点/证据校验，未来状态不继承（`stage3-p0-2-snapshot-identity.test.mjs`） |
+| P0-3 | 归档后仍可写入、场景半写 | 归档与写入无共同守卫、场景写入非原子；归档/删除状态参与写入守卫，场景原子写与回滚（`stage3-p0-3-archive-write-guards.test.mjs`） |
+
+**P1（6）**
+
+- **P1-1 撤回操作与词面绑定**：撤回必须绑定明确事实/词面，不得按模糊语义误撤；撤回后记忆/派生知识失效可追踪。
+- **P1-2 损坏账本 fail-closed 与 ID 安全**：损坏/截断账本拒绝继续写入；ID 生成与校验避免冲突/越权引用。
+- **P1-3 长正文中间事实检索与恢复**：长正文中间段落事实可定位、恢复，不因正文截断丢失关键证据。
+- **P1-4 召回分类、候选预算与重复占位**：分类与预算受控；重复项不占位、不挤掉有效证据。
+- **P1-5 semantic heard 与 Fork 分支连续性**：派生“听闻”不跨分支污染；Fork 后语义状态按分支切点恢复。
+- **P1-6 后台任务超时、租约与恢复闭环**：任务超时释放租约，崩溃后可恢复；避免永久占用或静默丢失。
+
+**其它修复**
+
+- 重新采纳人物资料后旧版本仍可能留在当前绑定 → 以当前绑定/版本为准，旧版本只作历史证据。
+- **P7**：旧开场快照 id 不再被当前写入口接受（仅 live cast），避免旧快照覆盖当前人物集合。
+- **P8**：考虑视图联系人/频道枚举收窄，需显式 `contactChannels`，避免默认暴露全部频道。
+
+### 架构迁移与决策
+
+- 明确四系统 + BC 的权威链：**账本 > 语义派生 > 上下文装配**；BC 摘要只属于会话历史层。
+- 语义“heard”与人物亲历/确认事实分离；Fork 后语义状态随分支隔离。
+- 快照身份与密钥/哈希绑定成为 Fork 恢复与写入口的硬证据；缺少证据时 fail-closed。
+- 归档/删除状态成为写入前置守卫的一部分，不再依赖“UI 不提供入口”来保证安全。
+- 不引入 BC 作为必需依赖；BC 用于压缩时，SEKAI 仍保留完整卡/小卡/Memory 与事实权威。
+
+### 验收结果
+
+- Gate 1：147/147；P1：574/574；B1/B2：50/50。
+- 全量：950 项，941 通过、9 项历史夹具无法执行（`bound.mjs` 等缺失，不伪造、不计通过）。
+- **A7 真实 rc.5 + BC 0.1.219 压缩补验**：nudge → compress 后请求字符 135,924 → 78,290（messages 105,619 → 47,985；tools 30,231 固定）；摘要 3,115 字符未独立注入，但保留在助手 compress 工具参数内；压缩后 Stage 2 完整卡/小卡/Memory 仍在。
+- 独立 Reviewer 结论：Stage 3 收尾 PASS（历史阶段结论，最终验收以 Stage 5/6 为准）。
+- 限制：缺失历史夹具不补造；BC 版本与注入位置变化可能影响协同效果，需要按实际宿主复验。
+
+---
+
+## Stage 4 — 产品化与原生体验
+
+### 核心迁移：原生新会话融合
+
+- 故事管理与交互全面并入 DSH 原生会话：
+  - 保留原生输入框、模型/思考强度、智能体协作、附件工具栏、会话列表、历史与分支。
+  - 仅通过公开槽位增加：`DSH Sekai Simulator` Agent 选择、Formal/Pure 切换、“开始新故事”、“故事设定”五分区、故事信息侧栏、故事标记与「故事」入口。
+  - 取消独立综合 Prompt 入口与常驻标题输入框；原生主输入承担完整 Prompt；标题随 `session/title` 同步。
+- **三种开局路径**：
+  1. 仅原生完整 Prompt 自动绑定（自动创建/绑定故事）；
+  2. 仅结构化五分区 +「开始推演」；
+  3. 结构化五分区 + 原生首条消息（共用现有装配与原生链路，原生消息保持为真实作者消息）。
+- **标题**：由作者开局原文第一句可读子句派生短标题，经宿主 `sessionTitle.rename` 钉为 `user` 来源；忽略 fallback 回写；宿主自动 fallback/Provider 标题不再覆盖；作者手动 `user` 重命名后以宿主标题为准；标题不混入分区标签、不截断半句。
+- **生命周期**：
+  - 原生新建/切换/Fork/归档/恢复/Rewind 均走宿主能力；
+  - 本插件不建设独立故事列表、归档、恢复或分支管理界面；
+  - 不依赖 `dsh-archive-manager`；第三方适配器仅作为可选删除能力来源；
+  - 设置页保留低频“故事数据维护”（“清理 SEKAI 数据”：先封存再只删 SEKAI 自身数据）；
+  - 删除“故事及所选原生会话”在删除 API 不可用时 fail-closed 阻断并保留任务。
+- **删除边界**：rc.5 核心没有公开的永久删除会话 API；该能力属于适配器而非 rc.5 原生能力；不直接删除宿主原生会话文件。
+
+### 修复
+
+| 症状 | 根因 | 解决 |
+|---|---|---|
+| 世界补充内容重复装配 | 原生输入与结构化世界补充未对齐 | 统一装配入口按来源合并 |
+| `placeTime` 遗漏 | 原生融合后结构化字段丢失 | 统一字段映射与装配 |
+| 自动绑定强制改写标题 | 绑定时总是 rename | 只在确有作者原文标题时固定；尊重已有 `user` 标题 |
+| 混合路径结构化图片静默丢失 | 结构化图片与原生消息无法桥接 | 阻止直接发送并提示改用「开始推演」或移除图片（不静默丢图） |
+
+### 废弃设计（不要恢复）
+
+- 独立故事工作台 / 旅程管理页 / 左侧“开启旅程” / 手动综合 Prompt 输入框 / 标题常驻输入框。
+- 自建故事列表、归档、恢复、分支管理 UI。
+- 强制依赖 `dsh-archive-manager` 或第三方删除插件；自建删除适配作为默认路径。
+- 旧版“开始旅程”脚本选择器/多步向导口径。
+- 旧规则原稿与旧策略作为默认运行规则（仅保留兼容识别与备份升级）。
+- `source/cards` 合成测试卡随包分发（Stage 6 完成移除）。
+
+### 验收与限制
+
+- 候选包通过真实 rc.5 宿主验证原生新会话、三种开局、标题、归档/恢复、删除边界与资料桥接限制。
+- Stage 4 收尾时真实模型未在完整产品 UI 中执行（当时受凭据/环境限制）；该缺口在 Stage 5 补充执行中关闭。
+- 混合“结构化图片 + 原生首条消息”仍无桥接，保持显式阻止而非静默丢图。
+- 未执行 commit/push/tag/Release；发布与公开仓库治理留待 Stage 6。
+
+---
+
+## Stage 5 — 真实宿主/真实模型验收与工程收尾
+
+### Round 1：工程质量审查与 Debug（S5-001～S5-020）
+
+- 独立复核 Round 0 静态审计 20 条，修复确认项：删除任务并发丢失、重试断点、仓库损坏；权威账本读取错误分类；语义批次日志容错；插件准入命名空间豁免与空 allow 语义；认知新鲜度与资料证据读取。
+- 补足动态人物、通信、人物状态、资料采用、分支恢复、记忆、语义调度、上下文生命周期与后台任务调用链审查，并做局部精简与有测量依据的效率优化；未新增产品功能、未改动已验收 UI、未改变核心契约。
+- 发行包补齐 beta.3/beta.4 公告链接；`check-package --tarball` 改为逐字节核对包内普通文件与工作树（仅允许根 `package.json` 的 pack 末尾换行规范化）。
+- 真实模型推演、完整产品体验与效率验证留待 Round 2。
+
+### Round 2：旧机制、准入与产品缺陷
+
+**旧机制 7 项**
+
+| 症状/风险 | 根因 | 解决 |
+|---|---|---|
+| 历史账本缺失/为空仍继续 | 账本历史证据未强制 | `store.js` 增加 `ledgerHistoryEvidence`/`assertLedgerInitializable` fail-closed；工件计数仅统计 post-ledger-commit，排除 semantic queue/log |
+| 语义正文损坏仍通过 | `passRevision` 未纳入校验 | `passRevision` 纳入 verifyPass；正文完整性失败即拒绝 |
+| 语义截断后状态不一致 | 截断与提交未同事务判定 | 截断视为安全失败并回滚/拒绝提交 |
+| 删除重试对账不一致 | 部分失败后状态漂移 | 逐项对账、幂等墓碑、断点续做 |
+| 资料索引损坏被覆盖 | 读失败后重建覆盖原 bytes | 损坏时保留原始 bytes，报 `E_MATERIAL_LIBRARY_CORRUPT` |
+| 伪造 `ran` 仍推 coveredSeq | 仅看运行标记 | `coveredSeq` 必须要求 `verifyPass` |
+| 定时语义任务后知识未重建 | 调度与知识重建脱节 | 任务完成后重建并校验 |
+
+**真实宿主插件准入**
+
+- **根因 D1**：首步工具表在 agent 钩子挂接前冻结，导致 17 个 `mnemon_*` 工具泄漏到首步；改为按 `agent.ctx.tools.definitions(agent)` 视图收窄，并在 `created`/`inbox`/`tools.change` 晚注册时重新收窄。
+- **根因 D2**：mnemon lifecycle 在 pre-step 的 `next()` 之后追加消息并落盘；SEKAI 若只在 pre-step 前过滤会漏掉。修复：准入 pre-step 经 `internal/dispatch` + `agent/created` + `agent/inbox/claimed` 提升到钩子最外层；`next()` 后再次过滤 mnemon 追加消息，过滤后再落盘；mnemon lifecycle 保持默认开启。
+- **own sources 放行**：`roleplay-lab/context`、`roleplay-lab/context-retired` 不再被误判为未知贡献（修复 beta.4 首回合 `E_ADMISSION_IMMUTABLE_REQUEST`）。
+- **`kind:plugin:<pkg>` 归属**：归因到已知第三方包；显式 deny 优先；空白名单剔除全部可归因贡献；损坏配置按最窄集合 fail-closed。
+- **prompt-inject 已知来源**（`user:prompt-inject`）与 `toolPrefixes`/`promptPrefixes` 策略；提示段、工具、插件消息按归属过滤。
+- **普通会话隔离**：非 `roleplay-lab` 预设会话（standard 等）完全不进入准入、资料工具、开局与绑定路径，其 mnemon 消息与工具保持原样；修复“标准会话被全局 `llm/stream` 兜底误伤 `E_ADMISSION_IMMUTABLE_REQUEST`”。
+- **归因边界**：`billion-context`、`dsh-ai-exporter` 默认授权，但其注入没有稳定归因段名；排除需禁用/卸载或显式 `promptPrefixes`/`toolPrefixes`，不能只靠空白名单。无 source/裸 kind 的全局 hook、全局 fetch 与模型流拦截不在可识别范围；**不宣称进程级隔离**。
+
+**产品与生命周期缺陷**
+
+- **规则未部署静默阻塞**：dock 显示缺失/未知提示 +「确认部署公共规则」+ composer 阻断；服务端 `startError` 改为可见报错（`SEKAI 故事尚未准备完成：…`），不再静默 blocked；损坏 manifest 报 `E_RULE_INTEGRITY`。
+- **标题**：`story-title.js` 确定性短标题；`sessionTitle.rename` 固定 `user` 来源；忽略 fallback 回写；手动 `user` 重命名同步；`stage5-r2-title.test.mjs` 覆盖。
+- **Fork 未认领**：会话内 `ForkClaimBanner` 提示 + 核对并认领；缺证据/歧义 fail-closed；服务端 `E_SEKAI_FORK_UNCLAIMED` 可见拒绝；seeded/claimed 子会话跳过误开新旅程。
+- **`character_consider` ID**：完整 ID 或唯一前缀（≥8）可解析；未知/歧义错误列出可用 ID+姓名；`stage5-r2-consider-id.test.mjs`。
+- **语义年龄钟**：`autopilot.js` 延迟截断为 0 后仍挂 0ms 定时器，避免永久丢失；`elastic.test.mjs` 偶发根因修复。
+- **生命周期探针**：删除 `source/semantic/lifecycle-probe.js` 与 import，符合“无探针”契约。
+- **删除**：rc.5 无公开删除 API 时“删除故事及原生会话”fail-closed 阻断；`deleteSession` 不可用不阻断“清理 SEKAI 数据”。
+
+### 夹具最终处理
+
+- 历史缺件 15 个文件 / 8 组（`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json`、9 份历史 wire 等）**不伪造**，相关历史回归登记为无法执行或显式 skip；`scene-presentation.test.mjs` 的 M8-H 为显式 skip（9/9 份历史 wire 原始证据缺失）。
+- 可等效验证的夹具转为合成等价物；`production-rule-fixture` 由 legacy 规则逐字节恢复；合成测试人物卡迁至 `source/test/fixtures/cards/orin.md`（Stage 6 从运行包移除）。
+- 测试从 1128 增补到 1130，全部新增回归为确定性测试；缺失夹具不被算作通过。
+
+### 最终验收结果
+
+- **自动化回归**：1130 项 / 24 套件，1129 通过、0 失败、1 显式跳过（M8-H 历史 wire 锚点）。
+- **真实宿主最终包验证（隔离 rc.5 / Windows）**：
+  - 普通非 SEKAI 会话：发送成功；工具表 48 个（含 17 个 mnemon 工具，未被误裁剪）。
+  - SEKAI 新会话：规则未部署提示 → 部署 → 阻断 → 首轮真实模型成功；无 `E_ADMISSION`；工具表 4 个（`character_consider`、`sekai_material_read`、`sekai_material_search`、`working_directory`），实际 2 次 `sekai_material_search`；标题「停在六点」来源 `user`；mnemon 默认开启、不泄漏、不阻塞（D1/D2 在真实宿主验证）。
+  - Formal 真实模型成功；Pure 真实模型成功并进入 `pure` 轮；图片真实模型成功：作者消息含原生图片内容块，模型对 640px 表盘图片的描述与真实像素一致（铜色表圈、米白表盘、12/3/6/9 粗条刻度、斜向刻度与指针、约 6:40）。
+  - 规则部署首启提示/部署/阻断、标题生成与重命名、Fork 未认领可见报错→认领→ledger 1→2、归档/恢复、删除 fail-closed、规则 manifest 损坏可见报错均在真实宿主验证。
+- **Billion Context 真实压缩复验**：BC 0.1.219 + 最终包真实模型下 nudge → compress 后故事连续性保持，摘要未提升为事实，最终报告判定 PASS；限制见 BC 报告（未做多场景统计因果）。
+- **最终安装包**：白名单构建（移除合成测试人物卡后 76 个文件）；`check-package --tarball`、`verify-release` 实算字节/SHA 通过；含 `README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`、规则包、许可证与运行时资源；不含测试卡/规则、夹具、测试源码、报告、凭据、沙箱数据、旧包。
+- **结论**：Stage 5 最终交付 **PASS**（历史补充报告结论）；实际残留限制见下。
+
+### 已知限制与未覆盖边界
+
+- 真实模型证据覆盖有限：Formal 单场景多轮、Pure 与图片各一轮、BC 复验一轮；不构成 40 轮全人物质量或统计显著性结论。
+- 删除“故事及原生会话”依赖适配器/宿主公开 API；rc.5 核心缺失时 fail-closed；不直接删原生会话文件。
+- 插件准入只能处理可归因贡献；无法归因的全局 hook/fetch/流拦截不在范围；不宣称进程级隔离。
+- 混合“结构化图片 + 原生首条消息”仍无桥接（显式阻止而非丢图）。
+- 历史缺件夹具未恢复；M8-H 1 项 skip 保留；缺失夹具相关历史回归不计为通过。
+- 旧开发交接/维护文档与部分历史报告已过时；由本 `CHANGELOG.md` 与 `README.md` 取代。
+- 长期故事不承诺无限上下文、绝对不遗忘或人物独立性可量化提升；图片理解与推演质量依赖模型/Provider。
+
+---
+
+## Stage 6 — 公开发布工程化与清理
+
+### 发布前清理
+
+- **移除合成测试人物卡**：`source/cards/orin.md`（Phase 1 合成测试人物）从运行包迁出到 `source/test/fixtures/cards/orin.md`；`ensureLayout` 不再向数据目录自动部署任何测试卡；`source/cards` 目录从包与运行源码中取消；`package.json` 不再包含 `source/**/*.md`。
+- **防回归**：`check-package` 禁止 `source/cards/`、`/cards/*.md|txt` 路径以及 Phase 1 卡片标记与合成测试人物内容文本；新增 Stage 6 发布清理测试；包内仅保留必要运行源码/资源、编译规则、宿主配置、安装说明、README、CHANGELOG 与许可证。
+- **扫描其它测试材料**：`source/rules`（合成测试规则）、`source/test`、`fixtures`、`probes`、`corpus`、`validation`、`scripts`、内部报告均不入包；根 `package.json` 白名单与 tarball 白名单双向校验。
+- **不改变功能与规则**：仅清理资源与打包边界；生产规则包、运行机制、UI 契约不变。
+
+### 文档收敛（按作者最终裁定）
+
+- **取消独立开发交接文档**：不建立 `docs/DEVELOPMENT_HANDOFF.md`、`docs/ARCHITECTURE.md`、`RELEASE_NOTES_1.0.1.md`；各 Stage 重要成果统一沉淀至本 `CHANGELOG.md`。
+- **README**：以作者确认的完整产品介绍为正文，并追加真实界面截图、下载与安装、两种模式、兼容性与升级、文档与开发入口；链接 `CHANGELOG.md`、`docs/INSTALL.zh-CN.md` 与产品介绍独立页面 `docs/SEKAI_Simulator_Introduction.html`。
+- **GitHub Release**：面向用户的版本更新摘要（亮点、修复、安装升级、校验、已知边界），链接 `CHANGELOG.md`；不向仓库新增独立 `RELEASE_NOTES_1.0.1.md`。
+- **内部工程资料**：历史报告、审计原稿、测试证据与旧草稿暂时保留在开发环境，等待 Stage 7 统一处理；本阶段不擅自删除，也不将其混入安装包。
+- **AGENTS.md** 更新为当前公开维护指针（版本、环境、测试/构建/校验命令、CHANGELOG 优先、禁止恢复废弃设计、内部资料边界）。
+
+### 发布工程化
+
+- 修复 `scripts/build-release.ps1` 在 Windows PowerShell 5.1 下把 pnpm/Node 的 stderr 提示误判为终止错误的问题（仅以退出码判定失败）；构建锁 `build` 标记 `stage6`。
+- 发布链：`pnpm pack` → `check-package --tarball`（白名单 + 逐字节比对）→ 实算字节/SHA → `SHA256SUMS.txt` + `release-lock-1.0.1.json` → `verify-release` → Git 提交/推送 → `v1.0.1` tag → GitHub Release 资产 → 独立下载复算 SHA-256。
+- 公开仓库安全：仅提交运行源码、测试（公开仓库允许）、公开文档、截图、发布脚本与正式包；不提交内部报告、审计原稿、真实故事记录、凭据、沙箱数据、历史候选包。历史提交中的旧材料不做 force push/历史改写；若发现历史隐私风险单独报告。
+- 正式安装包**不包含**：内部开发报告、审计原稿、测试证据、私人资料、旧候选包、测试卡/规则、调试脚本、凭据或私有路径。
+- 发布范围边界：不发布 DSH Market、不升级宿主、不进入 Stage 7 清理、不开启 v1.0.2；正式 DSH 环境与用户数据不做改动；作者自行下载与安装。
+
+### 最终验收与产物
+
+- 最终包（`local-dsh-sekai-simulator-1.0.1.tgz`，76 个文件）：字节数、SHA-256 见 `release/SHA256SUMS.txt` 与 `release/release-lock-1.0.1.json`；GitHub Release v1.0.1 资产与独立下载复算一致。
+- Tag：`v1.0.1`；commit 与 Release 资产对应同一最终源码；`package.json` 版本 `1.0.1`、规则清单 `author-production-r3-2026-12-15@2026-12-15.r3`。
+- 回归：最终源码下全套 1130 项 / 24 套件 / 1129 通过 / 0 失败 / 1 显式跳过；`check-package --tarball`、`verify-release` 通过；`git diff --check` 无错误。
+- 公开仓库：README、Release、Tag、版本、下载链接与文档交叉链接验证；仓库描述与 topics 更新为 SEKAI Simulator 产品定位。
+- 发布结论：**Stage 6 正式发布 PASS**（若最终校验失败则 FAIL 并停止发布，不扩大范围）。
+
+---
+
+## 兼容性与旧数据处理
+
+### 版本与升级
+
+| 来源版本 | 升级方式 | 数据/规则处理 |
+|---|---|---|
+| 1.0.1-beta.2 / beta.3 / beta.4 | 卸载/替换插件后安装 1.0.1；保留 `$DSH_HOME/roleplay-lab` | 数据目录不变；旧规则策略识别并按部署器备份升级；非空/未知/损坏规则目录不覆盖 |
+| 1.0.0 | 建议卸载 1.0.0 后安装 1.0.1 | 修复组合包缺根 `package.json` 的安装问题；数据目录与故事数据保留 |
+| 旧规则包（production/production-r2/production-beta1） | 部署器检测并升级 | 备份到 `dataDir/rule-backups/…`；`rule-upgrades.jsonl` 记录；故事状态/场景逐字保留 |
+| 旧阶段 UI 数据/会话 | 走宿主原生会话与故事绑定 | 不自动删除旧故事数据；旧独立工作台数据保留，入口废弃；通过“故事数据维护”清理 |
+
+### 运行时与配置
+
+- 宿主支持：`0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5`；以 rc.5 / Windows 为最终验证基线；不承诺 0.2.3 / 0.3.0。
+- 包身份：根 `package.json`（`main`/`exports` 指向 `source/*`、`dsh.bundle.patch` 指向 `source/cordis.patch.yml`、`dsh.client` 注入列表、`engines`、peers、`files` 白名单）；`source/` 不再作为独立子包。
+- 依赖：`zod@4.4.3`；宿主运行时 peer（cordis、dsh-llm、dsh-home-paths、dsh-scope、dsh-tools）不随包提供。
+- 数据目录：`$DSH_HOME/roleplay-lab`；故事目录、账本、快照、资料库、规则备份与删除/归档状态均在此；结构与字段在 1.0.1 内保持兼容。
+- 规则策略配置：`production` / `production-beta1` / `production-r2` / `production-r3` 均被识别；默认 `production-r3`；非法/损坏配置 fail-closed 或保持最窄集合。
+- 插件准入配置：`plugin-admission.json`（默认白名单 + 显式 deny + `promptPrefixes`/`toolPrefixes`）；损坏配置按最窄集合 fail-closed。
+- 删除的旧文件：`source/semantic/lifecycle-probe.js`（探针，已移除）；`source/cards/orin.md`（迁为测试夹具，不在运行包/数据目录自动部署）。
+- 旧开发文档（`SEKAI_Final_Engineering_Handoff.md`、`SEKAI_Final_Maintenance_Guide.md` 等）仅作历史参考，内容可能过时；开发与发布以 `CHANGELOG.md`、`README.md`、`docs/INSTALL.zh-CN.md` 为准。
+
+---
+
+## 已废弃设计与替代方案（禁止重新引入）
+
+1. **独立故事工作台 / 旅程列表 / 左侧“开启旅程” / 手动综合 Prompt 输入框 / 标题常驻输入框**
+   → 替代：DSH 原生会话 + `DSH Sekai Simulator` Agent + 五分区「故事设定」+「开始新故事」+ 原生输入；故事信息在右侧栏。
+2. **自建故事列表/归档/恢复/分支管理 UI，或强制依赖 `dsh-archive-manager` 等第三方会话管理插件**
+   → 替代：宿主原生生命周期；rc.5 无公开删除 API 时 fail-closed；第三方适配器仅作可选删除能力来源。
+3. **`pending_beat`、动态意图状态机、自动心理事实、每回合强制 NPC 行动**
+   → 替代：人物目标/处境/认知驱动；自主考虑；不强制；不通过强制行动伪造“自主性”。
+4. **旧规则原稿/旧策略作为默认运行规则**（角色推演总则 v6.x、指南、调用表、场景种子卡；Formal 回球/刻度等专属表述混入 Pure）
+   → 替代：`author-production-r3` 编译运行时（formal/pure/scene-seed）+ manifest；Pure 残留扫描；旧策略仅兼容识别与备份升级。
+5. **语义探针 `lifecycle-probe.js` / 自动补全式事实写入 / 未确认语义直接写账本**
+   → 替代：显式 `confirm:true` + 证据完整才写入；不足时拒绝；生命周期探针移除。
+6. **`source/cards` 合成测试卡随运行包分发，或 `ensureLayout` 自动向数据目录播种测试卡**
+   → 替代：仅 `source/test/fixtures/cards/orin.md` 作为测试夹具；正式数据目录不自动出现测试人物；包白名单禁止卡片/测试资源。
+7. **旧 `source/package.json` 子包清单 / 以开发文档冻结包内容 / 将内部报告与测试证据打包**
+   → 替代：根 `package.json` 唯一包身份；`source.sha256` 历史校验保留但不作为包身份；白名单 + 逐字节校验；公开文档仅 README/CHANGELOG/INSTALL + 公开截图/介绍页。
+8. **Fork 继承父故事最新状态、自动猜测 State/Scene、无证据认领**
+   → 替代：`messageSeq` 证据 + 精确前缀 + 生成前快照；缺证据必须分别确认；歧义/缺件 fail-closed；不可忽略的 `E_SEKAI_FORK_UNCLAIMED`。
+9. **“归档后仍可写/场景半写”或“以 UI 不提供入口代替写入守卫”**
+   → 替代：归档/删除状态参与写入守卫；场景原子写；账本/索引损坏 fail-closed。
+10. **空白名单只隐藏工具、不声明归因边界，或宣称“进程级隔离”**
+    → 替代：`plugin:pkg` 归属、显式 deny 优先、own sources 放行、普通会话完全不门控；归因范围之外明确声明不覆盖，不夸大隔离。
+11. **混合“结构化图片 + 原生首条消息”静默丢图**
+    → 替代：显式阻止并提示改用「开始推演」或移除图片；不静默丢附件。
+12. **`RELEASE_NOTES_1.0.1.md` / 独立 `DEVELOPMENT_HANDOFF.md` / `docs/ARCHITECTURE.md` 多份并行开发文档**
+    → 替代：GitHub Release 面向用户摘要 + `CHANGELOG.md` 完整演进记录 + README 产品介绍 + `docs/INSTALL.zh-CN.md` 安装指南。
+
+---
+
+## 重要设计决策与机制边界
+
+### 产品与交互（作者裁定）
+
+- 不恢复独立故事管理 UI；会话新建、切换、Fork、归档、恢复、Rewind、删除边界统一遵循宿主原生。
+- 保留三种开局（原生整句自动绑定 / 结构化五区 / 结构化 + 原生首条）；原生输入始终承担完整 Prompt。
+- 标题由原文派生并钉 `user` 来源；忽略 fallback；作者手动重命名优先；不混入分区标签。
+- 仅保留低频“故事世界 → 打开数据维护”；不把清理入口做成日常故事管理列表。
+- 不依赖第三方 archive-manager；删除“故事及原生会话”依赖宿主公开 API/适配器，缺失时 fail-closed；不直接删原生会话文件。
+- 设置页与主题、Formal/Pure 简化保持可用；旧工作台/旅程设计标记废弃。
+
+### 事实、认知与记忆权威链
+
+- **账本（作者确认事实）**是客观世界唯一权威；候选事实、撤回、修正、证据关联都在账本治理内。
+- 人物完整卡是人物人格最高权威；人物状态/关系/情绪/目标是运行态，**不是**世界事实；Runtime Small Card 是临时视图。
+- Memory 是来源化经历与召回；**semantic heard 不等于 confirmed**；记忆失效随事实撤回与可见性更新。
+- 上下文生命周期只决定“当前装配/退役/复用”，不裁决事实真伪；活动帧与 live `cardIds` 为准。
+- **Billion Context 只处理会话历史压缩/摘要/检索**，不是事实权威；摘要、派生知识不自动升级为事实；SEKAI 不导入 BC 内部实现，BC 非必需依赖。
+- 资料读取/采纳 ≠ 人物出场 ≠ 作者确认事实；外置资料与图片说明是参考信息，必须经账本/人物可见规则才进入事实或认知。
+- 秘密、误会、传闻、旁白、turn 摘要不得自动进入不知情角色的记忆/consideration；写入与读取两端过滤。
+
+### 规则与部署
+
+- 公共规则**不自动部署**；首启/缺失时明确诊断与一键部署，未部署时阻断并给可见报错，不静默吞首回合。
+- 部署前校验 manifest/文件哈希/编码/禁用旧机制；非空、未知或损坏目录不覆盖；旧策略备份后升级；完整性失败拒绝重载。
+- 生产包只含三个编译运行文件 + manifest；原稿、旧规则 TXT、合成测试规则不进正式包。
+
+### 插件准入
+
+- 默认白名单 + 作者自定义策略；显式 deny 优先；损坏配置按最窄集合 fail-closed；空白名单剔除全部可归因于已知第三方包的贡献。
+- 自身上下文帧（`roleplay-lab/context`、`roleplay-lab/context-retired`）始终放行；提示段、工具、插件消息按归属过滤；工具表按 agent 可见视图在晚注册时收窄。
+- pre-step 在 agent 钩子最外层执行；`next()` 后追加的 mnemon 消息再次过滤后落盘；mnemon lifecycle 保持默认开启。
+- 仅 `roleplay-lab` 会话进入门控；standard 等普通会话完全不进入准入/资料工具/开局/绑定，工具与 mnemon 保持原样。
+- `billion-context`、`dsh-ai-exporter` 默认授权但其注入无可稳定归因段名；需禁用/卸载或显式前缀策略；无 source/裸 kind 的全局 hook/fetch/流拦截不在可识别范围；**不宣称进程级隔离**。
+
+### 生命周期、Fork 与删除
+
+- 原生会话与故事绑定；重启后恢复；原生 Fork 以 `messageSeq` + 生成前 State/Scene 快照精确切点，证据不足要求分别确认，缺件/歧义 fail-closed。
+- 未认领 Fork 子会话在会话内横幅提示并拒绝发送（`E_SEKAI_FORK_UNCLAIMED` 可见）；认领后才建立绑定；已认领/seeded 子会话不误开新旅程。
+- 归档/恢复、Rewind 与原生能力一致；不自动删除旧数据；删除任务可重试、逐项核验、墓碑幂等；损坏会话仍可读原因并保留维护入口。
+- “清理 SEKAI 数据”：先封存快照，再仅删除 SEKAI 自身数据；原生会话、外部 Memory/BC、第三方便签、授权原始资料、未选故事/分支必须保留；退休身份墓碑不是活跃绑定，核验允许保留。
+- 删除能力缺失时不静默降级为“只删一部分”；保留任务并阻断“删除故事及原生会话”；“清理 SEKAI 数据”独立可用。
+
+### 持久化与安全
+
+- 账本 append-only + 哈希/完整性；损坏/截断/缺失历史证据 fail-closed；不自动猜测修复。
+- 写入采用锁与原子替换；场景/目录恢复有回滚；后台任务租约/超时/恢复闭环。
+- 无头/无凭据模式：Provider、密钥、Billion Context、Memory 不随包提供；图片与推演质量依赖模型；不打印凭据、不向正式环境复制沙箱数据。
+- 沙箱测试仅用合成故事/合成人物/合成资料；真实 DSH 正式环境与用户数据在测试期间不被修改。
+
+### 发布与包边界
+
+- 正式包白名单只含运行所需源码/资源、编译规则、宿主配置、README、CHANGELOG、INSTALL、许可证；不含测试/夹具/探针/验证材料/报告/旧包/凭据/私有路径。
+- 发布锁记录包字节、SHA-256、规则清单、package.json 哈希、宿主版本；`check-package --tarball` 逐字节比对工作树；`verify-release` 实算校验。
+- 公开仓库提交与 Release 资产必须对应同一最终源码；独立下载复算 SHA-256；不 force push、不改写历史；历史隐私风险单独报告。
+
+---
+
+## 开发、测试与发布流程
+
+### 环境
+
+- Node 24（宿主运行时或等价 Node ≥24.9）；Windows PowerShell 5.1 可用 `powershell -NoProfile -ExecutionPolicy Bypass -File …`；无需全局安装额外依赖（测试使用仓库 `node_modules` 与 DSH rc.5 运行时依赖）。
+- 生产规则部署/校验测试需设置：
+  - `SEKAI_RULE_INTEGRITY_TEST=1`
+  - `D1B_RUNTIME_REQUIRE=<repo>/node_modules/@deepseek-ai/dsh-llm/package.json`
+- 全量回归（安静环境，避免计时类测试受负载影响）：
+  - `node --test --reporter=tap "source/test/*.test.mjs"`
+- 历史缺件夹具不伪造；M8-H 显式 skip 保持；新增回归优先确定性测试与合成夹具。
+
+### 构建与校验
+
+- 构建：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（产出 `release/local-dsh-sekai-simulator-1.0.1.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.0.1.json`，并执行 `check-package --tarball` 与 `verify-release`）。
+- 结构/白名单检查：`node scripts/check-package.mjs --tarball release/local-dsh-sekai-simulator-1.0.1.tgz`。
+- 发布一致性：`node scripts/verify-release.mjs`。
+- 发布文档边界：包内根文档为 `README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；没有 `RELEASE_NOTES_1.0.1.md` 或独立交接/架构文档；Release 摘要写入 GitHub Release。
+- 任何候选构建后必须重算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。
+
+### 内部工程资料
+
+- 历史 Stage 报告、审计原稿、真实宿主/模型/BC 证据、测试夹具与旧候选包保留在开发环境，**等待 Stage 7 统一处理**；不随安装包分发、不提交公开仓库；`CHANGELOG.md` 已沉淀其可公开的结论、根因、限制与决策。
+- 后续 Agent 若需修改机制：先读本文件对应 Stage 与「已废弃设计」「重要设计决策与机制边界」，再改源码与测试；不得重新引入已废弃设计，不得用缺失夹具或放宽断言换通过率，不得把真实报告/证据/私有数据带入公开仓库或安装包。
+
+---
+
+## 最终验收摘要（v1.0.1 Stable）
+
+| 项 | 结果 |
+|---|---|
+| 开发回归 | 1130 项 / 24 套件；1129 通过、0 失败、1 显式跳过（M8-H 历史 wire 缺失，不伪造） |
+| 最终包结构 | 白名单 76 文件；`check-package --tarball` PASS；工作树逐字节一致（仅根 package.json pack 换行规范化） |
+| 发布一致性 | `verify-release` PASS；lock/SHA256SUMS/实际 tgz 字节与 SHA-256 一致 |
+| 真实宿主 | 隔离 DSH 0.2.2-rc.5 / Windows：规则未部署提示/部署/阻断、普通会话、Formal/Pure/图片真实模型、标题、Fork 认领、归档/恢复、删除 fail-closed、mnemon 默认开启与 D1/D2、标准会话 48 工具隔离 |
+| 真实模型 | Formal 单场景多轮、Pure、图片（表盘描述与像素一致）、BC 压缩续写均成功；不构成统计显著质量结论 |
+| 公开交付 | GitHub 仓库 main + tag `v1.0.1` + Release v1.0.1（tgz、SHA256SUMS、release-lock）；独立下载复算一致 |
+| 未做/边界 | 不发布 DSH Market、不升级宿主、不进入 Stage 7、不开启 v1.0.2；保留内部资料待 Stage 7；真实模型覆盖有限；删除依赖适配器；准入不覆盖不可归因全局拦截；不宣称无限上下文/进程级隔离 |
+
+**Stage 6 最终结论：PASS**（前提是发布后独立下载复算与资产一致性校验通过；若校验失败则 FAIL 并停止发布）。
+
+---
+
+*本文件随安装包与公开仓库分发。内部验收报告、审计原稿、测试证据与私人资料不进入安装包；其可公开的结论已汇总于此。*

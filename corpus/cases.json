@@ -1,0 +1,30 @@
+{
+  "_disclosure": "合成重建夹具（非历史原件）。仓库历史 corpus/cases.json 在 Git 历史与各阶段工作区均不可得；本文件按现行 communication/dialogue 生产 API 与 source/test/communication.test.mjs 的契约最小重建，用于覆盖直接听闻、旁听、谎言转述与引用作者话语四类情形。",
+  "P": "明天改走东侧路线，通知码是石径九。",
+  "cases": [
+    {
+      "id": "direct",
+      "body": "许诚对叶宁说：“明天改走东侧路线，通知码是石径九。”",
+      "present": ["许诚", "叶宁"],
+      "heard": 1
+    },
+    {
+      "id": "bystander",
+      "body": "许诚说：“明天改走东侧路线，通知码是石径九。”叶宁听见了。",
+      "present": ["许诚", "叶宁"],
+      "heard": 1
+    },
+    {
+      "id": "lie",
+      "body": "叶宁对程安说：“明天改走西侧路线，通知码是红桥五。”",
+      "present": ["叶宁", "程安"],
+      "heard": 1
+    },
+    {
+      "id": "quoted-author",
+      "body": "叶宁对程安说：“听作者说，‘明天改走北侧路线，通知码是松桥六。’”",
+      "present": ["叶宁", "程安"],
+      "heard": 1
+    }
+  ]
+}

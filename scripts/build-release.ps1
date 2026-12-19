@@ -1,6 +1,6 @@
-﻿# DSH Sekai Simulator 发行构建脚本（Windows PowerShell 5.1 / pwsh 7 通用）
-# 用法： powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
-# 产出： release\local-dsh-sekai-simulator-<version>.tgz、release\SHA256SUMS.txt、release\release-lock-<version>.json
+# DSH Sekai Simulator release build script (Windows PowerShell 5.1 / pwsh 7 compatible; pure ASCII)
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
+# Output: release\local-dsh-sekai-simulator-<version>.tgz, release\SHA256SUMS.txt, release\release-lock-<version>.json
 param(
   [string]$OutDir = "release",
   [string]$NodeExe = "",
@@ -23,7 +23,7 @@ function Find-Node {
   foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { return $c } }
   $cmd = Get-Command node -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
-  throw "找不到 node。请用 -NodeExe 指定，或安装 Node 24。"
+  throw "node not found. Pass -NodeExe or install Node 24."
 }
 
 function Find-Pnpm {
@@ -38,37 +38,48 @@ function Find-Pnpm {
   foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { return $c } }
   $cmd = Get-Command pnpm -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
-  throw "找不到 pnpm。请用 -PnpmMjs 指定 pnpm.mjs 或 pnpm 可执行文件。"
+  throw "pnpm not found. Pass -PnpmMjs or install pnpm."
 }
 
 $node = Find-Node $NodeExe
 $pnpm = Find-Pnpm $node $PnpmMjs
 $pkg = Get-Content "package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $pkg.version
-"使用 node: $node"
-"使用 pnpm: $pnpm"
-"构建版本: $($pkg.name)@$version"
+"using node : $node"
+"using pnpm : $pnpm"
+"building   : $($pkg.name)@$version"
 
-if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
+$stage = Join-Path $OutDir ('.pack-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-& $node $pnpm pack --pack-destination $OutDir
-if ($LASTEXITCODE -ne 0) { throw "pnpm pack 失败（exit $LASTEXITCODE）" }
+# Windows PowerShell 5.1 treats native stderr warnings as terminating errors;
+# relax temporarily and judge only by exit code.
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $node $pnpm pack --pack-destination $stage
+$packCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($packCode -ne 0) { throw "pnpm pack failed (exit $packCode)" }
 
-$tgz = Get-ChildItem (Join-Path $OutDir "*.tgz") | Select-Object -First 1
-if (-not $tgz) { throw "未生成 tgz" }
+$tgz = Get-ChildItem (Join-Path $stage "*.tgz") | Select-Object -First 1
+if (-not $tgz) { throw "no tgz produced" }
+$tgzBytes = $tgz.Length
 $sha = (Get-FileHash $tgz.FullName -Algorithm SHA256).Hash.ToLower()
 
-# 结构检查（含 tarball 内容）
+# Structure check (including tarball contents)
+$ErrorActionPreference = "Continue"
 & $node "scripts/check-package.mjs" --tarball $tgz.FullName
-if ($LASTEXITCODE -ne 0) { throw "包结构检查失败" }
+$checkCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($checkCode -ne 0) { throw "package structure check failed" }
 
-# 规则清单哈希
+# Rule manifest hash
 $ruleManifest = Join-Path $repo "production-rules\manifest.json"
 $ruleSha = (Get-FileHash $ruleManifest -Algorithm SHA256).Hash.ToLower()
 $pkgSha = (Get-FileHash (Join-Path $repo "package.json") -Algorithm SHA256).Hash.ToLower()
 
-# 宿主版本（可选探测）
+# Host version (optional probe)
 $hostVersion = $env:DSH_HOST_VERSION
 if (-not $hostVersion) {
   $installDir = $env:DSH_INSTALL_DIR
@@ -79,27 +90,42 @@ if (-not $hostVersion) {
 }
 if (-not $hostVersion) { $hostVersion = "0.2.2-rc.5" }
 
+$finalTgz = Join-Path $OutDir $tgz.Name
+Copy-Item $tgz.FullName $finalTgz -Force
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+$ruleManifestObj = Get-Content $ruleManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+
 $sums = "{0}  {1}" -f $sha, $tgz.Name
-Set-Content -Path (Join-Path $OutDir "SHA256SUMS.txt") -Value $sums -Encoding ascii
+[IO.File]::WriteAllText((Join-Path $OutDir "SHA256SUMS.txt"), $sums + "`n", (New-Object Text.UTF8Encoding($false)))
 
 $lock = [ordered]@{
   name = $pkg.name
   version = $version
-  build = "ux-lifecycle-beta2"
+  build = "stage6"
+  rulePackId = $ruleManifestObj.id
+  rulePackVersion = $ruleManifestObj.version
+  rulePackFiles = @($ruleManifestObj.files | ForEach-Object { $_.path })
   packageJsonSha256 = $pkgSha
   tarball = $tgz.Name
-  tarballBytes = $tgz.Length
+  tarballBytes = $tgzBytes
   tarballSha256 = $sha
   ruleManifestSha256 = $ruleSha
   host = [ordered]@{ desktop = $hostVersion }
   builtAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:sszzz")
 }
-$lock | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $OutDir "release-lock-$version.json") -Encoding utf8
+$lockJson = ($lock | ConvertTo-Json -Depth 6) -replace "`r`n", "`n"
+[IO.File]::WriteAllText((Join-Path $OutDir "release-lock-$version.json"), $lockJson + "`n", (New-Object Text.UTF8Encoding($false)))
+
+$ErrorActionPreference = "Continue"
+& $node "scripts/verify-release.mjs" --dir $OutDir --version $version
+$verifyCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($verifyCode -ne 0) { throw "release artifact verification failed" }
 
 ""
-"=== 发行完成 ==="
+"=== release build complete ==="
 "tarball : $($tgz.FullName)"
-"bytes   : $($tgz.Length)"
+"bytes   : $tgzBytes"
 "sha256  : $sha"
 "rule    : $ruleSha"
 "lock    : $(Join-Path $OutDir "release-lock-$version.json")"

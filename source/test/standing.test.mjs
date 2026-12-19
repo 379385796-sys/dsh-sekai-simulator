@@ -6,7 +6,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { STANDING_BUDGET_CHARS, buildStandingView, goalLines } from '../standing.js'
+import { STANDING_BUDGET_CHARS, buildOffsceneGoalView, buildStandingView, goalLines } from '../standing.js'
 
 const card = (id, name, body) => ({ id, name, raw: `# 角色卡：${name}\n\n${body}` })
 
@@ -93,4 +93,16 @@ test('输出只含角色目标，不含事实命题或任何数字型秘密字�
   assert.ok(!view.text.includes('事实'))
   assert.ok(!/k-\d+/.test(view.text))
   assert.ok(view.text.startsWith('【人物目标'))
+})
+
+test('R3 离场核心角色目标独立保留，不与在场名单混淆', () => {
+  const view = buildOffsceneGoalView({ cards: CARDS, offscene: ['乙', '玩家'], excludeIds: ['p'] })
+  assert.ok(view.text.startsWith('【离场核心角色目标'))
+  assert.ok(view.text.includes('不因暂时离场停止自主模拟'))
+  assert.ok(view.text.includes('不代表此刻在场'))
+  assert.ok(view.text.includes('【乙】入冬前还清欠账'))
+  assert.deepEqual(view.displayedCardIds, ['b'])
+  assert.equal(view.text.includes('【玩家】'), false)
+  const none = buildOffsceneGoalView({ cards: CARDS, offscene: [] })
+  assert.equal(none.text, '')
 })

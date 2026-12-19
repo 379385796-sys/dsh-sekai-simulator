@@ -43,16 +43,24 @@ function workbench() {
   const anchor = "      if (unified) {\n        const current = storyDetail?.story"
   assert.equal(source.split(anchor).length, 2)
   const instrumented = source.replace(anchor, '      capture({ openStory, loadPrologue, saveState, storyDetail, draftState, saving, error, prologueBusy, prologueStoryId, prologueError, prologueDraft })\n' + anchor)
-    .replace('    exports.apply = apply', '    exports.apply = apply\n    exports.Workbench = Workbench')
+    .replace('    exports.apply = apply', '    exports.apply = apply\n    exports.Workbench = Workbench\n    exports.WorkbenchCore = WorkbenchCore')
   runInNewContext(instrumented, {
     ...vmGlobals,
     window: { confirm: () => true, __ModuleLoader__: { load: ({ factory }) => {
       const client = factory(() => react)
+      // rc.5 客户端 Context 提供 inject(deps, callback)：回调收到带声明服务的 scope。
+      const inject = (_deps, callback) => callback({
+        remote: {
+          session: { modelCatalog: async () => ({ groups: [] }), selectModel: async () => ({ ok: true }) },
+          agentTeams: { setEnabled: async () => ({ ok: true }) },
+        },
+      })
       client.apply({
         sessions: { retain: () => ({ ready: Promise.resolve(), binding: { session }, release() {} }) },
         slots: { inject() {} },
+        inject,
       })
-      render = client.Workbench
+      render = client.WorkbenchCore
     } } },
     capture: value => { controls = value },
     fetch: async (url, init) => {
@@ -85,7 +93,8 @@ function workbench() {
   return {
     current() {
       cursor = 0
-      render({ target: { management: true } })
+      // 统一工作台（WorkbenchCore）才包含 loadPrologue/saveState 的收敛逻辑；外层 Workbench 只负责路由。
+      render({ target: { management: true }, unified: true, active: true })
       return controls
     },
     hold(key) {

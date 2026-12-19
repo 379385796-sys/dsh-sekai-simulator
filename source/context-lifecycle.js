@@ -18,6 +18,13 @@ export const CONTEXT_VERSION = 1
 // scene 本身是「用于通信来源校验的原始快照」，逐字不动；新增字段不改变
 // CONTEXT_VERSION：旧帧仍按同一版本校验并正常退休，帧身份由 textHash/revision 决定。
 const fields = ['scenePresentation', 'scene', 'sceneNote', 'stateNote', 'state', 'prologue', 'worldContext', 'materialContext', 'standing', 'cognition', 'memory']
+// Stage 2：人物资料进入可退休的当前请求帧，不驻留 system prefix。仅在故事显式
+// 开启 stage2 时使用；旧故事仍按上面的 11 字段逐字装配。
+export const STAGE2_FIELDS = [
+  'scenePresentation', 'scene', 'sceneNote', 'stage2Presence', 'stage2AuthorControl', 'stage2Anchors', 'stage2Channels',
+  'stage2FullCards', 'stage2MiniCards', 'stage2BodyCards', 'stateNote', 'state',
+  'prologue', 'worldContext', 'materialContext', 'standing', 'cognition', 'memory',
+]
 const entrySchema = z.object({ seq: z.number().int().nonnegative(), id: z.string(), hash: z.string(), storyId: z.string(), sessionId: z.string(), revision: z.string() })
 
 export function isOwnedContext(message) {
@@ -51,7 +58,9 @@ export const contextProjection = {
 
 export function prepareContext(sessionId, parts, position = {}) {
   if (!parts) return null
-  const text = fields.map(key => parts[key] ?? '').filter(Boolean).join('\n\n')
+  const stage2 = parts.stage2?.enabled === true
+  const order = stage2 ? STAGE2_FIELDS : fields
+  const text = order.map(key => parts[key] ?? '').filter(Boolean).join('\n\n')
   if (!text) return null
   // Scope and source revisions are identities, never authority certifications.
   const revisions = {
@@ -85,6 +94,9 @@ export function prepareContext(sessionId, parts, position = {}) {
       activePlaceId: parts.meta.worldActivePlaceId ?? null,
     },
     cards: parts.meta.cardHashes ?? [], rules: { version: parts.meta.rulePackVersion ?? null, hash: parts.meta.ruleHash ?? null },
+    // 四态驻留状态进入帧身份：人物状态/锚点/小卡文本变化即使 scene/state 未变，也必须
+    // 让旧帧退休，不能复用旧驻留资料。只纳入摘要，不把整份状态档案复制进证据包。
+    ...(stage2 ? { residency: parts.stage2.residency ?? null } : {}),
     materials: parts.meta.worldProjectionHash ? { projectionHash: parts.meta.worldProjectionHash } : null,
     // Retrieval results can change even when ledger/state/scene are unchanged.
     // Only the rendered frame and actual hits define identity. The query hash and
@@ -103,7 +115,8 @@ export function prepareContext(sessionId, parts, position = {}) {
     storyId: parts.meta.storyId, branchId: parts.meta.storyId, revision, textHash: digest(text),
     createdTurn: position.turn ?? null, createdStep: position.step ?? null,
     ledgerSeq: parts.evidenceInputs.ledger.lastSeq, revisions,
-    frames: fields.map(name => ({ name, chars: (parts[name] ?? '').length, hash: digest(parts[name] ?? '') })),
+    frames: order.map(name => ({ name, chars: (parts[name] ?? '').length, hash: digest(parts[name] ?? '') })),
+    ...(stage2 ? { stage2: { enabled: true, activeScope: parts.stage2.activeScope ?? [], residency: parts.stage2.residency ?? null, generation: parts.stage2.generation ?? 0, cutoffSeq: parts.stage2.cutoffSeq ?? null } } : {}),
   } })
 }
 

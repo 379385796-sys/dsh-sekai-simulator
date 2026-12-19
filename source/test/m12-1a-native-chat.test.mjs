@@ -28,7 +28,15 @@ function nativeFixture({ binding = { sessionId: 'session-b', storyId: 'story-b' 
     window: { __ModuleLoader__: { load: ({ factory }) => { client = factory(() => ({})) } } },
     fetch: async path => ({ ok: true, json: async () => body[path] }),
   })
-  client.apply({ sessions, uiWorkspace: workspace, slots: { inject() {} } })
+  // rc.5 客户端 Context 提供 inject(deps, callback)：回调收到带声明服务的 scope。
+  // 这里提供 remote 桩以匹配 client.js 的 ctx.inject(['remote', ...], scope => scope.remote)。
+  const inject = (_deps, callback) => callback({
+    remote: {
+      session: { modelCatalog: async () => ({ groups: [] }), selectModel: async () => ({ ok: true }) },
+      agentTeams: { setEnabled: async () => ({ ok: true }) },
+    },
+  })
+  client.apply({ sessions, uiWorkspace: workspace, slots: { inject() {} }, inject })
   return { opened, open: () => client.openBoundNativeStory('story-b', sessionId, (abort ?? new AbortController()).signal) }
 }
 

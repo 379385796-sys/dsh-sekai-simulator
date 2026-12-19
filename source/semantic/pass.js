@@ -5,7 +5,7 @@
  * 不保存世界事实，也不能被作者当作事实入口。认知视图仍然只从账本事件 +
  * 这里被采纳的 H 派生，两条路径最后合并进同一个 perceptions 数组。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
@@ -19,23 +19,106 @@ export function sealPass(body) {
   return hashOf(JSON.stringify(body))
 }
 
-export function readPasses(storyDir) {
+/**
+ * 读取语义批次日志。合法 JSON 但不是对象记录的行不得进入排序/验证，
+ * 也不能被当成末批 seal；坏行单独保留为诊断，不吞掉其余有效批次。
+ */
+export function readPassLog(storyDir) {
   const file = join(storyDir, PASS_FILE)
-  if (!existsSync(file)) return []
-  const lines = readFileSync(file, 'utf8').split('\n').filter(line => line.trim() !== '')
+  if (!existsSync(file)) return { passes: [], corrupt: [] }
+  const lines = readFileSync(file, 'utf8').split('\n')
   const passes = []
-  for (const line of lines) {
-    try { passes.push(JSON.parse(line)) } catch { /* 坏行不吞掉整份日志：跳过并在调用方统计 */ }
+  const corrupt = []
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim()
+    if (line === '') continue
+    let parsed
+    try { parsed = JSON.parse(line) } catch {
+      corrupt.push({ line: index + 1, reason: 'JSON 解析失败（写入被截断？）', sample: line.slice(0, 120) })
+      continue
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      corrupt.push({ line: index + 1, reason: '不是对象记录', sample: line.slice(0, 120) })
+      continue
+    }
+    passes.push(parsed)
   }
-  return passes.sort((a, b) => (Number(a.window?.toSeq) || 0) - (Number(b.window?.toSeq) || 0))
+  passes.sort((a, b) => (Number(a.window?.toSeq) || 0) - (Number(b.window?.toSeq) || 0))
+  return { passes, corrupt }
+}
+
+export function readPasses(storyDir) {
+  return readPassLog(storyDir).passes
+}
+
+/**
+ * 完整输入修订：只比末批 seal 无法发现中间批次损坏、移除或重排；
+ * 还必须把每个批次的 seal/window 校验结果纳入，否则"正文已损坏但 seal 未变"的
+ * 批次不会改变修订值，知识视图会继续复用旧派生缓存。
+ */
+export function passRevision(passes = []) {
+  if (!Array.isArray(passes) || passes.length === 0) return null
+  return hashOf(passes.map(pass => {
+    const check = verifyPass(pass)
+    return `${pass?.seal ?? 'no-seal'}|${pass?.window?.toSeq ?? ''}|${check.ok ? 'ok' : `invalid:${check.reason}`}`
+  }).join('\n'))
+}
+
+/** 上一次写入被截断时补换行，避免下一条有效记录与坏尾拼接成两行都不可读。 */
+function ensureTrailingNewline(file) {
+  if (!existsSync(file)) return
+  const body = readFileSync(file)
+  if (body.length === 0 || body[body.length - 1] === 0x0a) return
+  appendFileSync(file, '\n', 'utf8')
 }
 
 export function appendPass(storyDir, body) {
   mkdirSync(storyDir, { recursive: true })
   const record = { ...body, version: PASS_VERSION }
   record.seal = sealPass(record)
+  ensureTrailingNewline(join(storyDir, PASS_FILE))
   appendFileSync(join(storyDir, PASS_FILE), `${JSON.stringify(record)}\n`, 'utf8')
   return record
+}
+
+/**
+ * P1-5：把父线的语义证据按历史切点复制到分支。
+ *
+ * 只复制 `window.toSeq <= cutoffSeq` 且 seal/窗口可验证的 pass：这些 pass 只描述了
+ * 分支账本前缀里已经存在的发言，不会把切点之后的“未来听闻”带进子线。失败/过期批次
+ * 也保留为诊断证据（不参与 H 推导），坏行与更晚窗口不计入。
+ *
+ * semantic-calls 是 pass 的批次审计材料；只复制被保留 pass 引用的批次目录，避免
+ * 把切点之后的父线审计内容带进分支。queue.json 是执行态（租约/重试），不在此复制，
+ * 子线启用语义时由自己的调度器重新排队。
+ */
+export function copySemanticCarry(sourceDir, targetDir, cutoffSeq, { copyCalls = true } = {}) {
+  const limit = Number(cutoffSeq)
+  if (!Number.isInteger(limit) || limit < 0) return { status: 'skipped', reason: 'invalid-cutoff', kept: 0, droppedInvalid: 0, droppedFuture: 0, copiedCalls: 0 }
+  const { passes, corrupt } = readPassLog(sourceDir)
+  const kept = []
+  let droppedInvalid = corrupt.length
+  let droppedFuture = 0
+  for (const pass of passes) {
+    if (!verifyPass(pass).ok) { droppedInvalid += 1; continue }
+    if (Number(pass.window.toSeq) > limit) { droppedFuture += 1; continue }
+    kept.push(pass)
+  }
+  if (kept.length > 0) {
+    mkdirSync(targetDir, { recursive: true })
+    writeFileSync(join(targetDir, PASS_FILE), kept.map(pass => `${JSON.stringify(pass)}\n`).join(''), 'utf8')
+  }
+  let copiedCalls = 0
+  if (copyCalls && kept.length > 0) {
+    const batchIds = [...new Set(kept.map(pass => pass.batchId).filter(id => typeof id === 'string' && id !== '.' && id !== '..' && /^[A-Za-z0-9._-]{1,120}$/.test(id)))]
+    for (const batchId of batchIds) {
+      const from = join(sourceDir, CALL_DIR, batchId)
+      if (!existsSync(from) || lstatSync(from).isSymbolicLink()) continue
+      cpSync(from, join(targetDir, CALL_DIR, batchId), { recursive: true })
+      copiedCalls += 1
+    }
+  }
+  return { status: kept.length ? 'written' : 'empty', kept: kept.length, droppedInvalid, droppedFuture, copiedCalls }
 }
 
 export function verifyPass(record) {

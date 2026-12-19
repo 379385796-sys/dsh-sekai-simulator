@@ -125,7 +125,7 @@ describe('账本：幂等与只追加', () => {
 })
 
 describe('账本：崩溃安全', () => {
-  it('截断行被隔离，后续事件仍可读', () => {
+  it('截断行被隔离，损坏账本追加 fail-closed', () => {
     appendEvent(caseDir, { kind: 'author', authority: 'author', summary: '完整一条' })
     // 模拟进程在写入中途被杀：末行没有换行且被截断。
     writeFileSync(join(caseDir, 'ledger.jsonl'), `${readFileSync(join(caseDir, 'ledger.jsonl'), 'utf8')}{"schema":1,"id":"e-0000`, 'utf8')
@@ -133,10 +133,14 @@ describe('账本：崩溃安全', () => {
     assert.equal(first.rows.length, 1)
     assert.equal(first.corrupt.length, 1)
 
-    appendEvent(caseDir, { kind: 'author', authority: 'author', summary: '恢复后的一条' })
+    // P1-2：损坏账本不能靠 lastSeq 回退静默续写（可能复用/误判 ID），必须先修复或显式恢复。
+    assert.throws(() => appendEvent(caseDir, { kind: 'author', authority: 'author', summary: '恢复后的一条' }), error => {
+      assert.equal(error.code, 'E_LEDGER_CORRUPT')
+      assert.match(error.message, /账本完整性校验失败（追加事件）/)
+      return true
+    })
     const second = readLedger(caseDir)
-    assert.equal(second.events.length, 2)
-    assert.equal(second.events[1].summary, '恢复后的一条')
+    assert.equal(second.events.length, 1) // 不把损坏前缀当成可继续追加的权威
     assert.equal(second.corrupt.length, 1) // 坏行保留可见，不被悄悄抹掉
   })
 })

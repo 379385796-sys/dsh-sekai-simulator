@@ -1,24 +1,27 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { RoleplayLabService } from '../index.js'
 import { adoptMaterialCharacter, persistMaterialAdoption, installMaterialTools, materialProjection, readReceipts, authorMaterialIntent } from '../material-tools.js'
+import { materialCardId, materialDigest, normalizeOpening } from '../opening-materials.js'
+import { appendEvent } from '../store.js'
+import { RESIDENCY } from '../stage2/residency.js'
 import { seedBinding } from './fixtures/seed-binding.mjs'
 
 async function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'sekai-material-tools-')); t.after(() => rmSync(root, { recursive: true, force: true }))
   const dataDir = join(root, 'data'); const source = join(root, 'source'); mkdirSync(source)
   writeFileSync(join(source, '丽奈_角色卡.md'), '# 高坂丽奈\n\n## 目标\n- 主动面对关系。\n')
-  const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-beta1' }, () => ({ active: [] }))
+  const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   new SystemPrompt(service.ctx, {})
   new ToolsService(service.ctx)
   await service.start(); service.deployDefaultRules()
-  const { story } = await service.createStory({ title: 'dynamic', mode: 'pure', opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] } })
+  const { story } = await service.createStory({ title: 'dynamic', mode: 'pure', stage2: { enabled: false }, opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] } })
   await seedBinding(service, 'session-dynamic', story.id)
   service.materialLibrary.authorize(source)
   const registration = installMaterialTools(service.ctx, service, { nativeSession: { id: 'session-dynamic', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }] }, turn: 1, step: 1 })
@@ -201,7 +204,7 @@ test('BETA2-T6 prefix-named cards associate and read output is lossless JSON', a
   const dataDir = join(root, 'data'); const source = join(root, 'source'); mkdirSync(source)
   writeFileSync(join(source, '角色卡_沈岚.md'), '# 沈岚\n\n左腕旧烫伤，说话留半句。\n')
   writeFileSync(join(source, '身体卡_沈岚.md'), '# 身体资料\n\n身高 168。\n')
-  const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-beta1' }, () => ({ active: [] }))
+  const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   new SystemPrompt(service.ctx, {})
   new ToolsService(service.ctx)
   await service.start(); service.deployDefaultRules()
@@ -218,4 +221,233 @@ test('BETA2-T6 prefix-named cards associate and read output is lossless JSON', a
   assert.deepEqual(JSON.parse(JSON.stringify(read)), read, 'tool output has no undefined keys the host would reject')
   assert.equal(read.retention.status, 'retained')
   assert.equal(read.adopted, true)
+})
+
+test('Stage 3 P0-3 archived story material read is reference-only and never writes adoption or receipts', async t => {
+  const { service, story, executable } = await setup(t)
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const doc = service.materialLibrary.search({ query: '丽奈' })[0]
+  const prepared = adoptMaterialCharacter(service, story.id, doc.id, { confirm: true })
+  class SessionQuery extends Service {
+    constructor(ctx) { super(ctx, 'sessionQuery') }
+    async readSession(id) { return id === 'session-dynamic' ? { session: { id, agentPreset: 'roleplay-lab' }, events: [] } : null }
+  }
+  new SessionQuery(service.ctx)
+  await service.archiveStory(story.id, story.title)
+  const read = await (await executable('sekai_material_read', agent)).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent, signal: AbortSignal.timeout(2000) })
+  assert.match(read.text, /主动面对关系/)
+  assert.equal(read.archived, true)
+  assert.equal(read.receiptPersisted, false)
+  assert.equal(read.retention.status, 'reference-only')
+  assert.equal(read.retention.archived, true)
+  assert.equal(read.adopted, false)
+  assert.equal(readReceipts(service.dataDir, story.id).length, 0)
+  const archivedStory = JSON.parse(readFileSync(join(service.storyDir(story.id), 'story.json'), 'utf8'))
+  assert.equal(archivedStory.cardIds?.length ?? 0, 0)
+  assert.throws(() => persistMaterialAdoption(service, story.id, prepared), error => error?.code === 'E_STORY_ARCHIVED')
+})
+
+test('Stage 3 P0-3 race: archive before the adoption write lock is observed as reference-only, with no adoption or receipts', async t => {
+  const { service, story, executable } = await setup(t)
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const doc = service.materialLibrary.search({ query: '丽奈' })[0]
+  class SessionQuery extends Service {
+    constructor(ctx) { super(ctx, 'sessionQuery') }
+    async readSession(id) { return id === 'session-dynamic' ? { session: { id, agentPreset: 'roleplay-lab' }, events: [] } : null }
+  }
+  new SessionQuery(service.ctx)
+  const originalWithActiveStoryWrite = service.withActiveStoryWrite.bind(service)
+  let archivedBeforeAdoption = false
+  service.withActiveStoryWrite = async (storyId, write) => {
+    if (!archivedBeforeAdoption && storyId === story.id) {
+      archivedBeforeAdoption = true
+      await service.archiveStory(story.id, story.title)
+    }
+    return originalWithActiveStoryWrite(storyId, write)
+  }
+  const read = await (await executable('sekai_material_read', agent)).execute({ documentId: doc.id, expectedSha256: doc.sha256 }, { agent, signal: AbortSignal.timeout(2000) })
+  assert.equal(archivedBeforeAdoption, true)
+  assert.match(read.text, /主动面对关系/)
+  assert.equal(read.archived, true)
+  assert.equal(read.receiptPersisted, false)
+  assert.equal(read.retention.status, 'reference-only')
+  assert.equal(read.retention.archived, true)
+  assert.equal(read.adopted, false)
+  assert.equal(readReceipts(service.dataDir, story.id).length, 0)
+  const archivedStory = JSON.parse(readFileSync(join(service.storyDir(story.id), 'story.json'), 'utf8'))
+  assert.equal(archivedStory.cardIds?.length ?? 0, 0)
+})
+test('Stage 3 integration: re-adopting updated character keeps live identity across content updates', async t => {
+  const { service, story, root, executable } = await setup(t)
+  const file = join(root, 'source', '丽奈_角色卡.md')
+  const oldText = readFileSync(file, 'utf8')
+  const firstDoc = service.materialLibrary.search({ query: '丽奈' })[0]
+  const oldFile = { name: '丽奈_角色卡.md', source: 'fixture', kind: 'character', text: oldText, normalizedText: oldText, sha256: materialDigest(oldText) }
+  const parse = input => input
+  const opening = normalizeOpening({ continuation: '', rawPrompt: '开始', sections: {}, files: [oldFile], settings: {}, attachments: [], viewpoint: null }, 'pure', parse)
+  const openingStory = (await service.createStory({ title: 'opening-version', mode: 'pure', stage2: { enabled: false }, opening })).story
+  const oldOpeningMeta = service.storyMeta(openingStory.id)
+  assert.equal(oldOpeningMeta.cardIds.length, 1)
+
+  const first = persistMaterialAdoption(service, story.id, adoptMaterialCharacter(service, story.id, firstDoc.id, { confirm: true }))
+  service.writeStoryMeta(story.id, { playerCardId: first.cardId, viewpointCardId: first.cardId })
+  writeFileSync(file, '# 高坂丽奈\n\n## 目标\n- 主动修复关系。\n')
+  service.materialLibrary.index()
+  const updatedDoc = service.materialLibrary.search({ query: '丽奈' })[0]
+  assert.notEqual(updatedDoc.sha256, firstDoc.sha256)
+
+  const second = persistMaterialAdoption(service, story.id, adoptMaterialCharacter(service, story.id, updatedDoc.id, { confirm: true }))
+  assert.equal(second.cardId, first.cardId, 'content update keeps the live identity')
+  assert.deepEqual(service.storyMeta(story.id).cardIds, [second.cardId])
+  assert.equal(service.storyMeta(story.id).playerCardId, second.cardId, 'player binding remains on the live identity')
+  assert.equal(service.storyMeta(story.id).viewpointCardId, second.cardId, 'viewpoint binding remains on the live identity')
+  const dynamicCards = JSON.parse(readFileSync(join(service.storyDir(story.id), 'dynamic-cards.json'), 'utf8')).cards
+  assert.deepEqual(dynamicCards.map(card => card.id), [second.cardId])
+  const dynamicParts = service.promptPartsForStory(story.id)
+  assert.match(dynamicParts.card, /主动修复关系/)
+  assert.equal(dynamicParts.card.includes('主动面对关系'), false)
+
+  const openingAdoption = persistMaterialAdoption(service, openingStory.id, adoptMaterialCharacter(service, openingStory.id, updatedDoc.id, { confirm: true }))
+  const openingMeta = service.storyMeta(openingStory.id)
+  assert.equal(openingAdoption.cardId, oldOpeningMeta.cardIds[0], 'opening identity survives content update')
+  assert.deepEqual(openingMeta.cardIds, [openingAdoption.cardId])
+  assert.equal(service.storyMaterials(openingStory).files[0].text, oldText, 'opening snapshot remains immutable')
+  const openingParts = service.promptPartsForStory(openingStory.id)
+  assert.match(openingParts.card, /主动修复关系/)
+  assert.equal(openingParts.card.includes('主动面对关系'), false)
+})
+
+test('Stage 3 integration: Stage 2 active frames use the newest adopted card', async t => {
+  const { service, root } = await setup(t)
+  const stageSource = join(root, 'stage2-source')
+  mkdirSync(stageSource)
+  const file = join(stageSource, '丽奈_角色卡.md')
+  const oldText = '# 高坂丽奈\n\n## 目标\n- 主动面对关系。\n'
+  writeFileSync(file, oldText)
+  const stageRoot = service.materialLibrary.authorize(stageSource)
+  const firstDoc = service.materialLibrary.search({ query: '丽奈' }).find(doc => doc.rootId === stageRoot.id)
+  assert.ok(firstDoc)
+  const oldFile = { name: '丽奈_角色卡.md', source: 'fixture', kind: 'character', text: oldText, normalizedText: oldText, sha256: materialDigest(oldText) }
+  const parse = input => input
+  const opening = normalizeOpening({
+    continuation: '', rawPrompt: '开始', sections: { background: '北宇治高中', opening: '放学后的教室。' },
+    files: [oldFile], settings: { timeText: '五月某日放学后｜北宇治高中教室' }, attachments: [], viewpoint: null,
+  }, 'formal', parse)
+  const stage2Story = (await service.createStory({ title: 'stage2-version', mode: 'formal', stage2: { enabled: true }, opening })).story
+  await service.writeScene(stage2Story.id, { present: ['高坂丽奈'], presentConfirmed: true })
+  const oldId = service.storyMeta(stage2Story.id).cardIds[0]
+  assert.ok(oldId, 'opening materializes a live card')
+
+  writeFileSync(file, '# 高坂丽奈\n\n## 目标\n- 主动修复关系。\n')
+  service.materialLibrary.index()
+  const updatedDoc = service.materialLibrary.search({ query: '丽奈' }).find(doc => doc.rootId === stageRoot.id && doc.sha256 !== firstDoc.sha256)
+  assert.ok(updatedDoc)
+  const adopted = persistMaterialAdoption(service, stage2Story.id, adoptMaterialCharacter(service, stage2Story.id, updatedDoc.id, { confirm: true }))
+  assert.deepEqual(service.storyMeta(stage2Story.id).cardIds, [adopted.cardId])
+  assert.equal(adopted.cardId, oldId, 'Stage 2 active frame keeps the live identity when content updates')
+  const parts = service.promptPartsForStory(stage2Story.id)
+  assert.equal(parts.card, '', 'Stage 2 uses active frames, not the legacy card prefix')
+  assert.match(parts.stage2FullCards, /主动修复关系/)
+  assert.equal(parts.stage2FullCards.includes('主动面对关系'), false, 'retired opening version must not remain in the full active frame')
+  assert.equal(parts.stage2MiniCards.includes('主动面对关系'), false)
+  assert.equal(parts.stage2Anchors.includes('主动面对关系'), false)
+})
+
+test('Stage 3 integration: re-adopting a character preserves state, residency, knowledge and channel history under one live identity', async t => {
+  const { service, root } = await setup(t)
+  const source = join(root, 'source')
+  const reinaPath = join(source, '丽奈_角色卡.md')
+  const kumikoPath = join(source, '黄前久美子_角色卡.md')
+  const oldReinaText = readFileSync(reinaPath, 'utf8')
+  const kumikoText = '# 黄前久美子\n\n## 目标\n- 把社团事务处理妥当。\n'
+  writeFileSync(kumikoPath, kumikoText, 'utf8')
+  service.materialLibrary.index()
+  const reinaDoc = service.materialLibrary.search({ query: '丽奈' })[0]
+  const kumikoDoc = service.materialLibrary.search({ query: '久美子' })[0]
+  assert.ok(reinaDoc && kumikoDoc)
+  const fileOf = (name, text) => ({ name, source: 'fixture', kind: 'character', text, normalizedText: text, sha256: materialDigest(text) })
+  const parse = input => input
+  const opening = normalizeOpening({
+    continuation: '', rawPrompt: '开始', sections: { background: '北宇治高中', opening: '放学后的教室。' },
+    files: [fileOf('丽奈_角色卡.md', oldReinaText), fileOf('黄前久美子_角色卡.md', kumikoText)],
+    settings: { timeText: '五月某日放学后｜北宇治高中教室' }, attachments: [], viewpoint: null,
+  }, 'formal', parse)
+  const formal = (await service.createStory({ title: 'identity-continuity', mode: 'formal', stage2: { enabled: true }, opening })).story
+  const storyId = formal.id
+  const openingMeta = service.storyMeta(storyId)
+  const oldId = openingMeta.cardIds[0]
+  const kumikoId = openingMeta.cardIds[1]
+  assert.ok(oldId && kumikoId && oldId !== kumikoId)
+  await service.writeScene(storyId, { present: ['高坂丽奈', '黄前久美子'], presentConfirmed: true })
+  const authorEvent = service.appendAuthorEvent(storyId, {
+    summary: '丽奈得知周六要一起排练。',
+    actors: [oldId, kumikoId],
+    facts: [{ proposition: '周六要一起排练。' }],
+    knowledgeEffects: [{ who: oldId, proposition: '周六要一起排练。', source: 'told' }],
+  }).entry
+  const turnEvent = appendEvent(service.storyDir(storyId), {
+    kind: 'turn', turnId: 'turn-identity', summary: '丽奈与久美子谈排练。',
+    actors: [oldId, kumikoId], authority: 'prose', derivation: 'deterministic',
+  }).entry
+  const recorded = await service.recordCharacterState(storyId, oldId, {
+    entries: [
+      { kind: 'experience', text: '练习后曾与久美子争吵。', source: 'author', evidence: [turnEvent.id] },
+      { kind: 'goal', text: '主动修复与久美子的关系。', source: 'author', evidence: [turnEvent.id] },
+      { kind: 'relationship', text: '想修复与久美子的关系。', targetId: kumikoId, source: 'author', evidence: [turnEvent.id] },
+    ],
+  })
+  assert.equal(recorded.character.dynamic.experiences.length, 1)
+  await service.updateResidency(storyId, oldId, {
+    to: RESIDENCY.ACTIVE_OFFSTAGE,
+    sourceSeq: turnEvent.seq,
+    reason: '作者安排丽奈暂时离场',
+    evidence: [{ kind: 'author-declaration', ref: 'author:identity-offstage', sourceSeq: turnEvent.seq }],
+  })
+  const channel = await service.createChannel(storyId, { kind: 'phone', label: '丽奈的手机', participants: [oldId, kumikoId] })
+  const sent = await service.recordChannelMessage(storyId, {
+    eventId: turnEvent.id, channelId: channel.channel.id, speakerId: oldId,
+    recipientIds: [kumikoId], content: '今晚还能一起练习吗？',
+  })
+  await service.setChannelReceipt(storyId, {
+    channelId: channel.channel.id, messageId: sent.message.id,
+    recipientId: kumikoId, status: 'answered', atSeq: turnEvent.seq,
+  })
+
+  const updatedReinaText = '# 高坂丽奈\n\n## 目标\n- 主动修复关系。\n'
+  writeFileSync(reinaPath, updatedReinaText, 'utf8')
+  service.materialLibrary.index()
+  const updatedDoc = service.materialLibrary.search({ query: '丽奈' })[0]
+  assert.notEqual(updatedDoc.sha256, reinaDoc.sha256)
+  const adopted = persistMaterialAdoption(service, storyId, adoptMaterialCharacter(service, storyId, updatedDoc.id, {
+    confirm: true,
+    nativeSession: {
+      id: 'session-identity',
+      snapshotEvents: () => [{ seq: 3, type: 'turn/end' }, { seq: 4, type: 'assistant/message' }],
+    },
+  }))
+  assert.equal(adopted.cardId, oldId, 'content update keeps the live card identity')
+  const meta = service.storyMeta(storyId)
+  assert.deepEqual(meta.cardIds, [oldId, kumikoId])
+  assert.equal(meta.cardIds.includes(materialCardId(updatedDoc.sha256)), false, 'the new content hash never becomes a second live identity')
+
+  const cards = service.storyCards(service.getStory(storyId).story)
+  assert.match(cards.get(oldId).raw, /主动修复关系/)
+  assert.equal(cards.get(oldId).raw.includes('主动面对关系'), false)
+  const state = service.characterStateView(storyId).state.characters[oldId]
+  assert.ok(state.dynamic.experiences.some(entry => entry.text.includes('练习后曾与久美子争吵')))
+  assert.ok(state.dynamic.goals.some(entry => entry.text.includes('主动修复与久美子的关系')))
+  assert.ok(state.dynamic.relationships.some(entry => entry.targetId === kumikoId && entry.text.includes('想修复与久美子的关系')))
+  assert.equal(service.getStory(storyId).story.stage2.residency.characters[oldId].status, RESIDENCY.ACTIVE_OFFSTAGE)
+
+  const fact = service.knowledgeView(storyId).facts.find(item => item.proposition === '周六要一起排练。')
+  assert.ok(fact)
+  assert.ok(fact.knownBy.some(entry => entry.cardId === oldId), 'derived knowledge keeps the old character join key')
+  const channels = service.channelsView(storyId).state
+  assert.deepEqual(channels.channels[0].participants, [oldId, kumikoId])
+  assert.equal(channels.channels[0].messages[0].speakerId, oldId)
+  assert.deepEqual(channels.channels[0].messages[0].recipientIds, [kumikoId])
+  assert.equal(channels.channels[0].messages[0].receipts[kumikoId].status, 'answered')
+  const ledger = service.storyLedgerForSend(storyId).events
+  assert.deepEqual(ledger.find(entry => entry.id === turnEvent.id).actors, [oldId, kumikoId])
+  assert.ok(ledger.some(entry => entry.id === authorEvent.id))
 })

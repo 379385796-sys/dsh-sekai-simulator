@@ -20,7 +20,7 @@ test('BETA2-O1 comprehensive Prompt and sections retain original text without me
 
 test('BETA2-O2 pure has no default viewpoint; formal identity is explicitly aligned', async t => {
   const root = mkdtempSync(join(tmpdir(), 'sekai-beta2-opening-')); t.after(() => rmSync(root, { recursive: true, force: true }))
-  const service = new RoleplayLabService(new Context(), { dataDir: join(root, 'data'), ruleIntegrity: 'production-beta1' }, () => ({ active: [] }))
+  const service = new RoleplayLabService(new Context(), { dataDir: join(root, 'data'), ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   await service.start()
   service.deployDefaultRules()
   const opening = normalizeOpening({ ...base, rawPrompt: '故事', sections: {} }, 'pure', parse)

@@ -242,7 +242,7 @@ export function auditSpeakerExposure({
   for (const fact of restricted) {
     for (const term of factTerms(fact)) {
       if (!flatNarration.includes(term)) continue
-      narration.push({ factId: fact.id, term })
+      narration.push({ factId: fact.id, stableId: stableFactId(fact.proposition), term })
     }
   }
 
@@ -306,6 +306,19 @@ export function speakerAuditEvidence(input = {}) {
         level: 'info',
       })
     }
+  }
+  // 旁白复述受限事实同样要进入审计证据：未加引号的叙述也可以把作者事实带进
+  // 摘要/记忆帧。此处只记录稳定 ID 的旁白命中，不判断说话人权限；是否绑定由
+  // memory-visibility 按事实完整 ID 决定（不把片段命中算作旁白命中）。
+  for (const item of audit.narration) {
+    add({
+      stableId: item.stableId,
+      factId: item.factId ?? null,
+      quote: '',
+      characterId: null,
+      code: 'speaker-narration-hit',
+      level: 'info',
+    })
   }
   const undetermined = audit.undetermined.map(item => ({
     quote: String(item.quote ?? '').slice(0, 160),

@@ -13,7 +13,7 @@ function setup(t, { empty = false } = {}) {
   const dataDir = join(root, 'roleplay-lab')
   mkdirSync(dataDir, { recursive: true })
   if (empty) mkdirSync(join(dataDir, 'rules'))
-  const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-beta1' }, () => ({ active: [] }))
+  const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   return { root, dataDir, service }
 }
 
@@ -34,7 +34,7 @@ test('BETA2-R1 fresh install is explicit before confirmed deployment, then both 
   assert.equal(extra.valid, true)
   assert.deepEqual(extra.extraFiles, ['author-note.txt'])
   assert.equal(readFileSync(join(dataDir, 'rules', 'author-note.txt'), 'utf8'), 'keep this unrelated file')
-  const pack = loadRulePack(join(dataDir, 'rules'), 'production-beta1')
+  const pack = loadRulePack(join(dataDir, 'rules'), 'production-r3')
   requireValidRules(pack, 'formal', true)
   requireValidRules(pack, 'pure', true)
   assert.equal(service.deployDefaultRules().status, 'unchanged')

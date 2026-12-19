@@ -17,6 +17,8 @@ const B = 0.75
 /** 默认预算：记忆帧最多 900 字符、4 条。认知帧另有自己的 1200 字符预算。 */
 export const MEMORY_BUDGET_CHARS = 900
 export const MEMORY_LIMIT = 4
+/** P1-3：长正文按句界切成约 360 字的检索分块，避免中段事实被首尾摘录丢弃。 */
+export const MEMORY_CHUNK_CHARS = 360
 export const MEMORY_SELECTION_VERSION = 'clause-evidence/2'
 /** 与 store.buildTurnEvent 的 authorScope 截断长度保持同步；仅用于识别不可逆的截断。 */
 const AUTHOR_SCOPE_CHARS = 240
@@ -26,6 +28,7 @@ import {
   aggregateScopeVerdicts, VISIBILITY_FALLBACK_NOTE, VISIBILITY_MIXED_SCOPE_PREFIX,
 } from './memory-visibility.js'
 import { stableFactId } from './evidence-link.js'
+import { resolveEventText } from './semantic/resolve.js'
 
 const CJK = /[\u4e00-\u9fff]+/gu
 const LATIN = /[a-z0-9]{2,}/gu
@@ -300,6 +303,30 @@ function longestMatchingName(text, names) {
   return best
 }
 
+/**
+ * P1-4：句首没有人物名但句中出现人物名（时间/地点/身份状语开头）时，按最早出现、
+ * 同位置取最长名确定候选主体。单字名太容易误伤，不参与句内匹配；第三人称代词
+ * 开头仍走原有代词路径，不在这里抢先判定。
+ */
+function earliestMatchingSubject(text, playerNames, castNames) {
+  let best = null
+  let ambiguous = false
+  for (const [role, names] of [['player', playerNames], ['npc', castNames]]) {
+    for (const name of names) {
+      if (typeof name !== 'string' || name.length < 2) continue
+      const index = text.indexOf(name)
+      if (index < 0) continue
+      if (best === null || index < best.index || (index === best.index && name.length > best.name.length)) {
+        best = { role, name, index }
+        ambiguous = false
+      } else if (index === best.index && name.length === best.name.length && name !== best.name) {
+        ambiguous = true
+      }
+    }
+  }
+  return best === null ? null : { role: ambiguous ? 'ambiguous' : best.role, name: best.name }
+}
+
 function classifySentence(sentence, authorAliases, castNames, state, { playerNames = [], playerKnown = false } = {}) {
   const text = stripQuoted(sentence).trim()
   if (text === '') {
@@ -315,8 +342,17 @@ function classifySentence(sentence, authorAliases, castNames, state, { playerNam
   }
   // X3：角色名前缀冲突（爱丽 / 爱丽丝）取**最长完整匹配**；
   // 同长度但不同名时无法靠字符串判定控制权，降级为未确认，避免短名抢先。
-  const playerName = longestMatchingName(text, playerNames)
-  const npcName = longestMatchingName(text, castNames)
+  let playerName = longestMatchingName(text, playerNames)
+  let npcName = longestMatchingName(text, castNames)
+  if (!playerName && !npcName && !/^(他|她|他们|她们|它|它们)/u.test(text)) {
+    const mid = earliestMatchingSubject(text, playerNames, castNames)
+    if (mid?.role === 'ambiguous') {
+      state.subject = 'control-unconfirmed'
+      return 'control-unconfirmed'
+    }
+    if (mid?.role === 'player') playerName = mid.name
+    else if (mid?.role === 'npc') npcName = mid.name
+  }
   if (playerName && npcName) {
     if (playerName.length > npcName.length) {
       state.subject = 'player'
@@ -415,12 +451,40 @@ export function splitTurnEvidence({ quote = '', authorScope = '', summary = '', 
 }
 
 /**
+ * P1-3：只在超长正文上分块。短文本保持单一文档与原 id 不变；分块文本按句界合并，
+ * 超长单句再按字符窗口切开。分块只是同一事件证据的可检索切片，不产生新事实。
+ */
+function splitTextChunks(text, maxChars = MEMORY_CHUNK_CHARS) {
+  const source = String(text ?? '').trim()
+  if (source === '') return []
+  if (source.length <= maxChars) return [source]
+  const chunks = []
+  let current = ''
+  const flush = () => {
+    if (current !== '') chunks.push(current)
+    current = ''
+  }
+  for (const sentence of splitSentences(source)) {
+    if (sentence.length > maxChars) {
+      flush()
+      for (let index = 0; index < sentence.length; index += maxChars) chunks.push(sentence.slice(index, index + maxChars))
+      continue
+    }
+    if (current !== '' && current.length + sentence.length > maxChars) flush()
+    current += sentence
+  }
+  flush()
+  return chunks
+}
+
+/**
  * 构造记忆索引文档（含诊断）。
  * 正文中的疑似作者行动不进入索引；作者自己的输入单独作为 author 文档保留。
  */
 export function buildMemoryIndex({ events = [], knowledge = null, cast = [], authorAliases = [], playerCardId = null, authorInputTrust = null } = {}) {
   const docs = []
   const quarantined = []
+  const textDiagnostics = []
   const eventById = new Map(events.map(event => [event.id,event]))
   const trustedAuthorInput = eventId => {
     if (!authorInputTrust) return false
@@ -454,8 +518,23 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
     if (event.kind === 'retract') continue
     if (event.kind === 'turn') {
       const quote = event.evidence && typeof event.evidence.quote === 'string' ? event.evidence.quote : ''
+      // P1-3（B2）：账本保存的完整原文只有通过 textHash/fullTextChars 核验才用于切句分块；
+      // 校验失败或不完整时回退到已核验的摘录，并把原因留在 textDiagnostics，绝不把错配全文注入记忆。
+      const candidateFullText = typeof event.evidence?.fullText === 'string' && event.evidence.fullText !== '' &&
+        event.evidence.fullTextTruncated !== true ? event.evidence.fullText : ''
+      const resolved = resolveEventText(event)
+      const fullText = candidateFullText !== '' && resolved.verified && resolved.text === candidateFullText
+        ? candidateFullText
+        : ''
+      if (candidateFullText !== '' && fullText === '') {
+        textDiagnostics.push({
+          evidenceId: event.id,
+          code: 'fulltext-unverified',
+          reason: resolved.reason ?? 'full-text-hash-mismatch',
+        })
+      }
       const split = splitTurnEvidence({
-        quote,
+        quote: fullText || resolved.text || quote,
         authorScope: event.authorScope,
         summary: event.summary,
         authorAliases,
@@ -493,6 +572,18 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
         const id = usedIds.has(doc.id) ? `${doc.id}:${doc.recallClass}` : doc.id
         usedIds.add(id)
         docs.push({ ...doc, ...(auditMeta ?? {}), id })
+      }
+      // 单个事件可能有多个分块：首块沿用原 id，后续块以 :part:N 标识；同一证据可追溯。
+      const pushText = (base, baseId, text) => {
+        const chunks = splitTextChunks(text)
+        chunks.forEach((chunk, index) => {
+          push({
+            ...base,
+            id: index === 0 ? baseId : `${baseId}:part:${index + 1}`,
+            text: chunk,
+            ...(chunks.length > 1 ? { chunk: { index: index + 1, total: chunks.length } } : {}),
+          })
+        })
       }
       if (split.authorText !== '') {
         // M6-G：两个独立判定，绝不合并。
@@ -551,8 +642,7 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
         })
       }
       if (split.npcText !== '') {
-        push({
-          id: event.id,
+        pushText({
           kind: 'event',
           seq: Number(event.seq) || 0,
           storyTime: event.storyTime ?? '',
@@ -563,12 +653,10 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
           certainty: 'asserted',
           source: 'prose',
           evidenceId: event.id,
-          text: split.npcText,
-        })
+        }, event.id, split.npcText)
       }
       if (split.playerText !== '') {
-        push({
-          id: event.id,
+        pushText({
           kind: 'event',
           seq: Number(event.seq) || 0,
           storyTime: event.storyTime ?? '',
@@ -579,12 +667,10 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
           certainty: 'prose-record-not-confirmed',
           source: 'prose',
           evidenceId: event.id,
-          text: split.playerText,
-        })
+        }, event.id, split.playerText)
       }
       if (split.controlUnconfirmedText !== '') {
-        push({
-          id: event.id,
+        pushText({
           kind: 'event',
           seq: Number(event.seq) || 0,
           storyTime: event.storyTime ?? '',
@@ -595,13 +681,11 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
           certainty: 'control-unconfirmed',
           source: 'prose',
           evidenceId: event.id,
-          text: split.controlUnconfirmedText,
-        })
+        }, event.id, split.controlUnconfirmedText)
       }
       if (split.uncertainText !== '' || split.summaryFallback !== '') {
-        push({
+        pushText({
           // 没有明确 NPC 主体的片段：单独成文档；若本轮没有明确主体，沿用事件 id 以保持兼容。
-          id: usedIds.size > 0 ? `${event.id}:fragment` : event.id,
           kind: 'event',
           seq: Number(event.seq) || 0,
           storyTime: event.storyTime ?? '',
@@ -612,8 +696,7 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
           certainty: 'uncertain',
           source: 'prose',
           evidenceId: event.id,
-          text: split.uncertainText !== '' ? split.uncertainText : split.summaryFallback,
-        })
+        }, usedIds.size > 0 ? `${event.id}:fragment` : event.id, split.uncertainText !== '' ? split.uncertainText : split.summaryFallback)
       }
       if (split.quarantined.length > 0) {
         quarantined.push({
@@ -697,8 +780,8 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
   }
   // M6-C：只附加可见性元数据，不改文档文本、不改账本、不删任何历史文档。
   // 过滤发生在 selectMemory / formatMemoryFrame 的「注入帧」层。
-  attachSecretVisibility(docs, knowledge)
-  return { docs, quarantined }
+  attachSecretVisibility(docs, knowledge, { cast })
+  return { docs, quarantined, ...(textDiagnostics.length > 0 ? { textDiagnostics } : {}) }
 }
 
 /** 兼容旧调用：只要文档数组；诊断请用 buildMemoryIndex。 */
@@ -725,11 +808,43 @@ function tokenOverlap(a, b) {
  * 会把"同一场景里的两条不同记录"误杀成重复。短文本只在完全相同去重。
  */
 function isNearDuplicate(a, b) {
-  if (normalizeForCompare(a) === normalizeForCompare(b)) return true
+  const leftText = normalizeForCompare(a)
+  const rightText = normalizeForCompare(b)
+  if (leftText === rightText) return true
+  // P1-4：两条事件若共享较长的事实性开头、只在尾部补了一句不同描述（重复生成/重复记录），
+  // 也视为近似重复；长度比约束避免拿一个很短片段去吞掉长事件。红绳/蓝绳等实体差异发生在
+  // 开头附近，不会被误合并。
+  const shorter = Math.min(leftText.length, rightText.length)
+  const longer = Math.max(leftText.length, rightText.length)
+  if (shorter >= 48 && shorter / longer >= 0.5) {
+    let shared = 0
+    while (shared < shorter && leftText[shared] === rightText[shared]) shared += 1
+    if (shared >= 24) return true
+  }
   const left = new Set(tokenize(a))
   const right = new Set(tokenize(b))
   if (Math.min(left.size, right.size) < 8) return false
   return tokenOverlap(a, b) > 0.8
+}
+
+/**
+ * P1-4：长事件分块候选按事件限流。一个被切成多块的长事件最多贡献两条候选，避免其
+ * 分块占满 16 条候选池、把其他事件挤出可比较范围；最终 hits 仍由预算/去重统一裁决。
+ * 只限制带 chunk 元数据的正文分块：同一事件的 belief/heard 等认知文档各有独立语义，
+ * 不能被分块名额误吞（m6b G 回归）。
+ */
+function capCandidatesPerEvent(hits, perEvent = 2) {
+  const counts = new Map()
+  const result = []
+  for (const hit of hits) {
+    if (!hit.doc.chunk) { result.push(hit); continue }
+    const key = String(hit.doc.evidenceId ?? hit.doc.id)
+    const seen = counts.get(key) ?? 0
+    if (seen >= perEvent) continue
+    counts.set(key, seen + 1)
+    result.push(hit)
+  }
+  return result
 }
 
 function itemLine(hit) {
@@ -792,7 +907,7 @@ function planEvidence(index, query, eligible, { limit, excludeIds, displayedFact
     if(at<0)at=nominated.length-1
     nominated.splice(at,1)
   }
-  const raw=eligible.slice(0,Math.max(limit*4,12))
+  const raw = capCandidatesPerEvent(eligible, 2).slice(0,Math.max(limit*4,12))
   const unique=new Map()
   const availableRelated=related.filter(h=>shown.has(h.pairedFactId)||nominated.some(f=>f.doc.id===h.pairedFactId))
   for (const hit of [...nominated,...availableRelated.slice(0,Math.max(0,limit-nominated.length)),...raw]) if(!unique.has(hit.doc.id))unique.set(hit.doc.id,hit)
@@ -829,7 +944,7 @@ export function selectMemory(index, query, {
     reason: visibilityContext.audience.reason ?? null,
     viewpointCardId: visibilityContext.audience.viewpointCardId ?? null,
     presentCardIds: [...(visibilityContext.audience.presentCardIds ?? [])],
-    scoped: 0, redacted: 0,
+    scoped: 0, redacted: 0, undetermined: 0,
   } : null
   // 证据关联无法可靠判定时只保留 undetermined 诊断，绝不猜绑事实。
   const bindingDiagnostics = (Array.isArray(index.docs) ? index.docs : []).flatMap(doc =>
@@ -866,6 +981,7 @@ export function selectMemory(index, query, {
   const verdictOf = new Map()
   let redactedCount = 0
   let scopedCount = 0
+  let undeterminedCount = 0
   if (visibilityContext) {
     for (const hit of ranked) {
       const verdict = classifyMemoryVisibility(hit.doc, visibilityContext.audience, visibilityContext.cast ?? [])
@@ -874,6 +990,7 @@ export function selectMemory(index, query, {
       // 撤回 lifecycle 的条目单独记原因，不冒充"因视角未展开"的限知旧事。
       if (verdict.verdict === 'redact' && hit.doc.lifecycle?.status !== 'source-retracted') redactedCount += 1
       else if (verdict.verdict === 'scope') scopedCount += 1
+      else if (verdict.verdict === 'undetermined' && hit.doc.lifecycle?.status !== 'source-retracted') undeterminedCount += 1
     }
   }
   const visibilitySummary = visibilityContext ? {
@@ -884,10 +1001,14 @@ export function selectMemory(index, query, {
     presentCardIds: [...(visibilityContext.audience.presentCardIds ?? [])],
     scoped: scopedCount,
     redacted: redactedCount,
+    undetermined: undeterminedCount,
   } : null
   // 撤回事实的旧正文：保留为历史证据，但不再作为当前世界事实进入可注入候选。
   const retiredRanked = ranked.filter(hit => hit.doc.lifecycle?.status === 'source-retracted')
   const redactedRanked = ranked.filter(hit => hit.doc.lifecycle?.status !== 'source-retracted' && verdictOf.get(hit.doc.id)?.verdict === 'redact')
+  // 可见性未决（改写部分重合、审计引用未决等）：不得进入共享帧，也不得靠占位
+  // 把其他合法记忆挤出预算；在 excluded 中保留可审计原因。
+  const undeterminedRanked = ranked.filter(hit => hit.doc.lifecycle?.status !== 'source-retracted' && verdictOf.get(hit.doc.id)?.verdict === 'undetermined')
   // 作者输入是来源，不是已成立事实：保留在诊断中，不注入、不占候选/预算。
   // M6-G：排除原因保持原值以兼容既有回归；额外附上语义判定，便于审计「为什么不是行动」。
   const semanticDetail = hit => ({
@@ -897,7 +1018,8 @@ export function selectMemory(index, query, {
   const eligible = ranked.filter(hit =>
     hit.doc.lifecycle?.status !== 'source-retracted' &&
     !['uncertain', 'author-input', 'author-action-unverified', 'author-action-truncated', 'player-action'].includes(hit.doc.recallClass ?? 'event') &&
-    verdictOf.get(hit.doc.id)?.verdict !== 'redact')
+    verdictOf.get(hit.doc.id)?.verdict !== 'redact' &&
+    verdictOf.get(hit.doc.id)?.verdict !== 'undetermined')
   const excludedPrefilter = [
     ...uncertainRanked.map(hit => ({ id: hit.doc.id, label: hit.doc.label, reason: 'unverified-subject' })),
     ...authorInputRanked.map(hit => ({ id: hit.doc.id, label: hit.doc.label, reason: 'author-input-not-fact', ...semanticDetail(hit) })),
@@ -906,6 +1028,7 @@ export function selectMemory(index, query, {
     ...playerRanked.map(hit => ({ id: hit.doc.id, label: hit.doc.label, reason: 'unverified-player-action' })),
     ...retiredRanked.map(hit => ({ id: hit.doc.id, label: hit.doc.label, reason: 'source-retracted-current-authority', detail: hit.doc.lifecycle?.factId ?? null })),
     ...redactedRanked.map(hit => ({ id: hit.doc.id, label: hit.doc.label, reason: 'secret-redacted-for-viewpoint', detail: verdictOf.get(hit.doc.id)?.reason ?? null })),
+    ...undeterminedRanked.map(hit => ({ id: hit.doc.id, label: hit.doc.label, reason: 'visibility-undetermined', detail: verdictOf.get(hit.doc.id)?.reason ?? null })),
   ]
   if (eligible.length === 0) {
     return { hits: [], excluded: excludedPrefilter, usedChars: 0, budgetChars, ...(visibilitySummary ? { visibility: visibilitySummary } : {}), ...(evidence ? { evidence } : {}) }

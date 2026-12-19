@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const SCHEMA = 'sekai-material-library/1'
@@ -40,22 +40,50 @@ const stem = name => {
   }
   return value
 }
+export const MATERIAL_LIBRARY_CORRUPT_CODE = 'E_MATERIAL_LIBRARY_CORRUPT'
+
 export class MaterialLibrary {
   constructor(dataDir) {
     this.file = join(dataDir, 'material-library.json')
     this.data = { schema: SCHEMA, roots: [], documents: [] }
     this.lastRefreshAt = 0
+    this.loadState = 'absent'
+    this.loadError = null
     this.reload()
   }
 
+  /**
+   * 读取索引。文件不存在才是合法的空状态；文件存在但无法解析/schema 不符时
+   * 记录为 corrupt，不能静默当成空索引，否则下一次授权/保存会覆盖原始文件。
+   */
   reload() {
+    if (!existsSync(this.file)) {
+      this.loadState = 'absent'
+      this.loadError = null
+      return
+    }
     try {
       const data = JSON.parse(readFileSync(this.file, 'utf8'))
-      if (data?.schema === SCHEMA && Array.isArray(data.roots) && Array.isArray(data.documents)) this.data = data
-    } catch {}
+      if (data?.schema !== SCHEMA || !Array.isArray(data.roots) || !Array.isArray(data.documents)) throw new Error('schema 或结构不是 sekai-material-library/1')
+      this.data = data
+      this.loadState = 'ok'
+      this.loadError = null
+    } catch (error) {
+      this.loadState = 'corrupt'
+      this.loadError = String(error?.message ?? error)
+    }
+  }
+
+  /** 损坏状态下的本地阻断：不读取、不索引、不保存，保留原始损坏文件等待人工修复。 */
+  assertHealthy() {
+    if (this.loadState !== 'corrupt') return
+    const error = new Error(`资料授权索引损坏（${this.file}）：${this.loadError ?? '无法解析'}；已拒绝读写，不会覆盖原始文件。请先备份并修复 material-library.json，或移走该文件后重启。`)
+    error.code = MATERIAL_LIBRARY_CORRUPT_CODE
+    throw error
   }
 
   save() {
+    this.assertHealthy()
     mkdirSync(join(this.file, '..'), { recursive: true })
     const temp = `${this.file}.${process.pid}.tmp`
     writeFileSync(temp, JSON.stringify(this.data, null, 2) + '\n')
@@ -64,6 +92,7 @@ export class MaterialLibrary {
 
   /** 轻量失效检查：只比较目录元数据（路径/大小/mtime），有变化才重新索引。 */
   refreshIfStale(maxAgeMs = 5000) {
+    this.assertHealthy()
     const now = Date.now()
     if (now - this.lastRefreshAt < Math.max(1000, maxAgeMs)) return false
     this.lastRefreshAt = now
@@ -103,6 +132,7 @@ export class MaterialLibrary {
   }
 
   authorize(path) {
+    this.assertHealthy()
     if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('资料目录必须为用户明确选择的绝对路径。')
     const root = realpathSync(path)
     const stat = lstatSync(root)
@@ -117,6 +147,7 @@ export class MaterialLibrary {
   }
 
   revoke(rootId) {
+    this.assertHealthy()
     const root = this.data.roots.find(item => item.id === rootId)
     if (!root) throw new Error('授权目录不存在。')
     root.enabled = false
@@ -125,6 +156,7 @@ export class MaterialLibrary {
   }
 
   index(rootId = null) {
+    this.assertHealthy()
     const roots = this.data.roots.filter(root => root.enabled && (!rootId || root.id === rootId))
     const docs = []
     for (const root of roots) {
@@ -222,6 +254,7 @@ export class MaterialLibrary {
   }
 
   associate(documentIds = []) {
+    this.assertHealthy()
     const docs = documentIds.map(id => this.data.documents.find(doc => doc.id === id)).filter(Boolean)
     const characters = docs.filter(doc => doc.kind === 'character').sort((a, b) => a.id.localeCompare(b.id))
     const extras = docs.filter(doc => doc.kind === 'body' || doc.kind === 'supplement').sort((a, b) => a.id.localeCompare(b.id))

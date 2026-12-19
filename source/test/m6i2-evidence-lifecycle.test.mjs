@@ -188,7 +188,7 @@ test('E 不知情者准确说出秘密：审计告警，记忆按视角隐去且
   assert.ok(!frame.includes('4721'))
 })
 
-test('F C2 改写句：有 watch 明确关联则继承权限；仅片段命中时保留 undetermined', () => {
+test('F C2 改写句：有 watch 明确关联则继承权限；仅片段命中时记录 undetermined 并 fail-closed', () => {
   const rewrite = '鲍勃说：「这箱子用 4721 就能开。」'
   const watched = [
     authorEvent({
@@ -219,7 +219,10 @@ test('F C2 改写句：有 watch 明确关联则继承权限；仅片段命中�
   const unwatchedDoc = unwatchedFrame.built.docs.find(item => item.evidenceId === 'e-2' && item.kind !== 'author')
   assert.equal(unwatchedDoc.secretFrom, undefined, '仅数字片段不得伪造事实绑定')
   assert.equal(unwatchedDoc.bindingUndetermined?.[0]?.reason, 'fragment-only-match')
-  assert.ok(unwatchedFrame.frame.includes('4721'), '无法可靠判定时保留正文，不冒充秘密')
+  assert.equal(unwatchedFrame.result.hits.length, 0, '关联未决不得注入共享帧')
+  assert.ok(!unwatchedFrame.frame.includes('4721'), '未决秘密正文不得外显')
+  assert.ok(unwatchedFrame.result.excluded.some(item =>
+    item.id === 'e-2' && item.reason === 'visibility-undetermined' && item.detail === 'binding-undetermined'))
   assert.ok(unwatchedFrame.result.evidence?.undetermined?.some(item =>
     item.reason === 'fragment-only-match' && item.factId === 'k-0001'))
 })

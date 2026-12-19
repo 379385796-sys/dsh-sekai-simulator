@@ -48,13 +48,13 @@ function snapshot(path) {
   return readdirSync(path).sort().map(name => [name, readFileSync(join(path, name))])
 }
 
-test('fresh isolated deployment and identical repeat preserve all six original files', t => {
+test('fresh isolated deployment and identical repeat preserve all four compiled files', t => {
   const env = setup(t)
   const initial = successful(env.deploy())
   assert.equal(initial.status, 'deployed')
-  assert.equal(initial.pack, 'author-production-beta1-2026-12-06')
-  assert.equal(initial.manifestSha256, '9b61f05e106d4904aeea012cdc4a7d503884834833b6dea7437a263ad98092c2')
-  const pack = loadRulePack(env.target, 'production-beta1')
+  assert.equal(initial.pack, 'author-production-r3-2026-12-15')
+  assert.equal(initial.manifestSha256, 'a58e24fe01d1a951ad31bfa5a6097041d26d325b337dbd0d8f85cb1e27dac1a7')
+  const pack = loadRulePack(env.target, 'production-r3')
   requireValidRules(pack, 'formal', true)
   requireValidRules(pack, 'pure', true)
   assert.deepEqual(snapshot(env.target), snapshot(env.source))

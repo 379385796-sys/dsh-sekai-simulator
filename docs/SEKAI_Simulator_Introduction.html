@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="SEKAI Simulator — 面向 DeepSeek Harness 的二次创作、Roleplay 与长期人物故事推演引擎。">
+<title>SEKAI Simulator | 产品介绍</title>
+<style>
+:root {color-scheme:light dark; --bg:#f8f9fc; --surface:#fff; --ink:#242b3a; --muted:#626b80; --line:#e1e5ee; --accent:#4c5f9d; --quote:#eef1f8;}
+@media(prefers-color-scheme:dark){:root{--bg:#11141c;--surface:#181d28;--ink:#e4e8f2;--muted:#aab4c8;--line:#30394b;--accent:#a8b9f5;--quote:#222b40;}}
+*{box-sizing:border-box} html{scroll-behavior:smooth} body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;font-size:16px;line-height:1.95;overflow-wrap:anywhere}
+main{max-width:960px;margin:auto;padding:36px 36px 64px}.hero{padding:64px 38px 48px;text-align:center;border:1px solid var(--line);border-radius:18px;background:var(--surface)}
+.hero h1{font-size:clamp(2.1rem,6vw,3.8rem);letter-spacing:-.045em;line-height:1.15;margin:0 0 22px}.hero h3{font-size:clamp(1.2rem,3vw,1.7rem);color:var(--accent);margin:0 0 18px}.hero p{max-width:700px;margin:14px auto}.hero p:first-of-type{color:var(--muted);font-size:.9rem;letter-spacing:.025em}.hero p:last-child{margin-top:28px;color:var(--accent);font-size:1.13rem}
+nav{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;padding:22px 0;border-bottom:1px solid var(--line)}a{color:var(--accent);text-underline-offset:3px}nav a{text-decoration:none;font-size:.87rem}nav a:hover{text-decoration:underline}article{max-width:820px;margin:auto;padding:8px 0 0}
+h2{font-size:1.65rem;line-height:1.4;letter-spacing:-.02em;margin:44px 0 22px;scroll-margin-top:20px}h3{font-size:1.18rem;line-height:1.5;margin:30px 0 12px}p{margin:0 0 15px}strong{font-weight:650}hr{border:0;border-top:1px solid var(--line);margin:44px 0}blockquote{margin:20px 0;padding:14px 20px;background:var(--quote);border-left:3px solid var(--accent);border-radius:0 7px 7px 0}blockquote p{margin:0}ul{padding-left:1.5em}li{margin:6px 0}
+table{width:100%;border-collapse:collapse;font-size:.93rem;background:var(--surface)}th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--accent);background:var(--quote)}td:first-child{width:28%;font-weight:600}footer{margin-top:48px;border-top:1px solid var(--line);padding-top:20px;text-align:center;font-size:.85rem;color:var(--muted)}
+@media(max-width:600px){main{padding:18px 16px 36px}.hero{padding:40px 18px 28px}h2{font-size:1.4rem}th,td{padding:9px 8px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<main>
+<header class="hero">
+<h1>SEKAI Simulator</h1>
+<h3>让人物成为自己，让故事拥有无限可能。</h3>
+<p><strong>AI-powered Fanfiction, Roleplay &amp; Story Simulation Engine</strong></p>
+<p>面向 DeepSeek Harness 的人物与故事推演引擎，为二次创作、沉浸式角色扮演、原创故事与长期叙事而设计。</p>
+<p>在这里，故事不一定需要预先写好的剧本，人物也不必按照作者期待的方向行动。</p>
+<p>你可以创造一个世界，走进一部熟悉的作品，遇见自己喜欢的人物，或者仅仅作为观察者，见证一段从未发生过的故事。</p>
+<p><strong>你可以决定故事如何开始，却不必决定故事如何结束。</strong></p>
+
+</header>
+<nav aria-label="产品介绍目录">
+<a href="#origin">SEKAI 为什么诞生？</a>
+<a href="#experience">一种不同的故事体验</a>
+<a href="#audience">SEKAI 适合谁？</a>
+<a href="#features">核心能力</a>
+<a href="#continuity">关于长期故事</a>
+<a href="#begin">开启属于你的故事</a>
+<a href="#philosophy">我们相信</a>
+</nav>
+<article>
+<h2 id="origin">SEKAI 为什么诞生？</h2>
+<p>SEKAI 诞生于对动画二次创作的热爱，以及对人物与故事更多可能性的探索。</p>
+<p>在传统二次创作中，创作者往往面临三个难以解决的问题。</p>
+<h3>01 · 人物行为的不确定性</h3>
+<p>即使对原作足够熟悉，当一个人物置身于从未经历过的情境时，创作者也很难确定她究竟会如何思考、如何行动，又会作出怎样的选择。</p>
+<p>符合剧情需要的行为，不一定符合人物自身的性格。</p>
+<h3>02 · 创作者的主观倾向</h3>
+<p>对人物的喜爱，是二次创作的重要动力，却也可能在无形中影响人物的行为与故事的走向。</p>
+<p>当创作者希望一个人物理解自己、接受自己，甚至回应自己的感情时，又该如何区分人物自身可能作出的选择，与创作者希望她作出的选择？</p>
+<h3>03 · 复杂信息的处理局限</h3>
+<p>一个人物可能拥有数十乃至上百段原作经历，以及复杂的性格、习惯、人际关系、价值观和人生目标。</p>
+<p>随着故事不断发展，新的经历、情感变化与人物关系也在持续积累。</p>
+<p>仅凭创作者自身的记忆与思考，很难在每一次创作中充分考虑这些相互关联的信息。</p>
+<p>这些问题并不只存在于动画二创，也广泛存在于角色扮演、原创小说与长期沉浸式叙事之中。</p>
+<p>SEKAI 因此尝试提供一种不同的创作方式：</p>
+<p>由创作者设定世界、引入事件、决定自己的行动；由 AI 综合原作资料、人物性格、独立认知、历史经历与当前处境，推演人物的反应与故事的发展。</p>
+<p>创作者不必预先决定所有人的行为，也不必为每一个事件安排结局。</p>
+<p>人物可以拥有自己的立场，关系可以在互动中逐渐形成，故事可以走向创作者未曾预料的方向。</p>
+<p><strong>从编写故事，到探索故事。</strong></p>
+<p>这便是 SEKAI Simulator 诞生的初衷。</p>
+<hr />
+<h2 id="experience">一种不同的故事体验</h2>
+<h3>人物不只是为了回应你而存在</h3>
+<p>SEKAI 尝试让每个人物拥有相对独立的性格、认知、情感、关系、立场与行动动机。</p>
+<p>她们可以认同你，也可以反对你；可以理解你，也可以误解你；可以逐渐与你建立亲密关系，也可以选择不同的人生方向。</p>
+<p>人物的独立性并不意味着刻意拒绝用户，而是让每一次接受、拒绝、犹豫和改变，都尽可能拥有符合人物自身的理由。</p>
+<p>她们也可以彼此交流、建立关系、产生分歧，并追求与你无关的目标。</p>
+<p>故事中的每个人物，都不只是主角身边的陪衬。</p>
+<h3>你不必提前写好剧本</h3>
+<p>在 SEKAI 中，你可以只输入一句话：</p>
+<blockquote>
+<p>今天早上，电视里突然播出了一条令人意外的新闻。</p>
+</blockquote>
+<p>或者：</p>
+<blockquote>
+<p>放学后，她收到了一封来自很久没有联系的朋友的信。</p>
+</blockquote>
+<p>你不必继续指定每个人物应该说什么、做什么，也不必立即决定事件的结局。</p>
+<p>SEKAI 会尝试根据当前世界设定、人物认知、彼此关系与历史经历，推演事件可能引发的反应和后续发展。</p>
+<p>一个简单的意外，可能改变人物的计划。</p>
+<p>一次无意间的谈话，可能影响未来的关系。</p>
+<p>一个看似微不足道的决定，也可能在很久以后产生新的意义。</p>
+<p>故事可以在持续的互动与推演中逐渐形成。</p>
+<h3>过去发生的事情，不应该轻易消失</h3>
+<p>人物之间的信任不是凭空产生的。</p>
+<p>一次争吵、一个承诺、一段共同经历、一件没有说出口的心事，都可能成为未来人物行为的依据。</p>
+<p>SEKAI 通过独立的故事记忆、历史证据、人物状态与上下文管理机制，尝试让这些经历在长期推演中持续发挥作用。</p>
+<p>人物可以成长，也可以改变。</p>
+<p>但这种改变应当来自她们所经历的故事，而不是因为 AI 忘记了她们原本是谁。</p>
+<h3>每个人都有自己的认知边界</h3>
+<p>作者知道的事情，不代表人物也知道。</p>
+<p>一个人物的秘密，不应该自动成为所有人的共同记忆。</p>
+<p>传闻不等于事实，误解不等于真相，主观判断也不等于客观世界。</p>
+<p>SEKAI 尝试区分不同人物掌握的信息，让人物根据自己的经历、观察、交流和理解作出判断。</p>
+<p>因此，同一件事情可能在不同人物眼中拥有完全不同的意义。</p>
+<p>而这种差异，本身就是故事的一部分。</p>
+<hr />
+<h2 id="audience">SEKAI 适合谁？</h2>
+<h3>动画、漫画、游戏与小说的二创作者</h3>
+<p>如果你曾经想过：</p>
+<ul>
+<li>如果原作中的某个事件没有发生，故事会怎样发展？</li>
+<li>如果两个原本没有交集的人物相遇，他们会如何相处？</li>
+<li>如果我进入了原作世界，人物会如何看待我？</li>
+<li>如果故事在原作结局之后继续，人物会走向怎样的人生？</li>
+</ul>
+<p>你可以通过 SEKAI 探索这些可能性，而不必提前为所有问题写好答案。</p>
+<h3>Roleplay 与沉浸式叙事爱好者</h3>
+<p>如果你希望角色扮演不止于一问一答，希望人物能够保持自己的性格、记住过去的经历，并在长期互动中形成自然的关系变化，SEKAI 提供了另一种选择。</p>
+<p>你可以体验日常生活、校园、恋爱、冒险、奇幻、悬疑等不同题材，也可以构建属于自己的多人故事。</p>
+<p>你可以主动推动剧情，也可以享受平静的日常。</p>
+<p>不必每一次互动都产生戏剧冲突，也不必每一段关系都走向预设的结局。</p>
+<p>有时，一起度过一个普通的下午，本身就是故事。</p>
+<h3>原创小说与世界观创作者</h3>
+<p>你可以将自己的原创人物、世界观与背景资料交给 SEKAI，在正式写作之前进行人物和剧情推演。</p>
+<p>观察人物在不同情境下的选择，探索人物之间可能产生的关系，发现自己没有预料到的剧情方向。</p>
+<p>SEKAI 不必取代你的写作。</p>
+<p>它也可以成为你探索故事可能性的创作工具。</p>
+<h3>喜欢观察故事自然发展的人</h3>
+<p>你甚至不必亲自扮演任何人物。</p>
+<p>作为创作者或观察者，你可以提供初始条件，引入事件，观察不同人物如何理解、交流、选择与行动。</p>
+<p>故事既可以由你主动引导，也可以在推演过程中逐渐发现。</p>
+<hr />
+<h2 id="features">核心能力</h2>
+<table>
+<thead>
+<tr>
+  <th>能力</th>
+  <th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>独立人物推演</td>
+  <td>综合人物性格、经历、情感、关系与当前处境推演行为</td>
+</tr>
+<tr>
+  <td>多人物互动</td>
+  <td>支持不同人物之间的交流、关系发展与独立行动</td>
+</tr>
+<tr>
+  <td>动态人物系统</td>
+  <td>支持人物登场、离场、回归及资料更新</td>
+</tr>
+<tr>
+  <td>长期故事记忆</td>
+  <td>通过故事账本、历史证据与记忆检索维持叙事连续性</td>
+</tr>
+<tr>
+  <td>人物认知管理</td>
+  <td>区分人物所知、未知、信念、误解与客观事实</td>
+</tr>
+<tr>
+  <td>世界事实管理</td>
+  <td>记录已经发生的事件与故事中确立的事实</td>
+</tr>
+<tr>
+  <td>开放式资料支持</td>
+  <td>支持人物卡、原作资料、世界观文档、图片及工作区文件</td>
+</tr>
+<tr>
+  <td>Formal / Pure 双模式</td>
+  <td>为不同创作习惯提供两种推演模式</td>
+</tr>
+<tr>
+  <td>Billion Context 协同</td>
+  <td>支持长期上下文管理与压缩环境下的故事连续性</td>
+</tr>
+<tr>
+  <td>原生会话体验</td>
+  <td>融入 DeepSeek Harness 的输入、附件、会话、分支与归档体系</td>
+</tr>
+<tr>
+  <td>推演环境治理</td>
+  <td>减少可识别的无关插件上下文与工具对故事的干扰</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="continuity">关于长期故事</h2>
+<p>SEKAI 的设计目标不仅是生成一段精彩的剧情，也包括让一个故事能够持续发展。</p>
+<p>随着推演不断进行，人物会积累新的经历，关系会发生变化，故事世界也会拥有越来越丰富的历史。</p>
+<p>SEKAI 负责管理故事自身的事实、人物状态、认知与记忆，并支持与 Billion Context 协同处理不断增长的模型上下文。</p>
+<p>我们希望，即使经过漫长的故事旅程，过去发生的事情依然能够对现在产生意义。</p>
+<p>长期推演不意味着无限上下文或绝对不会遗忘，而是通过专门的机制，尽可能减少长篇故事中的连续性损失。</p>
+<hr />
+<h2 id="begin">开启属于你的故事</h2>
+<p>你不需要掌握复杂的指令，也不必在开始之前准备好全部资料。</p>
+<p>一句简单的开场、一张人物图片、一份人物设定、一段背景故事，都可以成为推演的起点。</p>
+<p>你可以作为创作者构建故事，作为参与者走进故事，也可以作为观察者见证故事。</p>
+<p>SEKAI 不试图定义唯一正确的创作方式。</p>
+<p>你始终拥有创作的决定权，同时也可以选择将一部分未知留给推演。</p>
+<hr />
+<h2 id="philosophy">我们相信</h2>
+<p>AI 无法保证完全还原一个虚构人物，也不能证明某一种推演结果就是人物唯一正确的选择。</p>
+<p>但我们可以尝试减少迎合、尊重人物的原有性格、保留故事的历史，并让人物的行为尽可能建立在合理的依据之上。</p>
+<p>我们希望创造的，不只是一个能够生成故事的 AI 插件。</p>
+<p>而是一个能够让创作者探索人物、经历故事、发现未知可能性的推演环境。</p>
+<p><strong>因为故事最令人着迷的地方，有时并不是实现我们预想的结局，而是发现那些我们从未预想过的可能。</strong></p>
+<p><strong>SEKAI Simulator — Every character has a story. Every choice opens a possibility.</strong></p>
+
+</article>
+<footer><a href="https://github.com/379385796-sys/dsh-sekai-simulator">SEKAI Simulator · GitHub</a></footer>
+</main>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"7939e04a4baf43c8b86a560f74aac60e","spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>

@@ -66,7 +66,7 @@ bindings.json               会话 ↔ 故事绑定
 
 ### 生产规则部署
 
-当前默认公共包为 `author-production-beta1-2026-12-06`，只给 formal 追加“同一节点的跨轮处理”语义；旧包 `author-production-2026-11-03` 作为回退与旧配置兼容策略保留。仓库 `production-rules/` 为当前默认，`legacy-production-rules/` 为随包发行的旧版回退副本。新版默认配置遇到完整旧官方包时自动沿用旧策略，损坏或未知包仍拒绝。包内 `source/rules/` 仍是合成夹具，用户 dataDir 的规则不被自动覆盖。
+当前默认公共包为 `author-production-r3-2026-12-15@2026-12-15.r3`（schema `sekai-rule-pack/2`）：仓库 `production-rules/` 只含 `formal.runtime.txt`、`pure.runtime.txt`、`scene-seed.runtime.txt` 与 `manifest.json`，不携带作者研究原稿或旧版原稿。旧官方 `production-r2` / `production-beta1` / `production` 目录在升级前仍可被识别并继续工作，但界面会提示“可升级”，不得冒充新策略。升级需作者显式确认：部署器先完整备份旧 `rules/` 到 `dataDir/rule-backups/`，再原子替换，并只更新故事的规则基线，不重置状态、场景、事实、记忆或绑定。无法确认来源的自定义规则不覆盖；损坏或未知包仍拒绝。包内 `source/rules/` 仍是合成夹具。
 
 在停用目标隔离实例期间，创建独立的插件数据目录。在默认配置下，该目录是隔离 `DSH_HOME` 下的 `roleplay-lab`；若配置了 `dataDir`，则使用配置的目录。以 PowerShell 为例：
 
@@ -79,15 +79,15 @@ node 'E:\Agent工作区\sekai-m14-rule-integrity-20261118\source\deploy-producti
 if ($LASTEXITCODE -ne 0) { throw '生产规则部署失败' }
 ~~~
 
-两个参数均为显式指定、已存在的绝对目录。工具直接复用插件的生产策略，核验 manifest 与两种模式的全部五份正文。它将六份原始字节暂存到目标同级目录，校验后一次性发布到 `<dataDir>/rules`，再从目标重读复核。首次成功返回 `deployed`，重复部署字节相同的六文件目录返回 `unchanged`。
+两个参数均为显式指定、已存在的绝对目录。工具直接复用插件的生产策略，核验 manifest 与 Formal/Pure 两个运行模式文件及场景种子。它将四个文件（manifest + 3 个运行文件）暂存到目标同级目录，校验后一次性发布到 `<dataDir>/rules`，再从目标重读复核。首次成功返回 `deployed`，重复部署字节相同的目录返回 `unchanged`；对完整官方旧包加 `--upgrade` 会先备份旧目录再替换。
 
-若已有 `rules` 与批准包不同，先保留原目录。若该隔离目录确需换包，停用宿主并将已有 `rules` 整目录移到备份位置，再重新运行工具。此流程也适用于宿主首启创建的空 `rules`。命令失败时应查看标准错误。普通暂存失败会清理暂存文件，终止进程留下的 `.rules-staging-*` 可在确认没有部署进程使用它后移至备份位置。目标复核失败时工具会尝试隔离本次发布的目录，并报告位置。
+若已有 `rules` 与批准包不同且不是可确认的官方旧包，先保留原目录；自定义/未知目录不覆盖。若该隔离目录确需换包，停用宿主并将已有 `rules` 整目录移到备份位置，再重新运行工具。宿主首启创建的空 `rules` 通过显式确认部署。命令失败时应查看标准错误；升级流程中旧目录已先备份到 `dataDir/rule-backups/`。
 
-生产 Profile 可使用 `production-beta1`（新默认）或 `production`（旧包回退），禁止覆盖为 `synthetic-test`。后者仅用于明确隔离的开发测试。规则正文、manifest、换行或顺序变更须经过版本审查，同时更新 `rule-pack.js` 对应策略的独立预期指纹，再重新构建候选。部署使用批准的原始文件字节，禁止在目标手改或重生成 manifest；部署器默认新包，可显式 `--policy production` 回退。
+生产 Profile 默认使用 `production-r3`；`production-r2`、`production-beta1` 与 `production` 仅用于识别旧官方目录/回退，禁止覆盖为 `synthetic-test`（该策略仅用于隔离开发测试）。规则正文、manifest 或哈希变更须先经作者审校并在私有规则工作区重新编译，再更新 `rule-pack.js` 的独立预期指纹与发布包。部署使用批准的字节，禁止在目标手改或重生成 manifest。
 
 ### 替换为真实角色卡 / 状态
 
-- 卡片：`cards/<id>.md`，首行 `# 角色卡：名字`；`## 标题` 作为模块索引。
+- 卡片：`cards/<id>.md` 或 `.txt`，首行 `# 角色卡：名字`（兼容 UTF-8 BOM，名称解析会剥离 BOM 且不改原文哈希）；`## 标题` 作为模块索引。
 - 状态：在工作台侧栏编辑 `state.md` 原文并保存；每次保存先写 `snapshots/rev-*/`，再 `stateVersion+1`。
 - 场景：在工作台侧栏编辑时间/地点/光/声/在场；保存同样快照并 `sceneVersion+1`。
 - 也可以直接编辑 `stories/<storyId>/state.md` / `scene.json`（下一轮注入自动带出新版本与哈希）。

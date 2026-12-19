@@ -1,14 +1,21 @@
-﻿{
+{
     "name":  "@local/dsh-sekai-simulator",
     "version":  "1.0.1",
-    "build":  "installable-bundle-1.0.1",
-    "packageJsonSha256":  "835089c2868b821f8659e8fc2b62951a5292ef839323de7ae599136dc86ee58b",
+    "build":  "stage6",
+    "rulePackId":  "author-production-r3-2026-12-15",
+    "rulePackVersion":  "2026-12-15.r3",
+    "rulePackFiles":  [
+                          "formal.runtime.txt",
+                          "pure.runtime.txt",
+                          "scene-seed.runtime.txt"
+                      ],
+    "packageJsonSha256":  "8716e0538053d848b9bf68cd517c6973b1d894a8c2c00be01cdc5546b124ba37",
     "tarball":  "local-dsh-sekai-simulator-1.0.1.tgz",
-    "tarballBytes":  729635,
-    "tarballSha256":  "3f53b7960e09ca50e1ae6475b82436ffc37c24578648daaf67a20772a880fba9",
-    "ruleManifestSha256":  "b13f5b1ba4cbde23a0e89f6840921ecab6ccafda716fb8a04dd4164e295f0ece",
+    "tarballBytes":  945184,
+    "tarballSha256":  "8cc3a81bd3ff565ea797cde7985bdfa46067d1ff0f161631577304510267583d",
+    "ruleManifestSha256":  "a58e24fe01d1a951ad31bfa5a6097041d26d325b337dbd0d8f85cb1e27dac1a7",
     "host":  {
                  "desktop":  "0.2.2-rc.5"
              },
-    "builtAt":  "2026-12-01T21:32:56+08:00"
+    "builtAt":  "2026-12-19T11:38:39+08:00"
 }

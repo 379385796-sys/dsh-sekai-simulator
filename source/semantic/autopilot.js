@@ -418,6 +418,7 @@ export class SemanticAutopilot {
   noteIdle(sessionId) {
     if (this.stopped || !this.config.enabled) return null
     const storyId = this.host.storyForSession(sessionId)
+    if (storyId && !this.storyConfig(storyId).enabled) return { status: 'disabled', storyId }
     if (!storyId) return null
     const due = this.plan(storyId)
     if (!due.due && due.pending === 0) return null
@@ -470,6 +471,7 @@ export class SemanticAutopilot {
   noteQuery(sessionId, text) {
     if (this.stopped || !this.config.enabled) return { status: 'disabled' }
     const storyId = this.host.storyForSession(sessionId)
+    if (storyId && !this.storyConfig(storyId).enabled) return { status: 'disabled', storyId }
     if (!storyId) return { status: 'no-story' }
     if (!isAuthorAsk(text)) return { status: 'not-ask' }
     const facts = this.host.knowledgeFacts(storyId)
@@ -498,12 +500,14 @@ export class SemanticAutopilot {
     const config = this.storyConfig(storyId)
     const elastic = this.elasticForStory(storyId, config)
     const batchStartedAt = batchStartOf(pending, queue)
-    const decision = elasticDecision({
-      pendingCount: pending.length,
-      batchStartedAt,
-      now,
-      config: elastic,
-    })
+    const decision = config.enabled
+      ? elasticDecision({
+          pendingCount: pending.length,
+          batchStartedAt,
+          now,
+          config: elastic,
+        })
+      : { due: false, kind: null, trigger: null, reason: 'disabled', pending: pending.length, ageMs: 0, deadlineAt: null, remainingMs: null, window: null }
     const slice = pending.slice(0, Math.max(config.every, config.maxTurnsPerBatch))
     const window = slice.length === 0 ? null : {
       fromSeq: slice[0].seq, toSeq: slice.at(-1).seq,
@@ -559,7 +563,9 @@ export class SemanticAutopilot {
     const key = this.ageTimerKey(storyId)
     this.clearAgeTimer(storyId)
     const delay = Math.max(0, Math.min(3_600_000, Number(deadlineAt) - nowMs()))
-    if (!(delay > 0)) return null
+    // 判定用的 now 与这里重新取时钟之间可能已越过 deadline（事件循环抖动/高负载）。
+    // 此时旧钟已清掉，绝不能直接 return 丢掉年龄钟——挂 0ms 让回调立刻重算并到期；
+    // 期间状态若有变（已入队/窗口撤销），重算会按新状态弃权或重挂。
     const timer = setTimeout(() => {
       this.timers.delete(key)
       if (this.stopped) return

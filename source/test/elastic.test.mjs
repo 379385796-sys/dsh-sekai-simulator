@@ -241,6 +241,29 @@ test('快速连续输入不重置年龄钟：按第 1 轮的起点到期，且�
   autopilot.stop()
 })
 
+test('年龄钟跨期竞态：判定采样未到期、挂钟时已越过 deadline，仍会到期入队不丢钟', async () => {
+  const story = makeStory()
+  const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 120 })
+  const autopilot = makeAutopilot(host, { batchAgeMs: 120 })
+  const t0 = Date.now()
+  for (let i = 0; i < 5; i += 1) story.addTurn(i, { at: t0 + i })
+  const realNow = Date.now
+  try {
+    // 模拟高负载下两次读时钟之间的跳变：判定快照停在 deadline 前 1ms，挂钟时已过期。
+    Date.now = () => t0 + 125
+    const r = autopilot.settlePlan(STORY, t0 + 119)
+    assert.equal(r.status, 'not-due')
+    // 时钟停在越过 deadline 之后：0ms 重算必须立即到期入队，不能因丢钟而静默等待。
+    await tick(40)
+    await autopilot.drain()
+  } finally {
+    Date.now = realNow
+  }
+  assert.equal(calls.length, 1, '跨期后仍必须触发一次年龄批次，不得丢钟')
+  assert.equal(readQueue(story.dir).jobs.at(-1).trigger.policy, 'age')
+  autopilot.stop()
+})
+
 // ── C. 与 idle-settle 的关系：两条独立的钟，不重复调用 ──────────────────────
 test('长时间停顿：idle-settle 先结算尾窗，年龄钟到期后弃权，全程 1 次调用', async () => {
   const story = makeStory()
@@ -406,7 +429,8 @@ test('重启恢复：年龄已过期或达到 8 轮会补一次整理，且只�
 test('重启恢复：中断任务计入失败预算并进入冷却，resume 不立即重跑', async () => {
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 3_600_000 })
-  const first = makeAutopilot(host, { batchAgeMs: 3_600_000 })
+  // 冷却窗口须显著长于用例本身的执行耗时，避免并行满载时 40ms 默认值已过期造成假失败。
+  const first = makeAutopilot(host, { batchAgeMs: 3_600_000, cooldownBaseMs: 60_000 })
   const base = Date.now()
   for (let i = 0; i < 8; i += 1) story.addTurn(i, { at: base + i })
   const queue = readQueue(story.dir) ?? { schema: 'sekai-semantic-queue/1', storyId: STORY, jobs: [] }

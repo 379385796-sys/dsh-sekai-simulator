@@ -27,7 +27,10 @@ import { buildStandingView } from '../standing.js'
 const ROOT = join(import.meta.dirname, '..', '..')
 const sha = s => createHash('sha256').update(s).digest('hex')
 const BEATS = JSON.parse(readFileSync(join(ROOT, 'fixture', 'm8c-story-beats.json'), 'utf8')).beats
-const REAL_SCENE = JSON.parse(readFileSync(join(ROOT, 'home', 'roleplay-lab', 'stories', 'story-20261111084903-1eed71', 'scene.json'), 'utf8'))
+// 历史真实 scene.json 与 captures wire 均不在树中；优先读取真实运行目录，缺件时回退到
+// 合成重建的场景夹具（仅提供 time/location/light/sound/present 形状，不声称复现历史 wire 字节）。
+const REAL_SCENE_PATH = join(ROOT, 'home', 'roleplay-lab', 'stories', 'story-20261111084903-1eed71', 'scene.json')
+const REAL_SCENE = JSON.parse(readFileSync(existsSync(REAL_SCENE_PATH) ? REAL_SCENE_PATH : join(ROOT, 'fixture', 'm8h-scene.json'), 'utf8'))
 const CARDS = [
   { id: 'shenzhou', name: '沈舟' }, { id: 'ilai', name: '伊莱' },
   { id: 'molan', name: '茉兰' }, { id: 'kaiduo', name: '凯铎' }, { id: 'weila', name: '维拉' },
@@ -136,10 +139,23 @@ test('M8-H 呈现层确定性、且不含秘密数字或玩家名', () => {
 })
 
 // ── 2. 原始锚点逐字不动（对 M8-G 真实 wire） ───────────────────────────
-test('M8-H 装配出的 scene 段与 M8-G 八拍真实 wire 逐字一致', () => {
+// 原始 captures/m8f-* 与 captures/m8g-* wire 不在仓库且不可恢复。没有可核对的原始
+// 字节时，该断言必须显式 skip（TAP 计入 skipped），不能以“零断言通过”冒充历史锚点
+// 已验证。当前机制的等效回归（合成场景经生产装配）见 stage5-r2-fixture-equivalence.test.mjs。
+const WIRE_FILES = [
+  join(ROOT, 'captures', 'm8f-first-beat-resume', 'wire-001.json'),
+  ...Array.from({ length: 8 }, (_, index) => join(ROOT, 'captures', 'm8g-continuity-real', `wire-${String(index + 1).padStart(3, '0')}.json`)),
+]
+const missingWireFiles = WIRE_FILES.filter(path => !existsSync(path))
+
+test('M8-H 装配出的 scene 段与 M8-G 八拍真实 wire 逐字一致', {
+  skip: missingWireFiles.length
+    ? `原始证据缺失：${missingWireFiles.length}/9 份历史 wire 不在仓库且不可恢复（captures/）；历史逐字锚点无法执行`
+    : false,
+}, () => {
   for (const beat of BEATS) {
     const real = realWire(beat.n)
-    if (!real) continue
+    assert.ok(real, `拍 ${beat.n} 的原始 wire 缺失，不得静默跳过`)
     const p = partsFor({ turns: beat.n - 1 })
     assert.equal(p.scene, real.sceneText, `拍 ${beat.n} 的 sceneText 必须逐字不变`)
   }

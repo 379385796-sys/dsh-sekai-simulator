@@ -17,7 +17,7 @@ async function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'sekai-real-deletion-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const ctx = new Context()
-  const service = new RoleplayLabService(ctx, { dataDir: join(root, 'data'), ruleIntegrity: 'production-beta1' }, () => ({ active: [] }))
+  const service = new RoleplayLabService(ctx, { dataDir: join(root, 'data'), ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   await service.start()
   service.deployDefaultRules()
   const { story } = await service.createStory({ title: 'Synthetic', mode: 'pure', opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] } })
@@ -132,7 +132,7 @@ test('BETA2-L6 persisted partial job resumes after service restart without delet
   h.service.purgeArchivedStoryLocked = async () => { throw new Error('stop before restart') }
   const job = prepareDeletion(h.service, { storyId: h.story.id, confirmedTitle: 'Synthetic', mode: 'story-and-native', capabilities: { nativeDelete: true, storyDelete: true } })
   await executeDeletion(h.service, job.id, deletionHandlers(h.service))
-  const restarted = new RoleplayLabService(new Context(), { dataDir: h.service.dataDir, ruleIntegrity: 'production-beta1' }, () => ({ active: [] }))
+  const restarted = new RoleplayLabService(new Context(), { dataDir: h.service.dataDir, ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   await restarted.start()
   restarted.purgeArchivedStoryLocked = locked.bind(h.service)
   const resumed = await timeout(executeDeletion(restarted, job.id, deletionHandlers(restarted)), 'restart resume')

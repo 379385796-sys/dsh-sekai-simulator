@@ -54,6 +54,13 @@ export function sceneConfirmed(scene) {
   const text = ['time', 'location', 'light', 'sound']
     .some(key => typeof scene[key] === 'string' && scene[key].trim() !== '')
   if (text) return true
+  // B1：四态 presence 中 listed/none/unlisted 都是作者已确认的场景记录
+  // （unlisted 明确表示“名单未列出”，不是没有记录）；unconfirmed 不是确认。
+  const presence = scene.presence
+  if (presence && typeof presence === 'object' && !Array.isArray(presence)) {
+    if (['listed', 'none', 'unlisted'].includes(presence.status)) return true
+    if (presence.status === 'unconfirmed') return false
+  }
   return Array.isArray(scene.present) && scene.present.some(name => typeof name === 'string' && name.trim() !== '')
 }
 

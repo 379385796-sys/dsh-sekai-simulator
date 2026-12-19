@@ -52,10 +52,24 @@ export function normalizeOpening(input, mode, parse) {
     return value
   }
   const city = field('city', 120)
-  const worldText = field('worldText', 8000)
-  const timeText = field('timeText', 8000)
+  const explicitWorldText = field('worldText', 8000).trim()
+  const explicitTimeText = field('timeText', 8000).trim()
   const date = field('date', 10)
   const clock = field('clock', 5)
+  // 分区原文会由 journeyUserMessage 送进首轮消息；settings 只补它没有覆盖的背景。
+  // 合并完全相同的作者原文，避免旧卷与结构化分区同时进入 world/time 上下文。
+  const mergeAuthored = (...parts) => {
+    const unique = []
+    for (const part of parts.map(text => text.trim()).filter(Boolean)) {
+      if (unique.some(existing => existing === part || existing.includes(part))) continue
+      const contained = unique.findIndex(existing => part.includes(existing))
+      if (contained >= 0) unique.splice(contained, 1, part)
+      else unique.push(part)
+    }
+    return unique.join('\n\n')
+  }
+  const normalizedWorldText = mergeAuthored(explicitWorldText, normalizedSections.specialWorld)
+  const normalizedTimeText = mergeAuthored(explicitTimeText, normalizedSections.placeTime)
   const choice = (kind, hasText, label) => {
     const hasFiles = normalized.some(file => file.kind === kind)
     const selected = settings[kind + 'Source']
@@ -76,9 +90,9 @@ export function normalizeOpening(input, mode, parse) {
     return { type: 'image', mediaType: item.mediaType, data: item.data, name: String(item.name ?? 'image').slice(0, 255), note: String(item.note ?? '').slice(0, 1000), section: String(item.section ?? 'rawPrompt').slice(0, 40), sha256: materialDigest(bytes) }
   })
   return { schema: 2, files: normalized, continuation, rawPrompt, sections: normalizedSections, attachments: normalizedAttachments, viewpoint: selected, settings: {
-    city, worldText: [worldText, normalizedSections.specialWorld].filter(Boolean).join('\n\n'), timeText, date, clock,
-    worldSource: choice('world', Boolean(city.trim() || worldText.trim() || normalizedSections.specialWorld.trim()), '城市与世界设定'),
-    timeSource: choice('time', Boolean(timeText.trim() || date || clock), '时间设定'),
+    city, worldText: normalizedWorldText, timeText: normalizedTimeText, date, clock,
+    worldSource: choice('world', Boolean(city.trim() || normalizedWorldText), '城市与世界设定'),
+    timeSource: choice('time', Boolean(normalizedTimeText.trim() || date || clock), '时间设定'),
   } }
 }
 

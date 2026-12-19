@@ -13,14 +13,14 @@
     - id: roleplay-lab
       name: '@local/dsh-sekai-simulator'
       config:
-        ruleIntegrity: production-beta1
+        ruleIntegrity: production-r3
 
     - id: preset-roleplay-lab
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: roleplay-lab
         name: DSH Sekai Simulator
-        description: 独立现场工作台；规则原文、合成角色卡与场景状态由插件加载，会话、模型与流式响应复用 DSH 原生能力。
+        description: 在 DSH 原生会话中开启 SEKAI 故事；规则原文、角色卡与场景状态由插件加载，复用会话、模型、思考强度与流式响应。
         order: 30
         plugins:
           - id: rp-lab-session

@@ -32,6 +32,8 @@ import { captureCommunicationRequest, communicationHash } from '../communication
 import { contextProjection, isOwnedContext, prepareContext, reconcileContext } from '../context-lifecycle.js'
 
 const sha = s => createHash('sha256').update(s).digest('hex')
+// 本文件验证旧场景/人物集合契约；Stage 2 已是新故事默认，故显式关闭以保留旧契约回归。
+const createLegacyStory = (service, input) => service.createStory({ ...input, stage2: { enabled: false } })
 const cards = [
   { id: 'ilai', name: '伊莱', goal: '查清最近半夜靠近地窖的人是谁。' },
   { id: 'molan', name: '茉兰', goal: '入冬前还清旅店欠凯铎的一笔钱。' },
@@ -77,7 +79,7 @@ function turn(service, storyId, sessionId, seq, text = '屋里静了一瞬。') 
 }
 
 async function storyWithScene(service, scene = ROOM) {
-  const created = await service.createStory({
+  const created = await createLegacyStory(service, {
     title: 'M8J', mode: 'formal', cardIds: cards.map(c => c.id),
     viewpointCardId: 'ilai', playerCardId: 'shenzhou',
   })
@@ -177,7 +179,7 @@ test('J3 人物自主进出：装配层不推断离场、不写回、不禁止�
   // 装配层没有写盘，也没有从 present 里删人
   assert.deepEqual(readScene(dataDir, storyId).present, ROOM.present)
   // 未确认场景的目标段走角色卡兜底，并明说不是在场声明
-  const bare = await service.createStory({ title: 'M8J-bare', mode: 'formal', cardIds: cards.map(c => c.id), viewpointCardId: 'ilai', playerCardId: 'shenzhou' })
+  const bare = await createLegacyStory(service, { title: 'M8J-bare', mode: 'formal', cardIds: cards.map(c => c.id), viewpointCardId: 'ilai', playerCardId: 'shenzhou' })
   const bareParts = service.promptPartsForStory(bare.story.id, {})
   assert.equal(bareParts.standingView.presentSource, 'cast-unconfirmed')
   assert.ok(bareParts.standing.includes('场景尚未经作者确认'))
@@ -244,7 +246,7 @@ test('J5 部分更新：缺省继承、空串清空、在场缺省继承、无�
 // ── 6. 新建故事默认场景 ──────────────────────────────────────────────────
 test('J6 新建故事：空记录、未确认、首拍种子卡兜底、不伪造地点与人名', async () => {
   const { service, dataDir } = await makeService()
-  const created = await service.createStory({
+  const created = await createLegacyStory(service, {
     title: 'M8J-new', mode: 'formal', cardIds: cards.map(c => c.id), viewpointCardId: 'ilai', playerCardId: 'shenzhou',
   })
   const storyId = created.story.id
@@ -296,7 +298,7 @@ test('J7 冷恢复与 Fork：帧身份确定、父帧退休、场景不串故事
   const fold = s => s.snapshotEvents().reduce(contextProjection.apply, contextProjection.init())
   const parent = Session.create(SessionId('m8j-parent'), [])
   parent.append('user/message', a, { surfaceOp: 'append' })
-  const childStory = await service.createStory({
+  const childStory = await createLegacyStory(service, {
     title: 'M8J-child', mode: 'formal', cardIds: cards.map(c => c.id), viewpointCardId: 'ilai', playerCardId: 'shenzhou',
   })
   const childParts = service.promptPartsForStory(childStory.story.id, {})
@@ -357,7 +359,7 @@ test('J8 通信锚点：呈现层不改变 sceneText / sceneHash / 五行命中'
 
 test('J9 未确认场景的通信锚点仍然成立（未知/（无）不吃掉捕获）', async () => {
   const { service } = await makeService()
-  const created = await service.createStory({ title: 'M8J-empty', mode: 'formal', cardIds: cards.map(c => c.id), viewpointCardId: 'ilai' })
+  const created = await createLegacyStory(service, { title: 'M8J-empty', mode: 'formal', cardIds: cards.map(c => c.id), viewpointCardId: 'ilai' })
   const storyId = created.story.id
   const parts = service.promptPartsForStory(storyId, {})
   const text = [parts.scenePresentation, parts.scene, parts.sceneNote, parts.state].filter(Boolean).join('\n\n')

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { restoreEvidence, restoreOfficialFork, ledgerPrefixAt } from '../fork-restore.js'
 import { NativeForkRegistry } from '../native-fork.js'
 import { installOfficialForkAutomation } from '../official-fork-automation.js'
+import { writeSnapshotManifest } from '../snapshot-identity.js'
 
 const host = [
   { seq: 1, type: 'user/message' },
@@ -46,6 +47,8 @@ function officialHarness(t) {
   writeFileSync(join(snapshot, 'state.md'), 'STATE AT CUTOFF')
   writeFileSync(join(snapshot, 'scene.json'), JSON.stringify({ location: 'at cutoff' }))
   writeFileSync(join(snapshot, 'opening-materials.json'), JSON.stringify({ schema: 2, rawPrompt: 'opening' }))
+  // 快照身份清单：旧轮次无 atState 摘要，必须由 ledgerSeq < 切点证明它属于切点。
+  writeSnapshotManifest(snapshot, { name: 'rev-001', ledgerSeq: 0 })
   const parentEvents = [
     { seq: 0, type: 'session/start' },
     { seq: 1, type: 'user/message' },
@@ -213,6 +216,7 @@ test('BETA2-F10 snapshot dynamic identities are retained while later dynamic ide
   writeFileSync(join(snapshot, 'material-receipts.json'), JSON.stringify({ receipts: [{ ...before, kind: 'character' }, { documentId: 'body-before', kind: 'body', associatedCharacterId: 'card-a', adopted: true, evidence: { lastSeq: 4 }, text: 'BODY BEFORE' }] }))
   writeFileSync(join(h.parentDir, 'dynamic-cards.json'), JSON.stringify({ cards: [{ id: 'card-a', sha256: 'a', raw: 'A' }, { id: 'card-b', sha256: 'b', raw: 'B' }] }))
   writeFileSync(join(h.parentDir, 'material-receipts.json'), JSON.stringify({ receipts: [{ ...before, kind: 'character' }, after, { documentId: 'body-after', kind: 'body', associatedCharacterId: 'card-a', adopted: true, evidence: { lastSeq: 9 }, text: 'BODY AFTER' }] }))
+  writeSnapshotManifest(snapshot, { name: 'rev-001', ledgerSeq: 0 })
   const result = await restoreOfficialFork(h.service, { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child })
   const childDir = h.service.storyDir(result.storyId)
   assert.deepEqual(JSON.parse(readFileSync(join(childDir, 'story.json'), 'utf8')).cardIds, ['card-a'])
@@ -242,6 +246,7 @@ test('BETA2-F11 fork restores opening materials when the history snapshot omits 
   const snapStory = JSON.parse(readFileSync(join(snap, 'story.json'), 'utf8'))
   writeFileSync(join(snap, 'story.json'), JSON.stringify({ ...snapStory, openingHash: hash }))
   rmSync(join(snap, 'opening-materials.json'))
+  writeSnapshotManifest(snap, { name: 'rev-001', ledgerSeq: 0 })
   const input = { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child }
   const result = await h.registry.adoptOfficial({ ...input, parentStoryId: 'story-parent', inheritedEventCount: 5, preparedAt: 1, verify: async () => {} }, () => restoreOfficialFork(h.service, input))
   assert.equal(result.status, 'restored')
@@ -263,6 +268,7 @@ test('BETA2-F12 unprovable opening materials are marked missing, never copied fr
   rmSync(join(snap, 'opening-materials.json'))
   // 父故事当前的开局资料已被改写：内容不再等于历史 openingHash，必须拒绝复用。
   writeFileSync(join(h.parentDir, 'opening-materials.json'), JSON.stringify({ schema: 2, rawPrompt: 'EDITED AFTER CUT' }))
+  writeSnapshotManifest(snap, { name: 'rev-001', ledgerSeq: 0 })
   const input = { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child }
   const result = await h.registry.adoptOfficial({ ...input, parentStoryId: 'story-parent', inheritedEventCount: 5, preparedAt: 1, verify: async () => {} }, () => restoreOfficialFork(h.service, input))
   assert.equal(result.status, 'restored')

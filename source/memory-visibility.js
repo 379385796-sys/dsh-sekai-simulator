@@ -18,7 +18,8 @@
  *
  * 不变量：不改原始账本、不全局删除历史、不把 belief/heard 升级为事实。
  */
-import { linkTextToFact } from './evidence-link.js'
+import { conservativeOverlap, linkTextToFact, partialOverlap, retractionOverlap, stableFactId, weakOverlap } from './evidence-link.js'
+import { PRESENCE_STATUS, presenceNames, resolvePresence } from './stage2/presence.js'
 
 export const MEMORY_VISIBILITY_VERSION = 'secret-scope/2'
 
@@ -37,7 +38,15 @@ export function resolveMemoryAudience({ story = null, scene = null, cast = [] } 
   const cards = Array.isArray(cast) ? cast.filter(card => card && card.id !== undefined) : []
   const byId = new Map(cards.map(card => [String(card.id), card]))
   const byName = new Map(cards.map(card => [String(card.name ?? '').trim(), card]).filter(([name]) => name !== ''))
-  const presentRaw = Array.isArray(scene?.present) ? scene.present : []
+  // B1：Stage 2 的四态 presence 是唯一在场依据。unlisted/unconfirmed 不是“无人”，
+  // 但也不能据此把 secretFrom 当成“不在场可公开”，因此 determinate=false 让调用方 fail-closed。
+  // none 是“确定无人”，只保留视角卡；legacy 场景继续读 scene.present。
+  const hasPresence = scene?.presence && typeof scene.presence === 'object' && !Array.isArray(scene.presence)
+  const presence = hasPresence ? resolvePresence({ scene, confirmed: true, source: scene.presence.source ?? 'legacy' }) : null
+  const presenceUnknown = presence !== null && (presence.status === PRESENCE_STATUS.UNLISTED || presence.status === PRESENCE_STATUS.UNCONFIRMED)
+  const presentRaw = hasPresence
+    ? (presence.status === PRESENCE_STATUS.LISTED ? presenceNames(presence) : [])
+    : (Array.isArray(scene?.present) ? scene.present : [])
   const resolved = []
   const unresolvedNames = []
   for (const raw of presentRaw) {
@@ -54,17 +63,19 @@ export function resolveMemoryAudience({ story = null, scene = null, cast = [] } 
   const presentCardIds = unique([...resolved, viewpointCardId])
   // scene 完全不可得时无法确认在场名单；即使视角卡有效也必须 fail-closed（D7）。
   const sceneUnavailable = scene === null || scene === undefined
-  const determinate = !sceneUnavailable && cards.length > 0 && (story?.mode === 'pure' || Boolean(viewpointCardId))
+  const determinate = !sceneUnavailable && !presenceUnknown && cards.length > 0 && (story?.mode === 'pure' || Boolean(viewpointCardId))
   return {
     determinate,
     viewpointCardId,
     presentCardIds,
     unresolvedNames,
+    presenceStatus: presence?.status ?? 'legacy',
     castIds: cards.map(card => String(card.id)),
     reason: determinate
       ? (story?.mode === 'pure' && !viewpointCardId ? 'third-person-narrator' : 'viewpoint-resolved')
       : (sceneUnavailable ? 'scene-unavailable'
-        : (cards.length === 0 ? 'cast-unavailable' : 'viewpoint-unresolved')),
+        : (presenceUnknown ? 'presence-unknown'
+          : (cards.length === 0 ? 'cast-unavailable' : 'viewpoint-unresolved'))),
   }
 }
 
@@ -74,16 +85,22 @@ export function resolveMemoryAudience({ story = null, scene = null, cast = [] } 
  * belief / heard 也标注，但保留其 visibilityKind；它们本来就不是世界事实，
  * 在受限视角下同样不外显，避免「借主观信念/转述原话把秘密带进共享帧」。
  */
-export function attachSecretVisibility(docs, knowledge) {
+export function attachSecretVisibility(docs, knowledge, { cast = [] } = {}) {
+  const castNames = (Array.isArray(cast) ? cast : []).map(card => String(card?.name ?? '')).filter(Boolean)
   const facts = Array.isArray(knowledge?.facts) ? knowledge.facts : []
   const retracted = Array.isArray(knowledge?.retractedFacts) ? knowledge.retractedFacts : []
   const secrets = facts.filter(fact =>
     fact && Array.isArray(fact.secretFrom) && fact.secretFrom.length > 0 &&
     String(fact.proposition ?? '').trim() !== '' && norm(fact.proposition).length >= 3)
   if (secrets.length === 0 && retracted.length === 0) return docs
+  // 旧账本事实可能没有持久化 stableId；仍按归一化命题重算，避免审计稳定 ID 与文本关联都失效。
+  const stableIdOf = fact => {
+    if (fact?.stableId) return String(fact.stableId)
+    return String(fact?.proposition ?? '').trim() === '' ? null : stableFactId(fact.proposition)
+  }
   const knownStableIds = new Set([
-    ...facts.map(fact => fact?.stableId),
-    ...retracted.map(fact => fact?.stableId),
+    ...facts.map(stableIdOf),
+    ...retracted.map(stableIdOf),
   ].filter(Boolean))
   // R2：记录每个 watch 词项被多少条受限事实共用，用于标记弱关联证据。
   const watchCounts = new Map()
@@ -117,12 +134,13 @@ export function attachSecretVisibility(docs, knowledge) {
       return null
     }
     const bind = (fact, basis, term, isRetracted) => {
-      const key = `${fact.stableId ?? fact.id}|${isRetracted ? 'retracted' : 'active'}`
+      const factStableId = stableIdOf(fact)
+      const key = `${factStableId ?? fact.id}|${isRetracted ? 'retracted' : 'active'}`
       if (bindings.some(item => item.key === key)) return
       const binding = {
         key,
         factId: fact.id,
-        stableId: fact.stableId ?? null,
+        stableId: factStableId,
         proposition: fact.proposition,
         secretFrom: unique(fact.secretFrom ?? []),
         knownBy: unique((Array.isArray(fact.knownBy) ? fact.knownBy : [])
@@ -131,7 +149,7 @@ export function attachSecretVisibility(docs, knowledge) {
         basis,
         term,
         retracted: isRetracted,
-        subjective: !isRetracted && fact.stableId ? hedgedStableIds.has(String(fact.stableId)) : false,
+        subjective: !isRetracted && factStableId ? hedgedStableIds.has(String(factStableId)) : false,
       }
       if (!isRetracted) {
         const ambiguity = ambiguityOf(fact)
@@ -139,30 +157,87 @@ export function attachSecretVisibility(docs, knowledge) {
       }
       bindings.push(binding)
     }
+    const docEventIds = new Set([
+      doc.evidenceId, doc.eventId, ...(Array.isArray(doc.sourceEventIds) ? doc.sourceEventIds : []),
+    ].filter(Boolean).map(String))
+    const eventIdsOf = fact => new Set([
+      ...(Array.isArray(fact?.evidence?.eventIds) ? fact.evidence.eventIds : []),
+      ...(Array.isArray(fact?.evidence?.retractEventIds) ? fact.evidence.retractEventIds : []),
+    ].map(String))
     for (const fact of secrets) {
       // 1) 账本里已有明确来源的说话人审计：整段文档继承该事实的权限约束。
-      //    只接受带稳定 ID 的审计；旧审计只有序号 ID，跨重建可能错配，不绑定。
-      if (fact.stableId && auditStableIds.includes(fact.stableId)) {
+      //    只接受稳定 ID 的审计；旧审计只有序号 ID，跨重建可能错配，不绑定。
+      const factStableId = stableIdOf(fact)
+      if (factStableId && auditStableIds.includes(factStableId)) {
         bind(fact, 'speaker-audit', 'stable-id', false)
+        continue
+      }
+      // 2) 文档直接由该事实的证据事件派生：事件 ID 是比词面更强的绑定。
+      //    作者事件、正文事件、事实索引文档都保留 evidenceId/sourceEventIds。
+      const factEventIds = eventIdsOf(fact)
+      if ([...docEventIds].some(eventId => factEventIds.has(eventId))) {
+        bind(fact, 'event-id', 'event-id', false)
         continue
       }
       const link = linkTextToFact(haystack, fact)
       if (link.status === 'bound') bind(fact, link.basis, link.term, false)
-      else if (link.status === 'undetermined') {
-        undetermined.push({ factId: fact.id, stableId: fact.stableId ?? null, term: link.term, reason: 'fragment-only-match' })
-      } else if (auditFactIds.includes(fact.id)) {
-        undetermined.push({ factId: fact.id, stableId: fact.stableId ?? null, reason: 'audit-fact-id-without-stable-id' })
+      else {
+        // 旁白改写/摘要复述：完整命题未逐字出现时，只接受高覆盖的保守重合。
+        // fragment-only 仍不升级为绑定，避免“4721”这类片段把整段误绑为秘密。
+        const conservative = conservativeOverlap(haystack, fact)
+        if (conservative) bind(fact, conservative.basis, conservative.term, false)
+        else if (link.status === 'undetermined') {
+          undetermined.push({ factId: fact.id, stableId: factStableId, term: link.term, reason: 'fragment-only-match' })
+        } else if (auditFactIds.includes(String(fact.id))) {
+          undetermined.push({ factId: fact.id, stableId: factStableId, reason: 'audit-fact-id-without-stable-id' })
+        } else {
+          const partial = partialOverlap(haystack, fact)
+          if (partial) undetermined.push({ factId: fact.id, stableId: factStableId, term: partial.term, reason: 'partial-overlap' })
+          else {
+            const weak = weakOverlap(haystack, fact, { names: castNames })
+            if (weak) undetermined.push({ factId: fact.id, stableId: factStableId, term: weak.term, reason: 'weak-overlap' })
+          }
+        }
       }
     }
     for (const fact of retracted) {
-      if (fact.stableId && auditStableIds.includes(fact.stableId)) {
+      const factStableId = stableIdOf(fact)
+      if (factStableId && auditStableIds.includes(factStableId)) {
         bind(fact, 'speaker-audit', 'stable-id', true)
+        continue
+      }
+      // 撤回目标事件 ID 直接命中旧正文：不依赖“撤回时补 watch”。
+      const factEventIds = eventIdsOf(fact)
+      if ([...docEventIds].some(eventId => factEventIds.has(eventId))) {
+        bind(fact, 'event-id', 'event-id', true)
         continue
       }
       const link = linkTextToFact(haystack, fact)
       if (link.status === 'bound') bind(fact, link.basis, link.term, true)
-      else if (link.status === 'undetermined') {
-        undetermined.push({ factId: fact.id, stableId: fact.stableId ?? null, term: link.term, reason: 'fragment-only-match', retracted: true })
+      else {
+        // 旧账本/无 watch 的撤回：用比 active secret 更保守的短事实关联；
+        // 未决时 fail-closed，仍不把旧正文无条件当作公开内容。
+        const overlap = retractionOverlap(haystack, fact, { names: castNames })
+        if (overlap?.status === 'bound') {
+          bind(fact, overlap.basis, overlap.term, true)
+          continue
+        }
+        if (overlap?.status === 'undetermined') {
+          undetermined.push({ factId: fact.id, stableId: factStableId, term: overlap.term, reason: 'retraction-overlap-undetermined', retracted: true })
+          continue
+        }
+        const conservative = conservativeOverlap(haystack, fact)
+        if (conservative) bind(fact, conservative.basis, conservative.term, true)
+        else if (link.status === 'undetermined') {
+          undetermined.push({ factId: fact.id, stableId: factStableId, term: link.term, reason: 'fragment-only-match', retracted: true })
+        } else {
+          const partial = partialOverlap(haystack, fact)
+          if (partial) undetermined.push({ factId: fact.id, stableId: factStableId, term: partial.term, reason: 'partial-overlap', retracted: true })
+          else {
+            const weak = weakOverlap(haystack, fact, { names: castNames })
+            if (weak) undetermined.push({ factId: fact.id, stableId: factStableId, term: weak.term, reason: 'weak-overlap', retracted: true })
+          }
+        }
       }
     }
     // 账本审计引用了一个当前/撤回事实表里都找不到的稳定 ID：保留诊断，不猜绑定。
@@ -217,14 +292,14 @@ export function attachSecretVisibility(docs, knowledge) {
  *             **任何有 secretFrom 的文档都不得无条件 show**。
  *  - redact : 视角角色本人被排除，或视角无法可靠确定 → 不把命题注入共享帧。
  */
-export function classifyMemoryVisibility(doc, audience, cast = []) {
+function classifyMemoryVisibilityCore(doc, audience, cast = []) {
   const excluded = Array.isArray(doc?.secretFrom) ? doc.secretFrom.map(String) : []
   if (excluded.length === 0) return { verdict: 'show' }
   const nameOf = id => {
     const card = (Array.isArray(cast) ? cast : []).find(item => String(item?.id) === String(id))
     return card?.name ? String(card.name) : String(id)
   }
-  const kind = doc.visibilityKind ?? 'asserted'
+  const kind = doc.visibilityKind ?? (doc.kind === 'belief' ? 'subjective' : doc.kind === 'heard' ? 'reported' : 'asserted')
   // Pure has no fixed character viewpoint. The third-person narrator may retain
   // public narrative continuity, but restricted knowledge must not leak as if
   // every character knew it. Scene-unavailable remains fail-closed.
@@ -311,6 +386,60 @@ export function classifyMemoryVisibility(doc, audience, cast = []) {
     unresolvedNames: unique(audience.unresolvedNames),
     visibilityKind: kind,
   }
+}
+
+/**
+ * 可见性最终裁决：redact 理由（视角被排除/不明确/未授权）优先保留；
+ * 其余情况下，只要存在无法可靠绑定的秘密证据（改写未决或审计未决），
+ * 一律 fail-closed 为 `undetermined`，不得因为 `secretFrom` 为空或仅为 scope
+ * 就把未决文档当作公开/已知正文。`bindings` 未决信息可能只存在于文档
+ * 而没有 secretFrom 快照，因此不能再依赖 `excluded.length === 0` 短路。
+ */
+export function classifyMemoryVisibility(doc, audience, cast = []) {
+  const verdict = classifyMemoryVisibilityCore(doc, audience, cast)
+  if (verdict.verdict === 'redact') return verdict
+  // 主观信念是人物自己的推测，不是世界事实断言；既有 D4 契约要求保留并标 [主观信念]，
+  // 不能因片段命中秘密就被静默删除或升级。未决绑定只作诊断，不覆盖该主观裁决。
+  // 无 secretFrom 的 belief 会由 core 的早退返回 show（历史 D4 契约），同样豁免。
+  const subjective = doc?.kind === 'belief' || doc?.visibilityKind === 'subjective' || verdict.reason === 'subjective-belief-not-fact'
+  if (subjective) return verdict
+  const bindingUndetermined = Array.isArray(doc?.bindingUndetermined) && doc.bindingUndetermined.length > 0
+  const auditUndetermined = Array.isArray(doc?.auditUndetermined) && doc.auditUndetermined.length > 0
+  if (!bindingUndetermined && !auditUndetermined) return verdict
+  return {
+    ...verdict,
+    verdict: 'undetermined',
+    reason: bindingUndetermined ? 'binding-undetermined' : 'audit-undetermined',
+    ...(bindingUndetermined ? { bindingUndetermined: doc.bindingUndetermined } : {}),
+    ...(auditUndetermined ? { auditUndetermined: doc.auditUndetermined } : {}),
+  }
+}
+
+/**
+ * 逐人物认知视图（CharacterView）的可见性裁决。
+ *
+ * 复用记忆帧同一套 `classifyMemoryVisibility` 边界，而不是另写一套“是否公开”的规则：
+ * 以目标人物作为单一定点视角，presentCardIds 取故事人物集合（目标人物始终纳入）。
+ * 没有秘密且没有未决绑定的文档才允许成为 public；`scope` 只能进入该人物的已知集合；
+ * `redact` 与 `undetermined` 均不得进入 CharacterView 的公开或已知事实。
+ * 目标人物缺失时 fail-closed。
+ */
+export function classifyCharacterMemoryVisibility(doc, characterId, cast = []) {
+  const target = String(characterId ?? '')
+  if (target === '') {
+    return { verdict: 'redact', reason: 'character-undetermined', excludedPresent: [], entitledPresent: [], excludedNames: [], entitledNames: [], unresolvedNames: [] }
+  }
+  const castList = (Array.isArray(cast) ? cast : []).map(item =>
+    item && typeof item === 'object' ? item : { id: String(item) })
+  const presentCardIds = unique([...castList.map(item => item.id), target])
+  const verdict = classifyMemoryVisibility(doc, {
+    reason: 'character',
+    determinate: true,
+    viewpointCardId: target,
+    presentCardIds,
+    unresolvedNames: [],
+  }, castList)
+  return verdict
 }
 
 /**

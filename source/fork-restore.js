@@ -1,11 +1,15 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { readDynamicCards, readReceipts } from './material-tools.js'
-import { readLedger } from './store.js'
+import { assertLedgerReadable, readLedger } from './store.js'
+import { findSnapshot, selectSnapshot, snapshotMissingCode } from './snapshot-identity.js'
+import { copySemanticCarry } from './semantic/pass.js'
 
-const CARRY = ['state.md', 'scene.json', 'world.json', 'prologue.md', 'opening-materials.json', 'dynamic-cards.json']
+export { findSnapshot }
+
+const CARRY = ['state.md', 'scene.json', 'world.json', 'prologue.md', 'opening-materials.json', 'dynamic-cards.json', 'character-state.json', 'channels.json']
 const json = (path, fallback = null) => { try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return fallback } }
 const write = (path, value) => writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n')
 const writeJsonl = (path, rows) => write(path, rows.map(row => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''))
@@ -34,17 +38,6 @@ export function ledgerPrefixAt(ledgerEvents = [], cutoffMessageSeq, parentSessio
     ...event,
     ...(event.evidence?.sessionId === parentSessionId ? { inheritedFrom: { sessionId: parentSessionId, messageSeq: event.evidence.messageSeq } } : {}),
   }))
-}
-
-export function findSnapshot(parentDir, atState) {
-  const root = join(parentDir, 'snapshots')
-  if (!existsSync(root)) return null
-  const candidates = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.isSymbolicLink()).map(entry => join(root, entry.name)).sort().reverse()
-  for (const dir of candidates) {
-    const story = json(join(dir, 'story.json'))
-    if (story && Number(story.stateVersion) === Number(atState.stateVersion) && Number(story.sceneVersion) === Number(atState.sceneVersion) && (!atState.worldVersion || !story.worldVersion || Number(story.worldVersion) === Number(atState.worldVersion)) && existsSync(join(dir, 'state.md')) && existsSync(join(dir, 'scene.json'))) return dir
-  }
-  return null
 }
 
 function filterProposals(rows, prefixLedger, parentSessionId) {
@@ -117,14 +110,22 @@ export function inspectOfficialFork(service, input = {}) {
   if (openTurn) throw new Error('切点位于未完成轮次，当前版本不能以完整历史快照恢复；请在回合结束后创建分支。')
   const storyId = `story-fork-${childSessionId}`
   const parentDir = service.storyDir(parentStory.id)
-  const ledgerRead = readLedger(parentDir)
-  if (ledgerRead.corrupt.length) throw new Error('父故事账本损坏，不能创建历史分支。')
+  const ledgerRead = assertLedgerReadable(readLedger(parentDir), '历史分支')
   const evidence = restoreEvidence(ledgerRead.events, parentEvents, atSeq)
   const missing = [...(evidence.missing ?? [])]
-  const snapshot = evidence.atState ? findSnapshot(parentDir, evidence.atState) : null
+  const snapshotSelection = evidence.atState
+    ? selectSnapshot(parentDir, evidence.atState, { cutoffLedgerSeq: evidence.cutoffLedgerSeq })
+    : null
+  const snapshot = snapshotSelection?.status === 'selected' ? snapshotSelection.snapshot : null
   const snapshotStory = snapshot ? json(join(snapshot, 'story.json')) : null
-  if (evidence.status === 'candidate' && !snapshot) missing.push('state-scene-snapshot')
-  if (missing.length && input.confirmMissing !== true) return { status: 'confirmation-required', parentStoryId: parentStory.id, childSessionId, atSeq, atState: evidence.atState, missing }
+  if (evidence.status === 'candidate' && !snapshot) missing.push(snapshotSelection ? snapshotMissingCode(snapshotSelection.reason) : 'state-scene-snapshot')
+  if (missing.length && input.confirmMissing !== true) {
+    return {
+      status: 'confirmation-required', parentStoryId: parentStory.id, childSessionId, atSeq,
+      atState: evidence.atState, missing,
+      ...(snapshotSelection && !snapshot ? { snapshotReason: snapshotSelection.reason, snapshotCandidates: snapshotSelection.candidates } : {}),
+    }
+  }
   if (evidence.status !== 'candidate') throw new Error('缺少可核验的历史切点见证，不能通过手工确认替代账本与原生会话证据。')
   if (!evidence.atState) throw new Error('账本缺少生成前 State/Scene 版本，不能以父故事最新状态代替。')
   if (missing.length && input.confirmMissing === true) {
@@ -132,12 +133,13 @@ export function inspectOfficialFork(service, input = {}) {
   }
   let scopedCardIds = null
   if (snapshotStory && Array.isArray(snapshotStory.cardIds)) {
-    const dynamicIds = new Set(readDynamicCards(service.dataDir, parentStory.id).map(card => card.id))
+    const dynamicCards = readDynamicCards(service.dataDir, parentStory.id)
+    const dynamicIds = new Set(dynamicCards.map(card => card.id))
     const snapshotReceipts = json(join(snapshot, 'material-receipts.json'), { receipts: [] }).receipts
     const historicalHashes = new Set(snapshotReceipts.filter(receipt => receipt.adopted).map(receipt => receipt.sha256))
-    scopedCardIds = new Set(snapshotStory.cardIds.filter(id => !dynamicIds.has(id) || readDynamicCards(service.dataDir, parentStory.id).some(card => card.id === id && historicalHashes.has(card.sha256))))
+    scopedCardIds = new Set(snapshotStory.cardIds.filter(id => !dynamicIds.has(id) || dynamicCards.some(card => card.id === id && historicalHashes.has(card.sha256))))
   }
-  return { status: 'ready', parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotStory, scopedCardIds, ledger: ledgerRead.events }
+  return { status: 'ready', parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotSelection, snapshotStory, scopedCardIds, ledger: ledgerRead.events }
 }
 
 export async function restoreOfficialFork(service, input = {}) {
@@ -174,9 +176,21 @@ async function restoreOfficialForkLocked(service, input = {}) {
   const historicalCardIds = new Set(snapshotStory?.cardIds ?? [])
   const prefixCards = readDynamicCards(service.dataDir, parentStory.id).filter(card => adoptedHashes.has(card.sha256) || historicalCardIds.has(card.id) && historicalHashes.has(card.sha256))
   const now = Date.now()
+  const generation = (Number(parentStory.generation) || 0) + 1
+  const cutoffSeq = prefixLedger.at(-1)?.seq ?? 0
+  // 历史 Fork：只有快照（切点）里的驻留/状态可用；没有快照时绝不复制父线当前驻留。
+  const inheritedStage2 = snapshotStory?.stage2 && typeof snapshotStory.stage2 === 'object'
+    ? { ...snapshotStory.stage2, generation, cutoffSeq }
+    : (parentStory.stage2?.enabled !== false
+      ? { enabled: true, schemaVersion: 2, residency: { schemaVersion: 1, characters: {}, transitions: [] }, generation, cutoffSeq }
+      : null)
   const story = {
     ...(snapshotStory ? Object.fromEntries(['rulePackId', 'ruleHash', 'ruleHashVersion', 'ruleBaselineStatus', 'openingHash', 'authorControl', 'assets', 'prologueVersion', 'materialAdoptionVersion'].filter(key => snapshotStory[key] !== undefined).map(key => [key, snapshotStory[key]])) : {}),
     id: storyId, title: `${parentStory.title} · 分支`,
+    branchId: storyId,
+    generation,
+    cutoffSeq,
+    ...(inheritedStage2 ? { stage2: inheritedStage2 } : {}),
     mode: snapshotStory?.mode ?? parentStory.mode,
     cardIds: snapshotStory?.cardIds ?? prefixCards.map(card => card.id),
     branchOf: parentStory.id, nativeForkOf: parentStory.id,
@@ -265,8 +279,29 @@ async function restoreOfficialForkLocked(service, input = {}) {
     for (const file of ['state.md', 'scene.json', 'world.json', 'prologue.md', 'opening-materials.json']) {
       if (existsSync(join(temp, file)) && lstatSync(join(temp, file)).isSymbolicLink()) throw new Error('快照含符号链接，拒绝恢复。')
     }
+    // 状态档案只能来自切点快照；归属新分支/新 generation，且不得因复制而继承父线后续写入。
+    const statePath = join(temp, 'character-state.json')
+    const forkedState = json(statePath)
+    if (forkedState) {
+      forkedState.branchId = storyId
+      forkedState.generation = generation
+      forkedState.cutoffSeq = cutoffSeq
+      write(statePath, forkedState)
+    }
+    // B3：历史切点的渠道/回执只属于切点；不能把父线切点后回执带进子线。
+    const channelsPath = join(temp, 'channels.json')
+    const forkedChannels = json(channelsPath)
+    if (forkedChannels) {
+      forkedChannels.branchId = storyId
+      forkedChannels.generation = generation
+      forkedChannels.cutoffSeq = cutoffSeq
+      write(channelsPath, forkedChannels)
+    }
     writeJsonl(join(temp, 'ledger.jsonl'), prefixLedger)
     writeJsonl(join(temp, 'proposals.jsonl'), prefixProposals)
+    // P1-5：heard 证据属于账本前缀中的发言。按切点复制父线已验证的 pass（含审计 call），
+    // 不继承父线切点之后的窗口、运行中的 queue 或快照；回执/动态卡仍按自身 cutoff 规则重建。
+    marker.semanticCarry = copySemanticCarry(parentDir, temp, cutoffSeq)
     const historicalScoped = historicalReceipts.filter(receipt => receiptCutoff(receipt, prefixLedger, parentSessionId))
     const scopedCharacterHashes = new Set([...prefixReceipts, ...historicalScoped].filter(receipt => receipt.kind === 'character' && receipt.adopted).map(receipt => receipt.sha256))
     const receiptMap = new Map([...prefixReceipts, ...historicalScoped].map(receipt => [`${receipt.documentId}:${receipt.sha256}`, receipt]))

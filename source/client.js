@@ -1,4 +1,4 @@
-﻿window.__ModuleLoader__.load({
+window.__ModuleLoader__.load({
   id: '@local/dsh-sekai-simulator',
   factory: (require) => {
     var module = { exports: {} }
@@ -13,6 +13,24 @@
     let uiWorkspaceFace
     let sidebarRightFace
     let layoutFace
+    let remoteFace
+    let conversationFace
+    // 原生输入框守卫：使用宿主公开的 composer block API，不改输入框或 DOM。
+    const setupBlockedSessions = new Map()
+    const pendingAttachmentBlockReason = '故事设定里有已保存的图片：直接发送不会附带它们。请点击「开始推演」发送已保存设定，或在「故事设定」中移除图片后再直接发送。'
+    const rulesMissingBlockReason = '公共规则尚未部署或未通过完整性校验：请点击输入栏上方的「故事设定」完成公共规则部署，再发送消息。'
+    const rulesUnknownBlockReason = '暂时无法确认公共规则部署状态：请打开「故事设定」查看并重试，恢复后再发送消息。'
+    function updateSetupComposerBlock(sessionId, blocked, reason = '') {
+      try {
+        if (!sessionId || !conversationFace?.blocks?.set) return
+        if (blocked) {
+          conversationFace.blocks.set(sessionId, { reason: reason || '先打开「故事设定」保存开局，再发送消息。' })
+          setupBlockedSessions.set(sessionId, reason || 'setup')
+        } else if (setupBlockedSessions.delete(sessionId)) {
+          conversationFace.blocks.set(sessionId, undefined)
+        }
+      } catch {}
+    }
 
     const API = '/x-rp-lab'
 
@@ -37,9 +55,9 @@
         throw error
       }
       if (['POST', 'PUT', 'DELETE'].includes(init?.method) &&
-          /^\/(bindings|stories)(\/|$)/.test(path) &&
+          /^\/(bindings|stories|journey\/(?:session|launch))(\/|$)/.test(path) &&
           !/\/(check|turns)$/.test(path)) {
-        for (const invalidate of sidebarListeners) invalidate()
+        notifyStorySidebar()
       }
       return body
     }
@@ -551,6 +569,9 @@
           width: min(1180px, calc(100% - 40px)); height: min(860px, calc(100% - 52px));
           margin: auto; border: 1px solid var(--sekai-border); border-radius: 16px;
         }
+        dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay {
+          width: min(860px, calc(100% - 40px)); height: min(720px, calc(100% - 52px));
+        }
         .sekai-management-overlay::backdrop { background: var(--dsw-alias-bg-mask-drop, rgb(0 0 0 / 38%)); }
         .rplab-overlay .rplab-manager-shell { padding: 0; }
         .rplab-manager-shell > .sekai-modal-head {
@@ -693,6 +714,42 @@
         .rplab-launcher { flex-flow: row wrap; }
         .rplab-launcher > :is(details, .sekai-owned-settings) { flex: 1 0 100%; }
         .sekai-owned-settings { border-top: 1px solid var(--sekai-border); padding-block: 12px; }
+        /* Stage 4: low-frequency maintenance and the story-settings drawer. */
+        .sekai-settings-card { display: grid; gap: 16px; padding: 4px 0; }
+        .sekai-settings-head { display: grid; gap: 5px; }
+        .sekai-settings-kicker { font-size: 11px; letter-spacing: .08em; color: var(--sekai-muted); }
+        .sekai-settings-card .rplab-muted { margin: 0; font-size: 13px; line-height: 1.7; }
+        .sekai-maintenance { display: grid; gap: 18px; align-content: start; max-width: 880px; margin-inline: auto; }
+        .sekai-maint-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+        .sekai-maint-head h2 { margin: 0 0 6px; font-size: 22px; letter-spacing: -.01em; }
+        .sekai-maint-head .rplab-btn { white-space: nowrap; }
+        .sekai-maint-head p { margin: 0; color: var(--sekai-muted); font-size: 13px; line-height: 1.7; }
+        .sekai-maint-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+        .sekai-maint-list li { display: flex; align-items: center; justify-content: space-between; gap: 18px;
+          padding: 14px 16px; border: 1px solid var(--sekai-border); border-radius: 12px; background: var(--sekai-surface); }
+        .sekai-maint-copy { display: grid; gap: 3px; min-width: 0; }
+        .sekai-maint-copy strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+        .sekai-maint-copy span { font-size: 12px; color: var(--sekai-muted); }
+        .sekai-maint-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+        .rplab-overlay .sekai-edit-only { display: block; height: 100%; overflow: auto; padding: clamp(18px, 3vw, 32px); box-sizing: border-box; }
+        .rplab-overlay .sekai-edit-only .sekai-edit-head { max-width: 860px; margin: 0 auto 18px; display: grid; gap: 6px; }
+        .rplab-overlay .sekai-edit-only .sekai-edit-head h2 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+        .rplab-overlay .sekai-edit-only .sekai-edit-head p { margin: 0; color: var(--sekai-muted); font-size: 13px; }
+        .rplab-overlay .sekai-edit-only > .rplab-dirty { max-width: 860px; margin: 0 auto 12px; }
+        .rplab-overlay .sekai-edit-only > .rplab-side { width: 100%; max-width: 860px; margin-inline: auto; border: 0; padding: 0; background: transparent; overflow: visible; gap: 10px; }
+        .rplab-overlay .sekai-edit-only .rplab-side-head { display: none; }
+        .rplab-overlay .sekai-edit-only .sekai-editor-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; gap: 10px 18px; padding: 14px 16px;
+          border: 1px solid var(--sekai-border); border-radius: 12px; background: var(--sekai-surface); }
+        .rplab-overlay .sekai-edit-only .rplab-editor label { opacity: 1; font-size: 13px; }
+        .rplab-overlay .sekai-edit-only .rplab-mode-row { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; margin: 0; }
+        .rplab-overlay .sekai-edit-only .rplab-mode-row > span { white-space: nowrap; color: var(--sekai-muted); }
+        .rplab-overlay .sekai-edit-only .rplab-mode-row select { width: auto; min-width: 128px; max-width: 100%; flex: 1; }
+        .rplab-overlay .sekai-edit-only .sekai-editor-pair .rplab-kv { align-self: center; }
+        .rplab-overlay .sekai-edit-only .rplab-editor { border: 0; padding: 0; background: transparent; }
+        .rplab-overlay .sekai-edit-only .sekai-detail { border: 1px solid var(--sekai-border); border-radius: 10px; background: var(--sekai-surface); }
+        .rplab-overlay .sekai-edit-only .sekai-detail > summary { padding: 11px 14px; }
+        .rplab-overlay .sekai-edit-only .sekai-runtime,
+        .rplab-overlay .sekai-edit-only [data-sekai-group="diag"] { display: none !important; }
         ${brandPalette}
         .sekai-workbench-host { height: 100%; min-width: 0; min-height: 0; }
         .sekai-unified-panel {
@@ -996,6 +1053,30 @@
       return React.useSyncExternalStore(subscribeOverlay, () => overlayOpen, () => false)
     }
 
+    // 开局设定使用宿主 shell.overlay，而不是在输入区里做 fixed 弹层：输入区位于
+    // 可滚动会话容器内，fixed 子元素在宿主做主题/过渡动画时可能被裁切。
+    let setupSheetState = null
+    const setupSheetListeners = new Set()
+    function subscribeSetupSheet(listener) {
+      setupSheetListeners.add(listener)
+      return () => setupSheetListeners.delete(listener)
+    }
+    function openStorySetup(sessionId, tab = 'background', mode = null) {
+      setupSheetState = sessionId ? { sessionId, tab, mode } : null
+      for (const listener of setupSheetListeners) listener()
+    }
+    function closeStorySetup() {
+      setupSheetState = null
+      for (const listener of setupSheetListeners) listener()
+    }
+    function useSetupSheet() {
+      return React.useSyncExternalStore(subscribeSetupSheet, () => setupSheetState, () => null)
+    }
+    function announceStoryChange(sessionId) {
+      notifyStorySidebar()
+      try { window.dispatchEvent(new CustomEvent('sekai-story-change', { detail: { sessionId } })) } catch {}
+    }
+
     // Keep editors mounted while the host switches main panels.
     let panelHost = null
     let panelTarget = null
@@ -1008,8 +1089,12 @@
       for (const listener of panelListeners) listener()
     }
     function showWorkbench(target = {}) {
+      // The legacy workbench is an overlay dialog now. The main panel with key
+      // WORKBENCH_PANEL belongs to the "开启旅程" launcher and auto-creates a
+      // fresh roleplay session, so switching to it would silently start a new
+      // story instead of editing the current one.
       panelTarget = target
-      layoutFace.selectPanel(WORKBENCH_PANEL)
+      setOverlayOpen(true, target)
       notifyPanel()
     }
 
@@ -1160,7 +1245,7 @@
       }
       const deploy = async () => {
         setBusy('rules'); setError('')
-        try { await api('/rules/deploy-default', jsonWrite('POST', { confirm: true })); await refreshRules(); setNotice('公共规则已通过完整性校验并重载。') }
+        try { const upgrade = rules?.upgradeAvailable === true; await api('/rules/deploy-default', jsonWrite('POST', { confirm: true, upgrade, confirmUpgrade: upgrade })); await refreshRules(); setNotice(upgrade ? '旧规则已备份，新版运行规则已通过完整性校验并重载；故事规则基线已更新。' : '公共规则已通过完整性校验并重载。') }
         catch (failure) { setError(failure.message); await refreshRules().catch(() => {}) } finally { setBusy('') }
       }
       const submit = async event => {
@@ -1182,7 +1267,7 @@
       return h('form', { className: 'sekai-journey', hidden: !visible, onSubmit: submit, 'aria-busy': Boolean(busy) },
         h('header', { className: 'sekai-journey-head' }, h('label', null, '故事名称（可选）', h('input', { value: title, maxLength: 120, placeholder: '例如：重逢之后的日常', onChange: event => setTitle(event.target.value) }))),
         rules?.valid && rules.extraFiles?.length > 0 && h('p', { className: 'rplab-muted', role: 'status' }, '规则目录含未纳入公共规则包的额外文件；现有内容未改动：' + rules.extraFiles.join('、')),
-        rules && !rules.valid && h('section', { className: 'sekai-rule-alert', role: 'alert' },
+        rules && rules.upgradeAvailable && h('section', { className: 'sekai-rule-alert', role: 'alert' }, h('strong', null, '检测到旧版官方规则包'), h('p', null, '升级前将完整备份旧规则，并保留全部故事、会话、记忆、事实与分支；旧故事只会更新规则基线，不重置人物关系或已成立事实。'), h('button', { type: 'button', className: 'rplab-btn primary', disabled: busy === 'rules', onClick: deploy }, busy === 'rules' ? '正在备份并升级…' : '确认备份旧规则并升级')), rules && !rules.valid && h('section', { className: 'sekai-rule-alert', role: 'alert' },
           h('strong', null, '开始之前需要完成规则检查'),
           h('p', null, `规则目录：${rules.state}；${rules.issue?.file || ''} ${rules.issue?.problem || ''}`),
           rules.canDeploy ? h('button', { type: 'button', className: 'rplab-btn primary', disabled: busy === 'rules', onClick: deploy }, busy === 'rules' ? '正在校验并部署…' : '确认部署公共规则') : h('p', null, '规则目录已有内容或不可写，未覆盖。请先备份并核对规则。')),
@@ -1211,6 +1296,484 @@
         h('input', { hidden: true, type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, ref: imagePicker, onChange: event => { void addImages(event.target.files); event.target.value = '' } }),
         error && h('p', { className: 'rplab-error', role: 'alert' }, error), notice && h('p', { role: 'status' }, notice),
         h('footer', { className: 'sekai-journey-footer' }, h('p', null, '分区与综合 Prompt 均可单独使用；作者原文和图片说明不会自动提升为事实。'), h('button', { type: 'submit', className: 'rplab-btn primary', disabled: blocked || Boolean(busy) || !rules?.valid }, busy === 'launch' ? '正在准备并发送…' : '开始旅程')))
+    }
+
+    // ── Stage 4：原生新会话中的开局编辑器 ────────────────────────────────────
+    function useCurrentConversationSessionId() {
+      const [sessionId, setSessionId] = useState(null)
+      useEffect(() => {
+        const read = () => {
+          const host = document.querySelector('[data-conversation-content]')
+          const value = host?.getAttribute('data-conversation-session') || ''
+          const current = value && value !== 'undefined' ? value : null
+          setSessionId(before => before === current ? before : current)
+          // 新会话创建时没有会话 id；等宿主写入后再读取一次。
+          if (!current) {
+            const stored = (() => { try { return JSON.parse(localStorage.getItem('dsh.sessions.current') || 'null') } catch { return null } })()
+            const fromStored = stored?.sessionId || stored?.id || null
+            if (fromStored) setSessionId(before => before === fromStored ? before : fromStored)
+          }
+        }
+        read()
+        const host = document.querySelector('[data-conversation-content]')
+        const observer = host ? new MutationObserver(read) : null
+        observer?.observe(host, { attributes: true, attributeFilter: ['data-conversation-session'] })
+        const stop = sessionsFace?.list?.subscribe?.(read)
+        const timer = window.setInterval(read, 400)
+        return () => { observer?.disconnect(); try { stop?.() } catch {} window.clearInterval(timer) }
+      }, [])
+      return sessionId
+    }
+
+    function useSessionSummary(sessionId) {
+      const [summary, setSummary] = useState(null)
+      useEffect(() => {
+        if (!sessionId) { setSummary(null); return }
+        const read = () => {
+          const list = sessionsFace?.list?.getSnapshot?.()
+          setSummary(list?.byId?.[sessionId] ?? null)
+        }
+        read()
+        let stop = null
+        try { stop = sessionsFace?.list?.subscribe?.(read) } catch {}
+        return () => { try { stop?.() } catch {} }
+      }, [sessionId])
+      return summary
+    }
+
+    function autoGrowTextarea(event, max = 340) {
+      const node = event.currentTarget ?? event.target
+      if (!node || node.tagName !== 'TEXTAREA') return
+      node.style.height = 'auto'
+      node.style.height = Math.min(Math.max(node.scrollHeight, 64), max) + 'px'
+    }
+
+    function StudioMark({ size = 22 }) {
+      return h('span', { className: 'sekai-studio-mark', 'aria-hidden': true }, h(BookMark, { size }))
+    }
+
+    const STUDIO_TABS = [
+      { id: 'background', label: '背景历史' },
+      { id: 'opening', label: '开场' },
+      { id: 'place', label: '时间与地点' },
+      { id: 'world', label: '世界补充' },
+      { id: 'sources', label: '人物与资料' },
+    ]
+
+    function JourneyStudio({ sessionId }) {
+      const [tab, setTab] = useState('prompt')
+      const [mode, setMode] = useState('formal')
+      const [title, setTitle] = useState('')
+      const [sections, setSections] = useState({ background: '', opening: '', materialDirectives: '', placeTime: '', specialWorld: '' })
+      const [rawPrompt, setRawPrompt] = useState('')
+      const [viewpoint, setViewpoint] = useState('')
+      const [files, setFiles] = useState([])
+      const [images, setImages] = useState([])
+      const [library, setLibrary] = useState({ roots: [], documents: 0 })
+      const [rootPath, setRootPath] = useState('')
+      const [query, setQuery] = useState('')
+      const [matches, setMatches] = useState([])
+      const [rules, setRules] = useState(null)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [busy, setBusy] = useState('')
+      const [modelCatalog, setModelCatalog] = useState(null)
+      const [modelSelection, setModelSelection] = useState(null)
+      const [teamEnabled, setTeamEnabled] = useState(false)
+      const [entered, setEntered] = useState(false)
+      const filePicker = useRef(null)
+      const imagePicker = useRef(null)
+      const imageSection = useRef('rawPrompt')
+      const requestId = useRef(null)
+      const abortRef = useRef(null)
+      const cards = files.filter(file => file.kind === 'character')
+      const roleLabel = file => file.name.replace(/\.(txt|md|markdown|json)$/iu, '').replace(/_/gu, ' ')
+      const patch = (key, value) => setSections(before => ({ ...before, [key]: value }))
+
+      useEffect(() => {
+        const stop = requestAnimationFrame(() => setEntered(true))
+        void api('/rules/readiness').then(result => setRules(result.readiness)).catch(() => {})
+        void api('/material-library').then(result => setLibrary(result.library)).catch(() => {})
+        return () => { cancelAnimationFrame(stop); abortRef.current?.abort() }
+      }, [])
+
+      useEffect(() => {
+        if (!sessionId || !remoteFace) return
+        let alive = true
+        Promise.resolve(remoteFace.session?.modelCatalog?.()).then(catalog => {
+          if (!alive || !catalog?.groups?.length) return
+          setModelCatalog(catalog)
+          setModelSelection(before => before ?? catalog.default ?? null)
+        }).catch(() => {})
+        const summary = sessionsFace?.list?.getSnapshot?.().byId?.[sessionId]
+        setTeamEnabled(summary?.projectionValues?.agentTeam === true)
+        return () => { alive = false }
+      }, [sessionId])
+
+      useEffect(() => {
+        document.querySelectorAll('.sekai-studio textarea').forEach(node => {
+          node.style.height = 'auto'
+          node.style.height = Math.min(Math.max(node.scrollHeight, 64), 340) + 'px'
+        })
+      }, [tab, sections, rawPrompt, entered])
+
+      const refreshRules = async () => setRules((await api('/rules/readiness')).readiness)
+      const refreshLibrary = async () => setLibrary((await api('/material-library')).library)
+      const readImage = async (file, section) => {
+        if (!/^image\/(png|jpeg|webp|gif)$/iu.test(file.type)) throw new Error('图片仅支持 PNG、JPEG、WebP 或 GIF：' + file.name)
+        if (file.size > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10 MB。')
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file)
+        })
+        return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section, preview: URL.createObjectURL(file) }
+      }
+      const addImages = async (input, section) => {
+        setBusy('images'); setError('')
+        try { const added = await Promise.all(Array.from(input || []).map(file => readImage(file, section))); setImages(before => [...before, ...added]) }
+        catch (failure) { setError(failure.message) } finally { setBusy('') }
+      }
+      const patchImage = (key, value) => setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image))
+      const removeImage = key => setImages(before => {
+        const image = before.find(item => item.key === key); if (image?.preview) URL.revokeObjectURL(image.preview)
+        return before.filter(item => item.key !== key)
+      })
+      const imageControls = section => {
+        const chosen = images.filter(image => image.section === section)
+        return h('div', { className: 'sekai-studio-attachments', onDragOver: event => event.preventDefault(), onDrop: event => { event.preventDefault(); void addImages(event.dataTransfer.files, section) } },
+          h('button', { type: 'button', className: 'sekai-studio-chip', onClick: () => { imageSection.current = section; imagePicker.current?.click() }, disabled: Boolean(busy) },
+            h('span', { className: 'sekai-studio-chip-plus', 'aria-hidden': true }, '+'), busy === 'images' ? '读取图片…' : '添加图片'),
+          chosen.length > 0 && h('span', { className: 'sekai-studio-muted' }, `${chosen.length} 张参考图，可拖拽替换`),
+          chosen.map(image => h('div', { key: image.key, className: 'sekai-studio-thumb' },
+            h('img', { src: image.preview, alt: image.note || image.name }),
+            h('div', { className: 'sekai-studio-thumb-body' },
+              h('input', { value: image.note, placeholder: '图片说明（可选）', onChange: event => patchImage(image.key, { note: event.target.value }) }),
+              h('span', { className: 'sekai-studio-thumb-name' }, image.name)),
+            h('button', { type: 'button', className: 'sekai-studio-icon-btn', title: '移除图片', 'aria-label': '移除图片', onClick: () => removeImage(image.key) }, '×'))))
+      }
+      const textArea = (key, label, hint, placeholder, max = 340) => h('label', { className: 'sekai-studio-field' },
+        h('span', { className: 'sekai-studio-field-label' }, label),
+        h('span', { className: 'sekai-studio-field-hint' }, hint),
+        h('textarea', { value: sections[key], rows: 2, maxLength: 24000, placeholder, onInput: event => autoGrowTextarea(event, max), onChange: event => patch(key, event.target.value) }),
+        imageControls(key))
+
+      const authorize = async () => {
+        setBusy('authorize'); setError('')
+        try {
+          if (!rootPath.trim()) throw new Error('请输入你已明确授权读取的资料目录绝对路径。')
+          await api('/material-library/roots', jsonWrite('POST', { path: rootPath.trim(), confirm: true }))
+          await refreshLibrary(); setNotice('资料目录已保存授权并完成索引。')
+        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+      }
+      const search = async () => {
+        setBusy('search'); setError('')
+        try {
+          setMatches((await api('/material-library/search?q=' + encodeURIComponent(query))).documents)
+          if (!query.trim()) setError('请输入人物、地点、原作或资料名称。')
+        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+      }
+      const adopt = async doc => {
+        setBusy('read'); setError('')
+        try {
+          const result = await api('/material-library/documents/' + encodeURIComponent(doc.id))
+          const file = { name: doc.name, source: doc.relativePath, kind: doc.kind, text: result.text, normalizedText: result.text, sha256: doc.sha256, role: '' }
+          if (file.kind === 'body' || file.kind === 'supplement') {
+            const candidate = files.find(other => other.kind === 'character' && roleStem(other.name) === roleStem(file.name))
+            if (candidate) file.role = candidate.sha256
+          }
+          setFiles(before => before.some(item => item.sha256 === file.sha256) ? before : [...before, file])
+          setMatches([]); setNotice(`已引用「${doc.name}」，它只作为参考资料，不会自动成为事实。`)
+        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+      }
+      const deploy = async () => {
+        setBusy('rules'); setError('')
+        try {
+          const upgrade = rules?.upgradeAvailable === true
+          await api('/rules/deploy-default', jsonWrite('POST', { confirm: true, upgrade, confirmUpgrade: upgrade }))
+          await refreshRules()
+          setNotice(upgrade ? '旧规则已备份，新版运行规则已通过完整性校验并重载。' : '公共规则已通过完整性校验并重载。')
+        } catch (failure) { setError(failure.message); await refreshRules().catch(() => {}) } finally { setBusy('') }
+      }
+      const changeModel = async value => {
+        const selection = JSON.parse(value)
+        setModelSelection(selection)
+        try {
+          const result = await remoteFace?.session?.selectModel?.({ sessionId, ...selection })
+          if (result?.ok === false) setError(result.error?.message || '模型选择未保存。')
+        } catch (failure) { setError(failure.message || '模型选择未保存。') }
+      }
+      const toggleTeam = async () => {
+        const next = !teamEnabled
+        setTeamEnabled(next)
+        try {
+          const result = await remoteFace?.agentTeams?.setEnabled?.(sessionId, next)
+          if (result?.ok === false) { setTeamEnabled(!next); setError(result.error?.message || 'Team 模式未保存。') }
+        } catch (failure) { setTeamEnabled(!next); setError(failure.message || 'Team 模式未保存。') }
+      }
+      const submit = async event => {
+        event.preventDefault(); if (busy) return
+        setBusy('launch'); setError(''); setNotice('')
+        try {
+          if (!rules?.valid) throw new Error('请先完成公共规则部署与完整性检查。')
+          if (!Object.values(sections).some(text => text.trim()) && !rawPrompt.trim() && !images.length) throw new Error('请填写分区内容、综合 Prompt，或添加图片。')
+          requestId.current ??= crypto.randomUUID()
+          const city = sections.placeTime.split(/[\n，,]/u).map(text => text.trim()).find(Boolean) || ''
+          const payload = { requestId: requestId.current, title, mode, prologue: sections.background,
+            opening: { continuation: sections.opening, rawPrompt, sections, files, viewpoint: mode === 'formal' ? viewpoint : '', settings: { ...emptyJourneySettings, city, worldText: sections.specialWorld } },
+            attachments: images.map(image => ({ type: 'image', mediaType: image.mediaType, data: image.data, name: image.name, note: image.note, section: image.section })) }
+          payload.opening.attachments = payload.attachments
+          const result = await api('/journey/start', jsonWrite('POST', { ...payload, sessionId }))
+          abortRef.current?.abort()
+          abortRef.current = new AbortController()
+          await openBoundNativeStory(result.storyId, result.sessionId, abortRef.current.signal, {
+            requestId: result.requestId, text: result.text, attachments: result.attachments, workspaceId: result.workspaceId,
+          })
+          requestId.current = null
+        } catch (failure) { setError(explainError(failure.message || failure)) } finally { setBusy('') }
+      }
+
+      const modelGroups = modelCatalog?.groups ?? []
+      const selectedGroup = modelGroups.find(group => group.id === modelSelection?.provider)
+      const selectedModel = selectedGroup?.models?.find(model => model.id === modelSelection?.model)
+      const efforts = selectedModel?.reasoning?.efforts ?? []
+
+      const panel = tab === 'prompt'
+        ? h('div', { className: 'sekai-studio-panel', key: 'prompt' },
+            h('label', { className: 'sekai-studio-field' },
+              h('span', { className: 'sekai-studio-field-label' }, '综合 Prompt'),
+              h('span', { className: 'sekai-studio-field-hint' }, '可直接粘贴完整开局内容；与下方分区可以只用其一，也可以并用。'),
+              h('textarea', { className: 'sekai-studio-raw', value: rawPrompt, rows: 6, maxLength: 24000, placeholder: '把这一刻的故事写下来——世界、人物、正在发生的相遇……', onInput: event => autoGrowTextarea(event, 440), onChange: event => setRawPrompt(event.target.value) }),
+              imageControls('rawPrompt')))
+        : tab === 'sources'
+          ? h('div', { className: 'sekai-studio-panel', key: 'sources' },
+              h('label', { className: 'sekai-studio-field' },
+                h('span', { className: 'sekai-studio-field-label' }, '外置资料及读取要求'),
+                h('span', { className: 'sekai-studio-field-hint' }, '初始读取与后续按需读取都可以写明；资料只作为参考，不会自动成为剧情事实。'),
+                h('textarea', { value: sections.materialDirectives, rows: 3, maxLength: 24000, placeholder: '例如：读取初始出场人物的角色卡和身体卡，后续出场人物按需读取。', onInput: autoGrowTextarea, onChange: event => patch('materialDirectives', event.target.value) }),
+                imageControls('materialDirectives')),
+              h('div', { className: 'sekai-studio-library' },
+                h('div', { className: 'sekai-studio-library-head' },
+                  h('span', { className: 'sekai-studio-field-label' }, '授权资料库'),
+                  h('span', { className: 'sekai-studio-muted' }, library.roots.length ? `已保存 ${library.roots.filter(root => root.enabled).length} 个目录 · ${library.documents} 份资料` : '尚未授权资料目录')),
+                h('div', { className: 'sekai-studio-inline' },
+                  h('input', { value: rootPath, placeholder: '明确授权的资料目录绝对路径', onChange: event => setRootPath(event.target.value) }),
+                  h('button', { type: 'button', className: 'sekai-studio-chip', onClick: authorize, disabled: busy === 'authorize' }, busy === 'authorize' ? '授权中…' : '授权并索引')),
+                h('div', { className: 'sekai-studio-inline' },
+                  h('input', { value: query, placeholder: '按人物、地点、原作或资料名称查找', onChange: event => setQuery(event.target.value), onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); void search() } } }),
+                  h('button', { type: 'button', className: 'sekai-studio-chip', onClick: search, disabled: busy === 'search' }, busy === 'search' ? '查找中…' : '查找')),
+                matches.length > 0 && h('div', { className: 'sekai-studio-results' }, matches.slice(0, 8).map(doc => h('button', { key: doc.id, type: 'button', className: 'sekai-studio-result', onClick: () => void adopt(doc) },
+                  h('span', null, doc.name), h('span', { className: 'sekai-studio-muted' }, doc.kind)))),
+                files.length > 0 && h('div', { className: 'sekai-studio-files' }, files.map(file => h('div', { key: file.sha256, className: 'sekai-studio-file' },
+                  h('span', { className: 'sekai-studio-file-name' }, file.name),
+                  h('span', { className: 'sekai-studio-muted' }, file.kind === 'character' ? '角色' : file.kind === 'body' ? '身体' : file.kind === 'supplement' ? '补充' : '资料'),
+                  h('button', { type: 'button', className: 'sekai-studio-icon-btn', title: '解除引用', 'aria-label': '解除引用', onClick: () => setFiles(before => before.filter(item => item.sha256 !== file.sha256)) }, '×')))),
+                h('div', { className: 'sekai-studio-inline' },
+                  h('button', { type: 'button', className: 'sekai-studio-chip', onClick: () => filePicker.current?.click() }, '手动添加资料文件'),
+                  mode === 'formal' && cards.length > 0 && h('label', { className: 'sekai-studio-viewpoint' }, '作者角色 / 主视角',
+                    h('select', { value: viewpoint, onChange: event => setViewpoint(event.target.value) }, h('option', { value: '' }, '不明确指定'), cards.map(card => h('option', { key: card.sha256, value: card.sha256 }, roleLabel(card))))))))
+          : h('div', { className: 'sekai-studio-panel', key: tab },
+              tab === 'background' && textArea('background', '背景历史', '已经发生的关系、经历与原作前提。', mode === 'formal' ? '例如：我们曾在战争中分别，如今重新回到高中时期。' : '例如：两位角色在事件结束后再次相遇。'),
+              tab === 'opening' && textArea('opening', '开场', '当前场景、开局事件或作者已经到达的位置。', mode === 'formal' ? '例如：夜里，我住在丽奈家的客房。' : '例如：雨后的音乐教室，丽奈独自整理乐谱。'),
+              tab === 'place' && textArea('placeTime', '城市、时间和原作时间点', '可写地点、日期、年代和原作进度。', '例如：京都，高中二年级的春天，遵循 TV 动画原作到合宿之前。'),
+              tab === 'world' && textArea('specialWorld', '特殊世界补充', '架空世界、社会共识、原作遵循或明确偏离。', '例如：本故事严格遵循 TV 动画原作；转生为作者明确改变的设定。'))
+
+      return h('form', { className: 'sekai-studio' + (entered ? ' is-entered' : ''), onSubmit: submit, 'aria-busy': Boolean(busy) },
+        h('div', { className: 'sekai-studio-inner' },
+          h('header', { className: 'sekai-studio-head' },
+            h('div', { className: 'sekai-studio-brand' },
+              h(StudioMark, { size: 22 }),
+              h('div', null,
+                h('h1', null, '开始旅程'),
+                h('p', null, '把想写下的这一幕交给 SEKAI，它会记住人物、世界与你们的每一次选择。'))),
+            h('div', { className: 'sekai-studio-mode', role: 'group', 'aria-label': '推演模式' },
+              ...[['formal', '正式推演'], ['pure', '纯粹推演']].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': mode === id, className: mode === id ? 'is-active' : '', onClick: () => setMode(id) }, label)),
+              h('span', { className: 'sekai-studio-mode-hint' }, mode === 'formal' ? '你可以作为角色参与' : '第三人称多人物叙事'))),
+          rules && !rules.valid && h('section', { className: 'sekai-studio-alert', role: 'alert' },
+            h('div', null,
+              h('strong', null, '开始之前需要完成公共规则检查'),
+              h('p', null, `规则目录：${rules.state}${rules.issue?.file ? `；${rules.issue.file} ${rules.issue.problem || ''}` : ''}`)),
+            rules.canDeploy && h('button', { type: 'button', className: 'sekai-studio-cta ghost', disabled: busy === 'rules', onClick: deploy }, busy === 'rules' ? '正在校验并部署…' : '确认部署公共规则')),
+          rules?.upgradeAvailable && h('section', { className: 'sekai-studio-alert soft', role: 'status' },
+            h('div', null, h('strong', null, '检测到旧版官方规则包'), h('p', null, '升级前会完整备份旧规则；故事、会话、记忆、事实与分支都会保留，不重置人物关系。')),
+            h('button', { type: 'button', className: 'sekai-studio-cta ghost', disabled: busy === 'rules', onClick: deploy }, busy === 'rules' ? '正在备份…' : '备份并升级')),
+          h('div', { className: 'sekai-studio-card' },
+            h('input', { className: 'sekai-studio-title', value: title, maxLength: 120, placeholder: '为这段故事起个名字（可选）', 'aria-label': '故事名称', onChange: event => setTitle(event.target.value) }),
+            h('div', { className: 'sekai-studio-tabs', role: 'tablist', 'aria-label': '开局内容' },
+              STUDIO_TABS.map(item => h('button', { key: item.id, type: 'button', role: 'tab', 'aria-selected': tab === item.id, className: tab === item.id ? 'is-active' : '', onClick: () => setTab(item.id) }, item.label)),
+              h('span', { className: 'sekai-studio-tabs-spacer' })),
+            h('div', { className: 'sekai-studio-body' }, panel)),
+          h('footer', { className: 'sekai-studio-foot' },
+            h('div', { className: 'sekai-studio-foot-left' },
+              !modelCatalog && h('label', { className: 'sekai-studio-select is-disabled' },
+                h('span', null, '模型'),
+                h('select', { disabled: true }, h('option', null, '请先在宿主配置模型'))),
+              modelCatalog && h('label', { className: 'sekai-studio-select' },
+                h('span', null, '模型'),
+                h('select', { value: modelSelection ? JSON.stringify({ provider: modelSelection.provider, model: modelSelection.model, ...(modelSelection.reasoningEffort ? { reasoningEffort: modelSelection.reasoningEffort } : {}) }) : '', onChange: event => void changeModel(event.target.value) },
+                  modelGroups.flatMap(group => group.models.map(model => {
+                    const value = JSON.stringify({ provider: group.id, model: model.id })
+                    return h('option', { key: `${group.id}/${model.id}`, value }, model.name || model.id)
+                  })))),
+              efforts.length > 0 && h('label', { className: 'sekai-studio-select' },
+                h('span', null, '思考'),
+                h('select', { value: modelSelection?.reasoningEffort ?? selectedModel?.reasoning?.defaultEffort ?? '', onChange: event => void changeModel(JSON.stringify({ provider: modelSelection.provider, model: modelSelection.model, reasoningEffort: event.target.value || undefined })) },
+                  efforts.map(effort => h('option', { key: effort.id, value: effort.id }, effort.name || effort.id)))),
+              h('button', { type: 'button', className: 'sekai-studio-team' + (teamEnabled ? ' is-on' : ''), 'aria-pressed': teamEnabled, title: '开启后，SEKAI 可在本次推演中使用 DSH 的团队协作能力。', onClick: toggleTeam },
+                h('span', { className: 'sekai-studio-team-switch', 'aria-hidden': true }, h('span', { className: 'sekai-studio-team-knob' })),
+                h('span', null, 'Team'), h('span', { className: 'sekai-studio-muted' }, teamEnabled ? '已开启' : '关闭'))),
+            h('div', { className: 'sekai-studio-foot-right' },
+              h('span', { className: 'sekai-studio-muted sekai-studio-foot-note' }, busy === 'launch' ? '正在为故事打开页面…' : '开局后可随时在故事面板继续调整'),
+              h('button', { type: 'submit', className: 'sekai-studio-cta', disabled: Boolean(busy) || !sessionId }, busy === 'launch' ? '正在开启…' : '进入故事', h('span', { className: 'sekai-studio-cta-arrow', 'aria-hidden': true }, '→')))),
+          error && h('p', { className: 'sekai-studio-error', role: 'alert' }, error),
+          notice && h('p', { className: 'sekai-studio-notice', role: 'status' }, notice),
+          h('input', { hidden: true, type: 'file', accept: '.txt,.md,.markdown,.json', multiple: true, ref: filePicker, onChange: async event => {
+            const chosen = Array.from(event.target.files); event.target.value = ''
+            for (const file of chosen) { try { const item = await readJourneyFile(file); setFiles(before => [...before, item]) } catch (failure) { setError(failure.message) } }
+          } }),
+          h('input', { hidden: true, type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, ref: imagePicker, onChange: event => { void addImages(event.target.files, imageSection.current); event.target.value = '' } })),
+        h('style', null, `
+          .sekai-studio { position:relative; flex:1 1 auto; min-height:0; overflow:auto; display:flex; justify-content:center; padding:30px 28px 36px; color:var(--dsw-alias-label-primary,#1f2328); background:var(--dsw-alias-bg-primary,#fff); }
+          .sekai-studio-inner { width:min(920px,100%); margin:0 auto; display:flex; flex-direction:column; gap:16px; opacity:0; transform:translateY(10px); transition:opacity .42s ease,transform .42s ease; }
+          .sekai-studio.is-entered .sekai-studio-inner { opacity:1; transform:none; }
+          .sekai-studio-head { display:flex; align-items:flex-start; justify-content:space-between; gap:24px; padding:2px 4px 2px; }
+          .sekai-studio-brand { display:flex; align-items:flex-start; gap:12px; }
+          .sekai-studio-mark { width:38px; height:38px; border-radius:12px; display:inline-flex; align-items:center; justify-content:center; color:var(--dsw-alias-brand-primary,#5b5bd6); background:color-mix(in srgb,var(--dsw-alias-brand-primary,#5b5bd6) 9%,transparent); flex:none; }
+          .sekai-studio-brand h1 { margin:0; font-size:22px; line-height:1.25; font-weight:650; letter-spacing:.01em; }
+          .sekai-studio-brand p { margin:5px 0 0; font-size:13px; line-height:1.65; color:var(--dsw-alias-label-secondary,#69707a); max-width:520px; }
+          .sekai-studio-mode { display:flex; align-items:center; flex-wrap:wrap; gap:2px; background:var(--dsw-alias-bg-subtle,#f5f6f8); border-radius:10px; padding:3px; flex:none; }
+          .sekai-studio-mode button { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:12.5px; padding:6px 12px; border-radius:8px; cursor:pointer; transition:background .18s ease,color .18s ease,box-shadow .18s ease; }
+          .sekai-studio-mode button.is-active { background:var(--dsw-alias-bg-primary,#fff); color:var(--dsw-alias-label-primary,#1f2328); box-shadow:0 1px 3px rgba(15,23,42,.08); font-weight:600; }
+          .sekai-studio-mode-hint { font-size:11.5px; color:var(--dsw-alias-label-tertiary,#8b929c); padding:0 10px 0 10px; margin-left:3px; border-left:1px solid var(--dsw-alias-border-primary,#e4e7ec); }
+          .sekai-studio-card { border:1px solid var(--dsw-alias-border-primary,#e4e7ec); border-radius:18px; background:var(--dsw-alias-bg-primary,#fff); box-shadow:0 1px 2px rgba(16,24,40,.03),0 10px 32px -20px rgba(16,24,40,.18); overflow:hidden; }
+          .sekai-studio-title { display:block; width:100%; box-sizing:border-box; border:0; outline:0; background:transparent; font:inherit; font-size:16px; font-weight:600; color:var(--dsw-alias-label-primary,#1f2328); padding:18px 20px 8px; }
+          .sekai-studio-title::placeholder { color:var(--dsw-alias-label-tertiary,#8b929c); font-weight:500; }
+          .sekai-studio-tabs { display:flex; gap:2px; align-items:center; padding:0 14px; border-bottom:1px solid var(--dsw-alias-border-subtle,#eef0f3); overflow-x:auto; scrollbar-width:none; }
+          .sekai-studio-tabs::-webkit-scrollbar { display:none; }
+          .sekai-studio-tabs button { border:0; background:transparent; font:inherit; font-size:12.5px; color:var(--dsw-alias-label-secondary,#69707a); padding:10px 10px 11px; cursor:pointer; border-radius:8px 8px 0 0; white-space:nowrap; position:relative; transition:color .16s ease,background .16s ease; }
+          .sekai-studio-tabs button:hover { color:var(--dsw-alias-label-primary,#1f2328); background:var(--dsw-alias-bg-hover,rgba(16,24,40,.035)); }
+          .sekai-studio-tabs button.is-active { color:var(--dsw-alias-label-primary,#1f2328); font-weight:600; }
+          .sekai-studio-tabs button.is-active::after { content:''; position:absolute; left:10px; right:10px; bottom:0; height:2px; border-radius:2px 2px 0 0; background:var(--dsw-alias-brand-primary,#5b5bd6); }
+          .sekai-studio-tabs-spacer { flex:1; }
+          .sekai-studio-body { padding:18px 20px 20px; min-height:152px; }
+          .sekai-studio-panel { animation:sekai-studio-panel-in .22s ease both; }
+          @keyframes sekai-studio-panel-in { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+          .sekai-studio-field { display:flex; flex-direction:column; gap:5px; }
+          .sekai-studio-field + .sekai-studio-field { margin-top:16px; }
+          .sekai-studio-field-label { font-size:12.5px; font-weight:600; color:var(--dsw-alias-label-primary,#1f2328); }
+          .sekai-studio-field-hint { font-size:11.5px; color:var(--dsw-alias-label-tertiary,#8b929c); line-height:1.55; margin-bottom:3px; }
+          .sekai-studio textarea { width:100%; box-sizing:border-box; resize:none; border:0; outline:0; background:transparent; font:inherit; font-size:13.5px; line-height:1.75; color:var(--dsw-alias-label-primary,#1f2328); padding:0 2px; overflow-y:auto; min-height:64px; }
+          .sekai-studio textarea::placeholder { color:var(--dsw-alias-label-tertiary,#9aa1ab); }
+          .sekai-studio-raw { font-size:14px !important; }
+          .sekai-studio-attachments { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding-top:8px; }
+          .sekai-studio-chip { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--dsw-alias-border-primary,#e4e7ec); background:transparent; color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:11.5px; line-height:1; padding:7px 10px; border-radius:999px; cursor:pointer; transition:border-color .16s ease,color .16s ease,background .16s ease; white-space:nowrap; }
+          .sekai-studio-chip:hover:not(:disabled) { border-color:var(--dsw-alias-border-strong,#c9ced6); color:var(--dsw-alias-label-primary,#1f2328); background:var(--dsw-alias-bg-hover,rgba(16,24,40,.03)); }
+          .sekai-studio-chip:disabled { opacity:.55; cursor:default; }
+          .sekai-studio-chip-plus { font-size:14px; line-height:1; margin-top:-1px; }
+          .sekai-studio-muted { font-size:11.5px; color:var(--dsw-alias-label-tertiary,#8b929c); }
+          .sekai-studio-thumb { display:flex; align-items:center; gap:8px; border:1px solid var(--dsw-alias-border-primary,#e4e7ec); border-radius:12px; padding:5px 6px 5px 5px; background:var(--dsw-alias-bg-primary,#fff); max-width:100%; }
+          .sekai-studio-thumb img { width:42px; height:42px; object-fit:cover; border-radius:8px; flex:none; }
+          .sekai-studio-thumb-body { display:flex; flex-direction:column; gap:3px; min-width:0; }
+          .sekai-studio-thumb input { border:0; outline:0; font:inherit; font-size:11.5px; width:150px; max-width:40vw; color:var(--dsw-alias-label-primary,#1f2328); background:transparent; padding:0; }
+          .sekai-studio-thumb-name { font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ab); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:150px; }
+          .sekai-studio-icon-btn { border:0; background:transparent; color:var(--dsw-alias-label-tertiary,#8b929c); font-size:16px; line-height:1; width:22px; height:22px; border-radius:50%; cursor:pointer; flex:none; }
+          .sekai-studio-icon-btn:hover { background:var(--dsw-alias-bg-hover,rgba(16,24,40,.05)); color:var(--dsw-alias-label-primary,#1f2328); }
+          .sekai-studio-library { margin-top:16px; border-top:1px solid var(--dsw-alias-border-subtle,#eef0f3); padding-top:14px; display:flex; flex-direction:column; gap:9px; }
+          .sekai-studio-library-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+          .sekai-studio-inline { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+          .sekai-studio-inline input, .sekai-studio-select select, .sekai-studio-viewpoint select { border:1px solid var(--dsw-alias-border-primary,#e4e7ec); background:var(--dsw-alias-bg-primary,#fff); color:var(--dsw-alias-label-primary,#1f2328); font:inherit; font-size:12px; border-radius:9px; padding:7px 9px; outline:0; min-width:0; }
+          .sekai-studio-inline input { flex:1 1 200px; }
+          .sekai-studio-inline input:focus, .sekai-studio-select select:focus, .sekai-studio-viewpoint select:focus { border-color:var(--dsw-alias-brand-primary,#5b5bd6); box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-brand-primary,#5b5bd6) 12%,transparent); }
+          .sekai-studio-results { display:flex; flex-direction:column; gap:2px; max-height:170px; overflow:auto; }
+          .sekai-studio-result { display:flex; align-items:center; justify-content:space-between; gap:10px; border:0; background:transparent; font:inherit; font-size:12.5px; color:var(--dsw-alias-label-primary,#1f2328); padding:7px 8px; border-radius:8px; cursor:pointer; text-align:left; }
+          .sekai-studio-result:hover { background:var(--dsw-alias-bg-hover,rgba(16,24,40,.04)); }
+          .sekai-studio-files { display:flex; flex-direction:column; gap:6px; }
+          .sekai-studio-file { display:flex; align-items:center; gap:8px; border:1px solid var(--dsw-alias-border-subtle,#eef0f3); border-radius:10px; padding:6px 8px 6px 10px; }
+          .sekai-studio-file-name { font-size:12px; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+          .sekai-studio-viewpoint { display:flex; align-items:center; gap:7px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#69707a); }
+          .sekai-studio-foot { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; padding:0 4px; }
+          .sekai-studio-foot-left, .sekai-studio-foot-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+          .sekai-studio-select { display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--dsw-alias-label-tertiary,#8b929c); }
+          .sekai-studio-select select { padding:6px 7px; font-size:11.5px; max-width:190px; border-radius:8px; background:transparent; border-color:transparent; }
+          .sekai-studio-select select:hover { border-color:var(--dsw-alias-border-primary,#e4e7ec); }
+          .sekai-studio-select.is-disabled { opacity:.65; }
+          .sekai-studio-team { display:inline-flex; align-items:center; gap:5px; border:1px solid transparent; background:transparent; color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:11.5px; padding:6px 8px; border-radius:9px; cursor:pointer; }
+          .sekai-studio-team:hover { background:var(--dsw-alias-bg-hover,rgba(16,24,40,.04)); }
+          .sekai-studio-team.is-on { border-color:var(--dsw-alias-border-primary,#e4e7ec); color:var(--dsw-alias-label-primary,#1f2328); }
+          .sekai-studio-team-switch { position:relative; width:24px; height:14px; border-radius:999px; background:var(--dsw-alias-border-strong,#c9ced6); transition:background-color .18s ease; flex:none; }
+          .sekai-studio-team-knob { position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(15,23,42,.22); transition:transform .18s ease; }
+          .sekai-studio-team.is-on .sekai-studio-team-switch { background:var(--dsw-alias-brand-primary,#5b5bd6); }
+          .sekai-studio-team.is-on .sekai-studio-team-knob { transform:translateX(10px); }
+          .sekai-studio-foot-note { max-width:220px; line-height:1.5; }
+          .sekai-studio-cta { display:inline-flex; align-items:center; gap:8px; border:0; border-radius:999px; background:var(--dsw-alias-brand-primary,#5b5bd6); color:var(--dsw-alias-label-on-brand,#fff); font:inherit; font-size:13px; font-weight:600; padding:10px 17px; cursor:pointer; box-shadow:0 2px 8px -2px color-mix(in srgb,var(--dsw-alias-brand-primary,#5b5bd6) 45%,transparent); transition:transform .16s ease,box-shadow .16s ease,filter .16s ease; }
+          .sekai-studio-cta:hover:not(:disabled) { filter:brightness(1.05); box-shadow:0 4px 12px -3px color-mix(in srgb,var(--dsw-alias-brand-primary,#5b5bd6) 55%,transparent); }
+          .sekai-studio-cta:active:not(:disabled) { transform:translateY(1px); }
+          .sekai-studio-cta:disabled { opacity:.55; cursor:default; box-shadow:none; }
+          .sekai-studio-cta.ghost { background:var(--dsw-alias-bg-primary,#fff); color:var(--dsw-alias-label-primary,#1f2328); border:1px solid var(--dsw-alias-border-primary,#e4e7ec); box-shadow:none; font-size:12px; padding:7px 12px; }
+          .sekai-studio-cta-arrow { font-size:14px; line-height:1; margin-top:-1px; transition:transform .16s ease; }
+          .sekai-studio-cta:hover .sekai-studio-cta-arrow { transform:translateX(2px); }
+          .sekai-studio-alert { display:flex; align-items:center; justify-content:space-between; gap:14px; border:1px solid var(--dsw-alias-border-primary,#e4e7ec); border-radius:14px; padding:12px 14px; background:var(--dsw-alias-bg-subtle,#f8f9fb); }
+          .sekai-studio-alert.soft { border-color:var(--dsw-alias-border-subtle,#eef0f3); }
+          .sekai-studio-alert strong { font-size:12.5px; }
+          .sekai-studio-alert p { margin:3px 0 0; font-size:11.5px; color:var(--dsw-alias-label-secondary,#69707a); line-height:1.55; }
+          .sekai-studio-error { margin:0 4px; padding:10px 12px; border-radius:12px; background:color-mix(in srgb,#d14343 8%,transparent); color:#b42318; font-size:12px; line-height:1.55; }
+          .sekai-studio-notice { margin:0 4px; color:var(--dsw-alias-label-secondary,#69707a); font-size:11.5px; }
+          .sekai-studio-frame { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+          @media (max-width:720px) { .sekai-studio { padding:20px 14px 28px; } .sekai-studio-head { flex-direction:column; gap:12px; } .sekai-studio-tabs { padding:0 8px; } .sekai-studio-body { padding:14px 14px 16px; } .sekai-studio-title { padding:14px 14px 6px; } .sekai-studio-foot { flex-direction:column; align-items:stretch; } .sekai-studio-foot-right { justify-content:space-between; } .sekai-studio-foot-note { display:none; } }
+          @media (prefers-reduced-motion: reduce) { .sekai-studio *, .sekai-studio *::before, .sekai-studio *::after { animation-duration:.001ms !important; transition-duration:.001ms !important; } .sekai-studio-inner { opacity:1; transform:none; } }
+        `))
+    }
+
+    function HeroJourneyFrame({ hero, children }) {
+      const sessionId = useCurrentConversationSessionId()
+      const summary = useSessionSummary(sessionId)
+      const preset = summary?.projectionValues?.agentPreset ?? summary?.agentPreset
+      const [free, setFree] = useState(false)
+      useEffect(() => {
+        setFree(false)
+        if (!hero || !sessionId || preset !== 'roleplay-lab' || summary?.blank !== true) return undefined
+        let alive = true
+        const controller = new AbortController()
+        void api('/bindings', { signal: controller.signal }).then(body => {
+          if (alive && !(body.bindings || []).some(binding => binding.sessionId === sessionId)) setFree(true)
+        }).catch(() => {})
+        return () => { alive = false; controller.abort() }
+      }, [hero, sessionId, preset, summary?.blank])
+      if (!hero || !sessionId || preset !== 'roleplay-lab') return children
+      if (summary?.blank !== true) return children
+      // While the binding check is in flight (or when this blank session is
+      // already bound to an existing story), keep the native conversation
+      // visible. An empty frame here used to blank the whole hero area when a
+      // preset was selected on a session that still carried an old binding.
+      if (!free) return children
+      return h('div', { className: 'sekai-studio-frame' }, h(JourneyStudio, { key: sessionId, sessionId }))
+    }
+
+    function JourneyLauncherPanel() {
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const creating = useRef(false)
+      const start = async () => {
+        if (creating.current) return
+        creating.current = true
+        setBusy(true); setError('')
+        try {
+          const { phase, items } = workspacesFace.list.getSnapshot()
+          const { byId } = sessionsFace.list.getSnapshot()
+          const current = Object.keys(byId).find(id => (byId[id].retainedBy?.mainView ?? 0) > 0)
+          const workspace = items.find(item => item.sessionIds.includes(current)) ?? items[0]
+          if (phase !== 'ready' || !workspace) throw new Error('工作区尚未就绪，请先打开一个工作区。')
+          const sessionId = await sessionsFace.create({ workspaceId: workspace.workspaceId, agentPreset: 'roleplay-lab' })
+          if (typeof sessionId !== 'string' || !sessionId) throw new Error('宿主未返回新会话标识。')
+          uiWorkspaceFace.openSession(sessionId)
+        } catch (failure) { setError(failure.message || '无法创建原生故事会话。') } finally { creating.current = false; setBusy(false) }
+      }
+      useEffect(() => { void start() }, [])
+      return h('div', { className: 'sekai-launcher' },
+        h('div', { className: 'sekai-launcher-inner' },
+          h(StudioMark, { size: 26 }),
+          h('h1', null, busy ? '正在开启新的故事…' : '开启旅程'),
+          h('p', null, error || '新会话正在以 SEKAI Simulator 模式创建。稍等片刻，开局编辑器就会出现在对话中央。'),
+          error && h('button', { type: 'button', className: 'sekai-studio-cta', onClick: () => void start() }, '重试')),
+        h('style', null, `.sekai-launcher { flex:1; display:flex; align-items:center; justify-content:center; padding:40px; } .sekai-launcher-inner { display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; max-width:420px; } .sekai-launcher h1 { margin:4px 0 0; font-size:18px; font-weight:600; } .sekai-launcher p { margin:0 0 8px; font-size:12.5px; line-height:1.7; color:var(--dsw-alias-label-secondary,#69707a); }`))
     }
 
     function InitialCasting({ story, cards, blocked, onSave, onDirty, modeControl, status }) {
@@ -1332,8 +1895,19 @@
     }
 
     // ── 工作台组件 ──────────────────────────────────────────────────────────
+    // Settings/maintenance opens a small, separate surface instead of the old
+    // story manager. Keep the switch outside the hookful Workbench core so the
+    // two surfaces never share a mounted hook order.
     function Workbench(props) {
+      if (props?.target?.maintenance === true || props?.target?.management === true) {
+        return h(React.Fragment, null, h(WorkbenchStyles), h(MaintenancePanel, { confirmAction: props.confirmAction }))
+      }
+      return h(WorkbenchCore, props)
+    }
+
+    function WorkbenchCore(props) {
       const managementOnly = props?.target?.management === true
+      const editOnly = props?.target?.editOnly === true
       const confirmAction = props.confirmAction
       const unified = props.unified === true
       const active = !unified || props.active
@@ -2807,8 +3381,8 @@
       const bodyCardConfigured = bodyCardList.filter(card => card.configured).length
       const bodyCardEnabled = bodyCardList.filter(card => card.enabled).length
       const bodyCardSummary = bodyCardList.length === 0
-        ? '无在场角色'
-        : `${bodyCardEnabled} 张启用 / ${bodyCardConfigured} 张已绑定 / ${bodyCardList.length} 位在场`
+        ? '无核心角色'
+        : `${bodyCardEnabled} 张启用 / ${bodyCardConfigured} 张已绑定 / ${bodyCardList.length} 位核心角色`
 
       const activeSceneLocation = sceneDesigns ? (sceneDesigns.activeLocation || '') : ''
       const activeSceneDesign = sceneDesigns && Array.isArray(sceneDesigns.locations)
@@ -3129,6 +3703,7 @@
           h('div', { className: 'rplab-kv' }, h('span', null, '文件数 / 字符'), h('b', null, ruleInfo ? `${ruleInfo.files.length} / ${ruleInfo.totalChars}` : '—')),
           h('div', { className: 'rplab-kv' }, h('span', null, '预设'), h('b', null, status ? status.presetId : '—')),
           ruleInfo ? h('div', { className: 'rplab-rules' }, ruleInfo.files.map(file => h('div', { key: file.id }, `${file.id} · ${file.chars} 字符 · ${hashPrefix(file.sha256)}`))) : null,
+          status && status.semanticRuntime && h('div', { className: 'rplab-rules' }, h('div', null, `认知辅助：${status.semanticRuntime.defaultStoryEnabled ? '已通过环境显式启用' : '默认关闭'} · ${status.semanticRuntime.mode} · 无内置外部端点`)),
         ),
         (!managementOnly || currentStoryId) && h('details', { className: 'rplab-card sekai-detail', 'data-sekai-group': 'diag' },
           h('summary', null, '最近请求与会话状态'),
@@ -3484,7 +4059,7 @@
         h('div', { className: 'sekai-card-head' }, h('span', null, '视角  /  VIEWPOINT')),
         h('div', { className: 'sekai-value' }, viewpointName),
         h('div', { className: 'sekai-label' }, storyDetail && storyDetail.story
-          ? `${storyCardIds.length} 位在场角色 · 视角不是玩家控制权`
+          ? `${storyCardIds.length} 位核心角色 · 视角不是玩家控制权`
           : '打开故事后显示'),
         h('button', { className: 'rplab-collapse', onClick: () => openDrawer('story') }, '切换视角 ›'),
         h('div', { className: 'sekai-card-hr' }),
@@ -3552,7 +4127,7 @@
                 h(SekaiImage, { src: portraitSrc, className: 'sekai-portrait', alt: '视角角色' })),
               h('div', { style: { padding: '10px 16px 14px', display: 'flex', flexDirection: 'column', gap: 5 } },
                 h('div', { className: 'sekai-person-name' }, viewpointName),
-                h('div', { className: 'sekai-person-role' }, `视角 · ${storyCardIds.length} 位在场角色`),
+                h('div', { className: 'sekai-person-role' }, `视角 · ${storyCardIds.length} 位核心角色`),
               ),
             )
           : null,
@@ -3772,6 +4347,18 @@
                 advancedDrawer))))
       }
 
+      // Story panel's settings action: show only the editing surface, not the
+      // old story rail, archive/restore, branch or prose/composer UI.
+      if (editOnly) {
+        return h('div', { className: 'rplab-root sekai-edit-only' },
+          h(WorkbenchStyles),
+          h('header', { className: 'sekai-edit-head' },
+            h('h2', { tabIndex: -1 }, storyDetail?.story?.title || '故事设定'),
+            h('p', null, '修改后按分区保存；历史正文与原生对话不受影响。')),
+          dirty && h('p', { className: 'rplab-dirty', role: 'status' }, '有未保存修改'),
+          sidebar)
+      }
+
       // Test hook boundary: keep these management callbacks inspectable without rendering UI.
       if (managementOnly) {
         const returnToWorkbench = async () => {
@@ -3884,67 +4471,103 @@
         setOverlayOpen(false)
       }
       const managementOnly = target?.management === true
-      return h('dialog', { ref: modal, className: managementOnly ? 'rplab-overlay sekai-management-overlay' : 'rplab-overlay',
-        'aria-label': managementOnly ? '故事世界' : '旧版推演工作台',
+      const maintenanceOnly = target?.maintenance === true || managementOnly
+      const editOnly = target?.editOnly === true
+      const title = maintenanceOnly ? '故事数据维护' : editOnly ? '编辑故事设定' : '旧版推演工作台'
+      return h('dialog', { ref: modal, className: maintenanceOnly ? 'rplab-overlay sekai-management-overlay sekai-maint-overlay' : editOnly ? 'rplab-overlay sekai-management-overlay' : 'rplab-overlay',
+        'aria-label': title,
         onCancel: event => {
           event.preventDefault()
           if (event.target === modal.current && !pending.current) void requestClose()
         },
         onKeyDown: event => { if (event.target.closest('dialog') === modal.current) trapModalTab(event) } },
         h(WorkbenchStyles),
-        h('div', { className: managementOnly ? 'rplab-overlay-shell rplab-manager-shell' : 'rplab-overlay-shell' },
+        h('div', { className: maintenanceOnly || editOnly ? 'rplab-overlay-shell rplab-manager-shell' : 'rplab-overlay-shell' },
           h('header', { className: 'sekai-modal-head' },
-            h('strong', null, managementOnly ? '故事世界' : '旧版推演工作台'),
+            h('strong', null, title),
             h('button', { className: 'rplab-btn rplab-close', ref: closeButton, onClick: requestClose, disabled: busy }, '关闭')),
           h(Workbench, { onDirtyChange: setDirty, onBusyChange: setBusy, target, confirmAction })),
         request && h(ActionConfirmation, { key: request.title, request, onResult: finishConfirm }))
     }
 
     // ── 设置页启动器（工作台已迁移到全屏 overlay） ─────────────────────────
-    function WorkbenchLauncher(props) {
-      const creating = useRef(false)
-      const [openingStandard, setOpeningStandard] = useState(false)
-      const [standardError, setStandardError] = useState('')
-      const openStandard = async () => {
-        if (creating.current) return
-        creating.current = true
-        setOpeningStandard(true)
-        setStandardError('')
+    // Stage 4: the everyday entry is the native hero editor. Settings keeps a
+    // deliberately small data-maintenance destination for old or orphaned data;
+    // it does not duplicate the story list, archive, restore or branch UI.
+    function MaintenancePanel({ confirmAction }) {
+      const [rows, setRows] = useState(null)
+      const [error, setError] = useState('')
+      const [busyId, setBusyId] = useState(null)
+      const load = useCallback(async () => {
+        setError('')
         try {
-          const { phase, items } = workspacesFace.list.getSnapshot()
-          const { byId } = sessionsFace.list.getSnapshot()
-          const current = Object.keys(byId).find(id => (byId[id].retainedBy?.mainView ?? 0) > 0)
-          const workspace = items.find(item => item.sessionIds.includes(current)) ?? items[0]
-          if (phase !== 'ready' || !workspace) throw new Error('工作区尚未就绪，请先打开工作区。')
-          // Omitting sessionId makes the public host API mint a fresh Session.
-          const sessionId = await sessionsFace.create({ workspaceId: workspace.workspaceId, agentPreset: 'standard' })
-          if (typeof sessionId !== 'string' || !sessionId) throw new Error('宿主未返回新会话标识。')
-          uiWorkspaceFace.openSession(sessionId)
-          props?.close?.()
-        } catch (error) {
-          setStandardError(error instanceof Error ? error.message : String(error))
-        } finally {
-          creating.current = false
-          setOpeningStandard(false)
+          const [active, archived] = await Promise.all([
+            api('/stories'),
+            api('/stories?state=archived').catch(() => ({ stories: [] })),
+          ])
+          const merged = [...(active.stories || []), ...(archived.stories || [])]
+          const seen = new Set()
+          setRows(merged.filter(row => row && row.id && !seen.has(row.id) && seen.add(row.id)))
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure))
+          setRows([])
         }
+      }, [])
+      useEffect(() => { void load() }, [load])
+      const confirm = (title, message, label) => confirmAction
+        ? confirmAction(title, message, label)
+        : Promise.resolve(window.confirm(title + '\n\n' + message))
+      const remove = async story => {
+        if (busyId) return
+        const archived = Boolean(story.archivedAt || story.deletedAt)
+        if (!(await confirm('清理 SEKAI 数据「' + story.title + '」？',
+          (archived ? '' : '将先封存这个故事，然后') +
+          '只清除 SEKAI 自己的故事文件、账本、快照与绑定记录。' +
+          '原生会话及其聊天记录不会被删除，绝对不触碰 Memory、Billion Context、原始角色卡、图片、授权目录或其他故事。' +
+          '此操作不可恢复。', '继续'))) return
+        if (!(await confirm('最后确认', '将清理 SEKAI 数据（原生会话保留）：' + story.title, '清理 SEKAI 数据'))) return
+        setBusyId(story.id)
+        setError('')
+        try {
+          const id = encodeURIComponent(story.id)
+          if (!archived) await api('/stories/' + id + '/archive', jsonWrite('POST', { title: story.title }))
+          await api('/stories/' + id + '/archive/purge', jsonWrite('POST', { title: story.title }))
+          await load()
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure))
+          await load().catch(() => {})
+        } finally { setBusyId(null) }
       }
+      return h('div', { className: 'rplab-manager sekai-maintenance' },
+        h('header', { className: 'sekai-maint-head' },
+          h('div', null, h('h2', { tabIndex: -1 }, '选择要清理的故事'),
+            h('p', null, '日常开局、阅读和故事设定都在原生会话里完成。这里只保留低频的 SEKAI 自身数据清理；不会删除原生会话，也不会触碰外部记忆与你的原始资料。')),
+          h('button', { type: 'button', className: 'rplab-btn', onClick: load, disabled: Boolean(busyId) }, '刷新')),
+        error && h('p', { className: 'rplab-error', role: 'alert' }, error),
+        !rows && h('p', { role: 'status', className: 'rplab-muted' }, '正在读取故事数据…'),
+        rows && rows.length === 0 && h('p', { className: 'rplab-muted' }, '没有需要维护的故事数据。'),
+        rows && rows.length > 0 && h('ul', { className: 'sekai-maint-list' }, rows.map(story => h('li', { key: story.id },
+          h('div', { className: 'sekai-maint-copy' },
+            h('strong', null, story.title),
+            h('span', null, (story.mode === 'pure' ? '纯粹推演' : '正式推演') + ' · ' + (story.archivedAt || story.deletedAt ? '已封存' : '活跃'))),
+          h('div', { className: 'sekai-maint-actions' },
+            h('button', { type: 'button', className: 'rplab-btn sekai-purge', disabled: Boolean(busyId), onClick: () => remove(story) },
+              busyId === story.id ? '正在处理…' : '清理 SEKAI 数据'))))))
+    }
+
+    function WorkbenchLauncher(props) {
       const launch = target => {
         props?.close?.()
         showWorkbench(target)
       }
-      return h('div', { className: 'rplab-launcher' },
+      return h('div', { className: 'rplab-launcher sekai-settings-card' },
         h(WorkbenchStyles),
-        h('section', { className: 'rplab-launcher-card' },
-          h('h2', { className: 'rplab-launcher-title' }, '故事世界'),
-          h('p', { className: 'rplab-muted' }, 'DSH Sekai Simulator v1.0'),
-          h('button', { className: 'rplab-btn primary', onClick: () => launch({ management: true }) }, '打开故事世界')),
-        h('section', { className: 'rplab-launcher-card' },
-          h('h2', { className: 'rplab-launcher-title' }, '普通会话'),
-          h('p', null, '从这里创建独立 standard 会话。DSH 全局「新会话」可能复用尚未首发的故事会话。'),
-          h('button', { className: 'rplab-btn', onClick: openStandard, disabled: openingStandard },
-            openingStandard ? '正在创建普通会话…' : '新建独立标准会话'),
-          standardError && h('p', { role: 'alert' }, standardError)),
-        h('p', { className: 'sekai-owned-settings' }, '叙事模板由「系统提示词注入」管理，界面外观由 Claude Style 管理。'))
+        h('section', { className: 'sekai-settings-head' },
+          h('span', { className: 'sekai-settings-kicker' }, '故事世界'),
+          h('h2', { className: 'rplab-launcher-title' }, '作者数据维护'),
+          h('p', { className: 'rplab-muted' }, '开局、阅读与故事设定都在原生会话里完成。这里只保留低频的数据清理。')),
+        h('div', { className: 'sekai-action-row' },
+          h('button', { className: 'rplab-btn primary', onClick: () => launch({ maintenance: true }) }, '打开数据维护')))
     }
 
     const WORKBENCH_PANEL = 'roleplay-lab.workbench'
@@ -4021,7 +4644,7 @@
       const [root] = useState(() => {
         const node = document.createElement('section')
         node.className = 'sekai-panel sekai-unified-panel'
-        node.setAttribute('aria-label', '开启旅程')
+        node.setAttribute('aria-label', '故事管理')
         return node
       })
       React.useLayoutEffect(() => {
@@ -4041,6 +4664,11 @@
 
     const STORY_TAB = 'roleplay-lab.story'
     const sidebarListeners = new Set()
+    function notifyStorySidebar() {
+      for (const invalidate of sidebarListeners) {
+        try { invalidate() } catch {}
+      }
+    }
     const sidebarUrl = (id, metadataOnly) => `/sessions/${encodeURIComponent(id)}/story-sidebar${metadataOnly ? '?availability=1' : ''}`
 
     function useStorySidebar(sessionId, metadataOnly = false, poll = true, active = true) {
@@ -4101,18 +4729,19 @@
     const sidebarCss = `
       ${controlsCss}
       .sekai-native-story { box-sizing: border-box; width: 100%; max-width: 500px; margin-inline: auto; padding: 16px clamp(12px, 3%, 20px) 20px; min-width: 0; display: grid; gap: 14px; align-content: start; overflow-wrap: anywhere; }
-      .sekai-native-story h2 { font-size: 17px; margin: 0; }
-      .sekai-native-story h3 { font-size: 13px; margin: 0 0 7px; }
-      .sekai-native-story p { font-size: 12px; margin: 5px 0; line-height: 1.5; }
-      .sekai-native-story dl { display: grid; grid-template-columns: 5em minmax(0,1fr); gap: 6px 8px; margin: 0; font-size: 13px; }
-      .sekai-native-story dt, .sekai-native-story .sekai-sidebar-meta { opacity: .72; }
+      .sekai-native-story h2 { font-size: 16px; font-weight:600; margin: 0; letter-spacing:.1px; }
+      .sekai-native-story h3 { font-size: 12.5px; font-weight:600; margin: 0 0 7px; color:var(--dsw-alias-label-secondary,#69707a); }
+      .sekai-native-story p { font-size: 12px; margin: 5px 0; line-height: 1.55; color:var(--dsw-alias-label-secondary,#69707a); }
+      .sekai-native-story dl { display: grid; grid-template-columns: 5em minmax(0,1fr); gap: 6px 8px; margin: 0; font-size: 12.5px; }
+      .sekai-native-story dt, .sekai-native-story .sekai-sidebar-meta { color:var(--dsw-alias-label-tertiary,#8b929c); }
       .sekai-native-story dd { margin: 0; }
-      .sekai-native-story section, .sekai-native-story details { border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent); padding-top: 11px; }
-      .sekai-native-story summary { cursor: pointer; font-size: 13px; }
-      .sekai-native-story button { border: 1px solid color-mix(in srgb, currentColor 27%, transparent); border-radius: 6px; padding: 4px 9px; color: var(--sekai-text); background: var(--sekai-surface); cursor: pointer; }
-      .sekai-native-story header { display: flex; gap: 8px; justify-content: space-between; align-items: start; }
-      .sekai-native-story header button { flex: none; }
-      .sekai-native-story .sekai-sidebar-setting { background: var(--sekai-surface); border: 0; border-radius: 8px; padding: 12px; }
+      .sekai-native-story section, .sekai-native-story details { border-top: 1px solid var(--dsw-alias-border-primary,#e9ecf0); padding-top: 11px; }
+      .sekai-native-story summary { cursor: pointer; font-size: 12.5px; color:var(--dsw-alias-label-secondary,#69707a); }
+      .sekai-native-story button { border: 1px solid var(--dsw-alias-border-primary,#e4e7ec); border-radius: 8px; padding: 5px 10px; color:var(--dsw-alias-label-secondary,#69707a); background: transparent; cursor: pointer; font:inherit; font-size:12px; line-height:1.3; transition:background-color .16s ease, color .16s ease, border-color .16s ease; }
+      .sekai-native-story button:hover { background:var(--dsw-alias-bg-hover,rgba(16,24,40,.04)); color:var(--dsw-alias-label-primary,#1f2328); border-color:var(--dsw-alias-border-strong,#cdd2da); }
+      .sekai-native-story header { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+      .sekai-native-story header button { flex: none; border-color:transparent; }
+      .sekai-native-story .sekai-sidebar-setting { background:var(--dsw-alias-bg-secondary,#f7f8fa); border: 0; border-radius: 10px; padding: 12px; }
       .sekai-native-story .sekai-sidebar-place { display: block; font-size: 15px; }
       .sekai-native-story .sekai-sidebar-actions { display: flex; flex-wrap: wrap; gap: 7px; }
       .sekai-native-story input, .sekai-native-story select { color: inherit; font: inherit; max-width: 100%; }
@@ -4190,7 +4819,7 @@
       const { scene, world, viewpoint } = saved
       const pairs = rows => h('dl', null, rows.map(([label, value]) =>
         h(React.Fragment, { key: label }, h('dt', null, label), h('dd', null, value || '未设定'))))
-      const management = (tabName, focus) => showWorkbench({ storyId: data.storyId, sessionId, tabName, focus })
+      const management = (tabName, focus) => showWorkbench({ storyId: data.storyId, sessionId, tabName, focus, editOnly: true })
       return h('article', { className: 'sekai-native-story', 'data-story-id': data.storyId },
         h('style', null, sidebarCss),
         h('header', null, h('h2', null, saved.title), button('刷新', refresh)),
@@ -4224,15 +4853,83 @@
             h('p', { className: 'sekai-sidebar-meta' }, `已保存版本 · 场景 ${scene.version} · 世界 ${world.version}`),
             observed.timeConditionsActive === false && h('p', null, '该请求未沿用旧时间条件。'))
             : h('p', null, '当前没有可核验的请求证据。')),
-        h('details', null, h('summary', null, '故事管理'),
-          h('p', null, button('打开故事管理', () => management('story'))),
-          h('p', null, button('查看事实、认知与记忆', () => management('memory')))))
+        h('div', { className: 'sekai-sidebar-actions sekai-sidebar-more' },
+          button('编辑故事设定', () => management('story')),
+          button('查看故事记录', () => management('memory'))))
+    }
+
+    /**
+     * 原生会话页的生成后检查提示（语言/元叙述/规则漂移等）。
+     *
+     * 工作台内的 turn/end 监听只在 Workbench 组件挂载时运行；用户在真实会话页推演时
+     * Workbench 往往未挂载，导致 /check 不执行、警告无处显示。此组件挂在会话输入栏 dock，
+     * 订阅当前绑定会话事件，在每轮 completed 后调用只告警不改写正文的 /check，
+     * 并把最近一轮警告显示在输入栏上方；重开会话时也会对最近一轮给出同样提示。
+     */
+    function StoryTurnWarnings({ sessionId, storyId }) {
+      const [warnings, setWarnings] = useState([])
+      const checkedRef = useRef('')
+      useEffect(() => {
+        checkedRef.current = ''
+        setWarnings([])
+        if (!sessionId || !storyId) return undefined
+        let disposed = false
+        const source = sessionsFace?.binding?.(sessionId)?.session?.eventSource
+        const check = async () => {
+          const entries = source?.getSnapshot?.()?.entries
+          if (!Array.isArray(entries) || entries.length === 0) return
+          let end = null
+          let lastText = ''
+          for (const entry of entries) {
+            const event = entry?.event
+            if (!event) continue
+            if (event.type === 'turn/end') end = event
+            if (event.type === 'assistant/message') lastText = eventText(event.data)
+          }
+          if (!end || end.data?.reason?.kind !== 'completed') return
+          const key = `${sessionId}:${end.seq ?? end.data?.turn}`
+          if (checkedRef.current === key) return
+          const endedTurn = end.data?.turn
+          const own = Number.isFinite(Number(endedTurn))
+            ? assistantForTurn(entries, endedTurn)
+            : { text: lastText }
+          const verdict = classifyTurnEnd({ reasonKind: end.data?.reason?.kind, text: own.text })
+          if (!verdict.record) { checkedRef.current = key; return }
+          checkedRef.current = key
+          try {
+            const result = await api(`/stories/${encodeURIComponent(storyId)}/check`, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: own.text }),
+            })
+            if (!disposed) setWarnings(Array.isArray(result.warnings) ? result.warnings : [])
+          } catch {
+            // 检查失败不打扰正文；不把错误伪装成警告。
+          }
+        }
+        void check()
+        let unsubscribe = null
+        try { unsubscribe = source?.subscribe?.(() => { void check() }) } catch {}
+        return () => {
+          disposed = true
+          try { unsubscribe?.() } catch {}
+        }
+      }, [sessionId, storyId])
+      if (!warnings.length) return null
+      return h('div', {
+        className: 'rplab-warnings', role: 'status', 'aria-live': 'polite',
+        style: { flexBasis: '100%', margin: '0 0 6px auto', maxWidth: '800px' },
+      },
+        warnings.map(warning => h('div', { key: warning.code, className: 'rplab-warning' },
+          h('b', null, warning.code), warning.message,
+          warning.evidence ? h('span', { className: 'rplab-muted' }, ` · ${warning.evidence}`) : null)),
+        h('div', null, h('button', { className: 'rplab-btn', type: 'button', onClick: () => setWarnings([]) }, '忽略警告')))
     }
 
     function StoryDock({ sessionId }) {
       const [result] = useStorySidebar(sessionId, true)
       if (!result?.data) return null
       return h(React.Fragment, null,
+        h(StoryTurnWarnings, { sessionId, storyId: result.data.storyId }),
         sidebarRightFace && h('button', { className: 'rplab-btn', type: 'button',
           onClick: () => sidebarRightFace.openTabIn(sessionId, STORY_TAB) }, '故事信息'),
         h('button', { className: 'rplab-btn', type: 'button',
@@ -4241,19 +4938,800 @@
           onClick: () => showWorkbench({ storyId: result.data.storyId, sessionId, tabName: 'diag' }) }, '故事分支'))
     }
 
-    // ── RP 会话输入栏快捷入口 ──────────────────────────────────────────────
-    function RoleplayDock(props) {
-      const sessionId = props?.sessionId ?? props?.session?.sessionId ?? props?.session?.id ?? null
+    function roleplayPresetOf(props, sessionId) {
       const projected = props && typeof props.useProjection === 'function' ? props.useProjection('agentPreset') : undefined
       const listed = props && typeof props.useSessions === 'function' && sessionId
-        ? props.useSessions(state => state.byId && state.byId[sessionId] ? state.byId[sessionId].agentPreset : undefined)
+        ? props.useSessions(state => state.byId && state.byId[sessionId] ? state.byId[sessionId].projectionValues?.agentPreset : undefined)
         : undefined
-      const preset = typeof projected === 'string' ? projected : listed
+      return typeof projected === 'string' ? projected : listed
+    }
+
+    const NATIVE_CHROME_CSS = `
+      .sekai-row-mark { display:inline-flex; align-items:center; gap:3px; flex:none; padding:0 4px; color:var(--dsw-alias-label-tertiary,#8b929c); font-size:10.5px; line-height:1; opacity:.9; }
+      .sekai-row-mark svg { flex:none; }
+      .sekai-header-btn { display:inline-flex; align-items:center; gap:5px; flex:none; height:26px; padding:0 9px 0 8px; border:1px solid var(--dsw-alias-border-l2,#e4e7ec); border-radius:8px; background:var(--dsw-specific-input-major,#fff); color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:11.5px; line-height:1; cursor:pointer; transition:background-color .16s ease, border-color .16s ease, color .16s ease; }
+      .sekai-header-btn:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(16,24,40,.04)); border-color:var(--dsw-alias-border-l3,#c9ced6); color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-header-btn:focus-visible { outline:2px solid var(--dsw-focus-ring-color,#4d6bfe); outline-offset:1px; }
+      @media (prefers-reduced-motion: reduce) { .sekai-header-btn { transition:none; } }
+      /* 未认领原生 Fork：原生输入区内确认入口（不恢复旧工作台/独立故事管理界面）。 */
+      .sekai-fork-claim { flex-basis:100%; margin:0 0 6px auto; max-width:800px; box-sizing:border-box; text-align:left; }
+      .sekai-fork-claim textarea { width:100%; min-height:58px; resize:vertical; box-sizing:border-box; border:1px solid var(--dsw-alias-border-l2,#e4e7ec); border-radius:8px; padding:6px 8px; font:inherit; font-size:12px; line-height:1.5; background:var(--dsw-specific-input-major,#fff); color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-fork-claim textarea:focus-visible { outline:2px solid var(--dsw-focus-ring-color,#4d6bfe); outline-offset:1px; }
+      .sekai-fork-claim label { display:grid; gap:3px; font-size:12px; line-height:1.5; color:var(--dsw-alias-label-secondary,#69707a); }
+      .sekai-fork-claim .sekai-fork-check { display:flex; align-items:flex-start; gap:6px; color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-fork-claim .sekai-fork-actions { display:flex; flex-wrap:wrap; gap:6px; }
+      .sekai-fork-claim .rplab-error { color: var(--dsw-alias-state-error-primary,#c0392b); font-size:12px; margin:0; }
+    `
+
+    const STORY_NATIVE_CSS = `
+      .sekai-hero-brand { display:inline-flex; align-items:center; gap:8px; min-width:0; color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-hero-mark { display:inline-flex; align-items:center; justify-content:center; color:var(--dsw-alias-state-business-primary,#4d6bfe); }
+      .sekai-hero-title { font-size:26px; line-height:1.25; font-weight:500; letter-spacing:-.012em; color:var(--dsw-alias-label-primary,#1f2328); white-space:nowrap; }
+      .sekai-hero-badge { display:inline-flex; align-items:center; height:20px; padding:0 6px; margin-left:2px; border-radius:6px; font-size:11px; line-height:20px; font-weight:600; letter-spacing:.02em; background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#4d6bfe) 11%, transparent); color:var(--dsw-alias-state-business-primary,#4d6bfe); }
+      :has(> div[data-slot="conversation.hero.brand.mark"] [data-sekai-hero-brand]) + span { display:none !important; }
+      [data-conversation-content] :has(> [data-sekai-hero-brand]) + span { display:none !important; }
+      .sekai-dock { width:100% !important; max-width:none !important; min-width:0; align-self:stretch; box-sizing:border-box; }
+      .sekai-story-dock { display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px; width:100%; max-width:var(--dsh-composer-card-max-width,760px); margin:0 auto; padding:0 2px 4px; box-sizing:border-box; container-type:inline-size; container-name:sekai-dock; animation:sekai-dock-in .22s cubic-bezier(.2,.8,.2,1) both; }
+      .sekai-dock-leading { flex:none; display:inline-flex; align-items:center; gap:6px; min-width:0; }
+      .sekai-dock-caption { flex:none; margin:0; padding:0; border:0; background:transparent; font:inherit; font-size:12px; font-weight:500; line-height:26px; letter-spacing:.01em; color:var(--dsw-alias-label-secondary,#69707a); cursor:pointer; user-select:none; transition:color .16s ease; }
+      .sekai-dock-caption:hover { color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-dock-caption:focus-visible { outline:2px solid var(--dsw-focus-ring-color,#4d6bfe); outline-offset:2px; border-radius:4px; }
+      .sekai-dock-mode { flex:none; display:inline-flex; align-items:center; gap:1px; padding:2px; border-radius:999px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#1f2328) 5%, transparent); }
+      .sekai-dock-mode button { height:24px; padding:0 9px; border:0; border-radius:999px; background:transparent; color:var(--dsw-alias-label-tertiary,#8b929c); font:inherit; font-size:11.5px; line-height:24px; cursor:pointer; transition:background-color .16s ease, color .16s ease, box-shadow .16s ease; }
+      .sekai-dock-mode button[aria-pressed="true"] { background:var(--dsw-specific-input-major,#fff); color:var(--dsw-alias-label-primary,#1f2328); box-shadow:0 1px 2px rgba(15,23,42,.08); }
+      .sekai-dock-mode button:focus-visible, .sekai-dock-chip:focus-visible { outline:2px solid var(--dsw-focus-ring-color,#4d6bfe); outline-offset:1px; }
+      .sekai-dock-sections { display:flex; align-items:center; flex:1 1 480px; min-width:0; gap:2px; }
+      .sekai-dock-chip { position:relative; display:inline-flex; align-items:center; justify-content:center; gap:3px; flex:1 1 auto; min-width:0; height:26px; padding:0 5px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:12px; line-height:26px; white-space:nowrap; overflow:hidden; cursor:pointer; transition:background-color .16s ease, color .16s ease; }
+      .sekai-dock-chip-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .sekai-dock-chip:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(16,24,40,.04)); color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-dock-chip[data-filled="true"]::after { content:""; flex:none; width:4px; height:4px; border-radius:50%; background:var(--dsw-alias-state-business-primary,#4d6bfe); }
+      .sekai-dock-start { flex:none; height:26px; margin-left:2px; padding:0 12px; border:0; border-radius:999px; background:var(--dsw-alias-button-primary-fill,#4d6bfe); color:var(--dsw-alias-label-primary-foreground,#fff); font:inherit; font-size:12px; font-weight:500; line-height:26px; white-space:nowrap; cursor:pointer; transition:filter .16s ease, opacity .16s ease, transform .16s ease; }
+      .sekai-dock-start:hover:not(:disabled) { filter:brightness(1.06); }
+      .sekai-dock-start:active:not(:disabled) { transform:translateY(1px); }
+      .sekai-dock-start:disabled { opacity:.55; cursor:default; }
+      .sekai-dock-start:focus-visible { outline:2px solid var(--dsw-focus-ring-color,#4d6bfe); outline-offset:2px; }
+      .sekai-dock-error { flex-basis:100%; text-align:left; font-size:11.5px; color:var(--dsw-alias-state-error-primary,#c0392b); }
+      .sekai-dock-alert { flex-basis:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; text-align:left; font-size:11.5px; line-height:1.5; padding:5px 8px; border-radius:8px; color:var(--dsw-alias-state-warn-primary,#b7791f); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#b7791f) 8%, transparent); }
+      .sekai-dock-alert .sekai-dock-chip { flex:none; height:24px; line-height:24px; padding:0 10px; border-radius:999px; background:var(--dsw-specific-input-major,#fff); color:var(--dsw-alias-label-primary,#1f2328); box-shadow:0 1px 2px rgba(15,23,42,.08); }
+      @container sekai-dock (max-width: 400px) {
+        .sekai-dock-sections { flex:1 1 100%; display:grid; grid-template-columns:repeat(auto-fit,minmax(80px,1fr)); gap:2px 4px; }
+        .sekai-dock-chip { flex:none; padding:0 4px; }
+      }
+      @container sekai-dock (max-width: 220px) {
+        .sekai-dock-leading { flex-wrap:wrap; gap:2px 6px; }
+      }
+      @container sekai-dock (max-width: 160px) {
+        .sekai-dock-sections { grid-template-columns:minmax(0,1fr); }
+      }
+      .sekai-sheet-backdrop { position:fixed; inset:0; z-index:2147483000; display:flex; align-items:center; justify-content:center; padding:24px; background:var(--dsw-alias-bg-mask-1,rgba(15,23,42,.18)); backdrop-filter:blur(3px); animation:sekai-fade .16s ease both; }
+      .sekai-sheet { display:flex; flex-direction:column; width:min(720px,100%); max-height:min(86vh,780px); overflow:hidden; border-radius:16px; border:1px solid var(--dsw-alias-border-l2,#e8eaef); background:var(--dsw-specific-input-major,#fff); box-shadow:var(--dsw-elevation-prominent,0 24px 60px rgba(15,23,42,.18)); color:var(--dsw-alias-label-primary,#1f2328); animation:sekai-sheet-in .2s cubic-bezier(.2,.8,.2,1) both; }
+      .sekai-sheet * { box-sizing:border-box; }
+      .sekai-sheet-header { display:flex; align-items:flex-start; gap:12px; padding:20px 24px 12px; }
+      .sekai-sheet-heading { display:flex; align-items:center; gap:10px; flex:1; min-width:0; }
+      .sekai-sheet-heading .sekai-studio-mark { color:var(--dsw-alias-state-business-primary,#4d6bfe); }
+      .sekai-sheet-heading h2 { margin:0; font-size:17px; line-height:1.35; font-weight:600; letter-spacing:-.008em; }
+      .sekai-sheet-heading p { margin:2px 0 0; font-size:11.5px; line-height:1.5; color:var(--dsw-alias-label-tertiary,#8b929c); }
+      .sekai-sheet-close { flex:none; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; margin-left:4px; border:0; border-radius:8px; background:transparent; color:var(--dsw-alias-label-tertiary,#8b929c); cursor:pointer; font:inherit; font-size:18px; line-height:1; transition:background-color .16s ease, color .16s ease; }
+      .sekai-sheet-close:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(16,24,40,.04)); color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-close:focus-visible, .sekai-sheet button:focus-visible, .sekai-sheet input:focus-visible, .sekai-sheet textarea:focus-visible, .sekai-sheet select:focus-visible { outline:2px solid var(--dsw-focus-ring-color,#4d6bfe); outline-offset:1px; }
+      .sekai-sheet-mode { display:inline-flex; flex:none; gap:2px; padding:2px; border-radius:9px; background:color-mix(in srgb, var(--dsw-alias-label-primary,#1f2328) 5%, transparent); }
+      .sekai-sheet-mode button { height:26px; padding:0 11px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-tertiary,#8b929c); font:inherit; font-size:12px; cursor:pointer; transition:background-color .16s ease, color .16s ease, box-shadow .16s ease; }
+      .sekai-sheet-mode button[aria-pressed="true"] { background:var(--dsw-specific-input-major,#fff); color:var(--dsw-alias-label-primary,#1f2328); box-shadow:0 1px 2px rgba(15,23,42,.08); }
+      .sekai-sheet-tabs { display:flex; gap:2px; padding:0 20px; overflow-x:auto; border-bottom:1px solid var(--dsw-alias-border-l2,#eceef2); scrollbar-width:none; }
+      .sekai-sheet-tabs::-webkit-scrollbar { display:none; }
+      .sekai-sheet-tabs button { position:relative; flex:none; height:34px; padding:0 9px; border:0; background:transparent; color:var(--dsw-alias-label-tertiary,#8b929c); font:inherit; font-size:12.5px; cursor:pointer; transition:color .16s ease; }
+      .sekai-sheet-tabs button:hover { color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-tabs button[aria-selected="true"] { color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-tabs button[aria-selected="true"]::after { content:""; position:absolute; left:9px; right:9px; bottom:-1px; height:2px; border-radius:2px; background:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-body { flex:1; min-height:0; overflow-y:auto; padding:18px 24px 14px; }
+      .sekai-sheet-panel { display:flex; flex-direction:column; gap:14px; animation:sekai-panel-in .18s ease both; }
+      .sekai-sheet-field { display:flex; flex-direction:column; gap:5px; }
+      .sekai-sheet-label { display:flex; align-items:baseline; gap:8px; font-size:12.5px; line-height:1.4; font-weight:500; color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-hint { font-size:11.5px; line-height:1.5; color:var(--dsw-alias-label-tertiary,#8b929c); }
+      .sekai-sheet textarea, .sekai-sheet input[type="text"], .sekai-sheet input:not([type]), .sekai-sheet select { width:100%; border:1px solid var(--dsw-alias-border-l2,#e4e7ec); border-radius:10px; background:var(--dsw-specific-input-major,#fff); color:var(--dsw-alias-label-primary,#1f2328); font:inherit; font-size:13px; line-height:1.55; transition:border-color .16s ease, box-shadow .16s ease; }
+      .sekai-sheet textarea { min-height:64px; padding:9px 11px; resize:none; overflow-y:auto; }
+      .sekai-sheet input[type="text"], .sekai-sheet input:not([type]), .sekai-sheet select { height:34px; padding:0 10px; }
+      .sekai-sheet textarea::placeholder, .sekai-sheet input::placeholder { color:var(--dsw-alias-label-caption,#a0a6b0); }
+      .sekai-sheet textarea:focus, .sekai-sheet input:focus, .sekai-sheet select:focus { border-color:var(--dsw-alias-state-business-primary,#4d6bfe); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary,#4d6bfe) 14%, transparent); outline:none; }
+      .sekai-sheet-attachments { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+      .sekai-sheet-drop-zone { display:flex; flex-direction:column; gap:8px; margin:-5px; padding:5px; border:1px dashed transparent; border-radius:12px; transition:border-color .16s ease, background-color .16s ease; }
+      .sekai-sheet-drop-zone[data-image-drag="true"] { border-color:var(--dsw-alias-state-business-primary,#4d6bfe); background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#4d6bfe) 5%, transparent); }
+      .sekai-sheet-drop-hint { font-size:11.5px; line-height:1.4; color:var(--dsw-alias-state-business-primary,#4d6bfe); }
+      .sekai-sheet-thumb { display:flex; align-items:center; gap:8px; padding:5px; border:1px solid var(--dsw-alias-border-l2,#eceef2); border-radius:10px; background:var(--dsw-alias-bg-layer-2,#f8f9fb); max-width:100%; }
+      .sekai-sheet-thumb img { width:44px; height:44px; object-fit:cover; border-radius:7px; flex:none; }
+      .sekai-sheet-thumb-body { display:flex; flex-direction:column; gap:2px; min-width:110px; }
+      .sekai-sheet-thumb-body input { height:26px !important; border:0 !important; padding:0 2px !important; background:transparent !important; font-size:11.5px !important; }
+      .sekai-sheet-thumb-name { font-size:10.5px; color:var(--dsw-alias-label-tertiary,#8b929c); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:150px; }
+      .sekai-sheet-chip { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 10px; border:1px solid var(--dsw-alias-border-l2,#e4e7ec); border-radius:8px; background:transparent; color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:12px; cursor:pointer; transition:background-color .16s ease, border-color .16s ease, color .16s ease; }
+      .sekai-sheet-chip:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover,rgba(16,24,40,.04)); border-color:var(--dsw-alias-border-l3,#d5d9e0); color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-chip:disabled { opacity:.55; cursor:default; }
+      .sekai-sheet-inline { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+      .sekai-sheet-inline > input { flex:1; min-width:150px; }
+      .sekai-sheet-files { display:flex; flex-direction:column; gap:6px; }
+      .sekai-sheet-file { display:flex; align-items:center; gap:8px; padding:6px 9px; border:1px solid var(--dsw-alias-border-l2,#eceef2); border-radius:9px; background:transparent; font-size:12px; }
+      .sekai-sheet-file-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .sekai-sheet-icon-btn { flex:none; display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-tertiary,#8b929c); font:inherit; font-size:15px; line-height:1; cursor:pointer; }
+      .sekai-sheet-icon-btn:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(16,24,40,.04)); color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-results { display:flex; flex-direction:column; gap:2px; max-height:150px; overflow-y:auto; border:1px solid var(--dsw-alias-border-l2,#eceef2); border-radius:9px; padding:4px; }
+      .sekai-sheet-result { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:6px 8px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-primary,#1f2328); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+      .sekai-sheet-result:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(16,24,40,.04)); }
+      .sekai-sheet-muted { font-size:11px; color:var(--dsw-alias-label-tertiary,#8b929c); }
+      .sekai-sheet-viewpoint { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dsw-alias-label-secondary,#69707a); }
+      .sekai-sheet-viewpoint select { width:auto; min-width:150px; }
+      .sekai-sheet-alert { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 11px; border-radius:10px; background:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#b7791f) 9%, transparent); color:var(--dsw-alias-label-secondary,#69707a); font-size:12px; line-height:1.5; }
+      .sekai-sheet-note { font-size:12px; line-height:1.5; }
+      .sekai-sheet-note.is-error { color:var(--dsw-alias-state-error-primary,#c0392b); }
+      .sekai-sheet-note.is-ok { color:var(--dsw-alias-state-success-primary,#2f855a); }
+      .sekai-sheet-foot { display:flex; align-items:center; gap:10px; padding:12px 24px 16px; border-top:1px solid var(--dsw-alias-border-l2,#eceef2); }
+      .sekai-sheet-body.is-readonly .sekai-sheet-field, .sekai-sheet-body.is-readonly .sekai-sheet-inline, .sekai-sheet-body.is-readonly .sekai-sheet-results { pointer-events:none; }
+      .sekai-sheet-body.is-readonly .sekai-sheet-field { opacity:.86; }
+      .sekai-sheet-title-input.is-readonly { display:none; }
+      .sekai-sheet-title-input { flex:1; min-width:120px; max-width:320px; }
+      .sekai-sheet-title-input input { height:34px; }
+      .sekai-sheet-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
+      .sekai-sheet-ghost { height:32px; padding:0 12px; border:1px solid var(--dsw-alias-border-l2,#e4e7ec); border-radius:8px; background:transparent; color:var(--dsw-alias-label-secondary,#69707a); font:inherit; font-size:12.5px; cursor:pointer; }
+      .sekai-sheet-ghost:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(16,24,40,.04)); color:var(--dsw-alias-label-primary,#1f2328); }
+      .sekai-sheet-primary { height:32px; padding:0 14px; border:0; border-radius:8px; background:var(--dsw-alias-button-primary-fill,#4d6bfe); color:var(--dsw-alias-label-primary-foreground,#fff); font:inherit; font-size:12.5px; font-weight:500; cursor:pointer; transition:filter .16s ease, opacity .16s ease, transform .16s ease; }
+      .sekai-sheet-primary:hover:not(:disabled) { filter:brightness(1.04); }
+      .sekai-sheet-primary:active:not(:disabled) { transform:translateY(1px); }
+      .sekai-sheet-primary:disabled { opacity:.45; cursor:default; }
+      @keyframes sekai-dock-in { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+      @keyframes sekai-fade { from { opacity:0; } to { opacity:1; } }
+      @keyframes sekai-sheet-in { from { opacity:0; transform:translateY(8px) scale(.992); } to { opacity:1; transform:none; } }
+      @keyframes sekai-panel-in { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } }
+      @media (max-width:640px) { .sekai-sheet-backdrop { padding:10px; } .sekai-sheet { max-height:92vh; border-radius:13px; } .sekai-sheet-header { padding:16px 16px 10px; } .sekai-sheet-tabs { padding:0 12px; } .sekai-sheet-body { padding:14px 16px 10px; } .sekai-sheet-foot { flex-wrap:wrap; padding:10px 16px 12px; } .sekai-sheet-title-input { flex-basis:100%; max-width:none; } .sekai-sheet-actions { margin-left:auto; } }
+      @media (prefers-reduced-motion: reduce) { .sekai-hero-brand, .sekai-story-dock, .sekai-dock-mode button, .sekai-dock-chip, .sekai-sheet, .sekai-sheet-backdrop, .sekai-sheet-panel, .sekai-sheet-close, .sekai-sheet-chip, .sekai-sheet-primary, .sekai-dock-start, .sekai-sheet-tabs button, .sekai-sheet-drop-zone { animation:none !important; transition:none !important; } }
+    `
+    function ensureStoryStyle() {
+      if (typeof document === 'undefined' || document.getElementById('sekai-stage4-style')) return
+      const style = document.createElement('style')
+      style.id = 'sekai-stage4-style'
+      style.textContent = STORY_NATIVE_CSS + NATIVE_CHROME_CSS
+      document.head.appendChild(style)
+    }
+
+    function storyDraftPayload(draft, patch = {}) {
+      const opening = draft?.opening
+      const sections = opening?.sections ?? {}
+      const files = Array.isArray(opening?.files) ? opening.files.map(file => ({
+        name: file.name, source: file.source, kind: file.kind, text: file.text ?? file.normalizedText ?? '', role: file.role ?? null,
+      })) : []
+      const attachments = Array.isArray(opening?.attachments) ? opening.attachments.map(image => ({
+        mediaType: image.mediaType, data: image.data, name: image.name, note: image.note ?? '', section: image.section ?? 'rawPrompt',
+      })) : []
+      return {
+        sessionId: draft?.sessionId,
+        mode: patch.mode ?? draft?.mode ?? 'formal',
+        title: patch.title ?? draft?.title ?? '',
+        prologue: patch.prologue ?? draft?.prologue ?? '',
+        opening: {
+          rawPrompt: opening?.rawPrompt ?? '',
+          sections: { ...sections },
+          files,
+          attachments,
+          viewpoint: opening?.viewpoint ?? '',
+          settings: opening?.settings ?? {},
+          continuation: opening?.continuation ?? sections.opening ?? '',
+        },
+      }
+    }
+
+    function storyDraftFilled(draft, tab) {
+      const opening = draft?.opening
+      if (!opening) return false
+      const sections = opening.sections ?? {}
+      if (tab === 'background') return Boolean((draft.prologue ?? sections.background ?? '').trim())
+      if (tab === 'opening') return Boolean((sections.opening ?? opening.continuation ?? '').trim())
+      if (tab === 'place') return Boolean((sections.placeTime ?? '').trim() || (opening.settings?.city ?? '').trim() || (opening.settings?.timeText ?? '').trim())
+      if (tab === 'world') return Boolean((sections.specialWorld ?? '').trim() || (opening.settings?.worldText ?? '').trim())
+      if (tab === 'sources') return Boolean(sections.materialDirectives?.trim()) || (opening.files?.length ?? 0) > 0 || (opening.attachments?.length ?? 0) > 0 || Boolean(opening.viewpoint)
+      return false
+    }
+
+    function SekaiHeroBrand(props) {
+      const sessionId = useCurrentConversationSessionId()
+      const summary = useSessionSummary(sessionId)
+      const preset = summary?.projectionValues?.agentPreset ?? summary?.agentPreset
+      if (preset !== 'roleplay-lab') return props?.fallback ?? null
+      return h('span', { className: 'sekai-hero-brand', 'data-sekai-hero-brand': '' },
+        h('span', { className: 'sekai-hero-mark' }, h(BookMark, { size: 28 })),
+        h('span', { className: 'sekai-hero-title' }, '开始新故事'),
+        h('span', { className: 'sekai-hero-badge' }, 'SEKAI'))
+    }
+
+    function StorySetupDock({ sessionId }) {
+      const summary = useSessionSummary(sessionId)
+      const preset = summary?.projectionValues?.agentPreset ?? summary?.agentPreset
+      const [draft, setDraft] = useState(null)
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      const [pickedMode, setPickedMode] = useState(null)
+      const [modeBusy, setModeBusy] = useState(false)
+      const [startBusy, setStartBusy] = useState(false)
+      const [rules, setRules] = useState(null)
+      const [rulesFailed, setRulesFailed] = useState(false)
+      const [rulesBusy, setRulesBusy] = useState(false)
+      const startAbort = useRef(null)
+      const dockRef = useRef(null)
+      const refreshRules = async () => {
+        try {
+          const data = await api('/rules/readiness')
+          const next = data?.readiness ?? null
+          setRules(next); setRulesFailed(!next)
+          return next
+        } catch {
+          setRules(null); setRulesFailed(true)
+          return null
+        }
+      }
+      const deployRules = async () => {
+        if (rulesBusy) return
+        setRulesBusy(true); setError('')
+        try {
+          const upgrade = rules?.upgradeAvailable === true
+          await api('/rules/deploy-default', jsonWrite('POST', { confirm: true, upgrade, confirmUpgrade: upgrade }))
+          await refreshRules()
+          announceStoryChange(sessionId)
+        } catch (failure) {
+          setError(explainError(failure.message || '公共规则部署失败。'))
+          await refreshRules()
+        } finally { setRulesBusy(false) }
+      }
+      const startStory = async () => {
+        if (startBusy) return
+        setStartBusy(true); setError('')
+        startAbort.current?.abort()
+        const controller = new AbortController()
+        startAbort.current = controller
+        const pendingImages = (draft?.opening?.attachments?.length ?? 0) > 0
+        if (rules?.valid !== true) {
+          setStartBusy(false)
+          setError('公共规则尚未部署或未通过完整性校验，请先完成公共规则部署。')
+          return
+        }
+        updateSetupComposerBlock(sessionId, false)
+        try {
+          const launch = await api('/journey/launch', jsonWrite('POST', { sessionId }))
+          await openBoundNativeStory(launch.storyId, launch.sessionId || sessionId, controller.signal, {
+            ...launch, workspaceId: launch.workspaceId,
+          })
+          setDraft(before => before ? { ...before, started: true } : before)
+          window.dispatchEvent(new CustomEvent('sekai-story-change', { detail: { sessionId } }))
+        } catch (failure) {
+          if (!controller.signal.aborted) {
+            setError(failure.message || '无法开始推演。')
+            if (pendingImages) updateSetupComposerBlock(sessionId, true, pendingAttachmentBlockReason)
+            else if (!draft?.storyId && rules?.valid !== true) updateSetupComposerBlock(sessionId, true, rulesMissingBlockReason)
+          }
+        } finally {
+          if (startAbort.current === controller) startAbort.current = null
+          setStartBusy(false)
+        }
+      }
+      const chooseMode = async id => {
+        if (modeBusy || id === (pickedMode ?? draft?.mode)) return
+        setPickedMode(id); setError(''); setModeBusy(true)
+        try {
+          const result = await api('/journey/mode', jsonWrite('POST', { sessionId, mode: id }))
+          setDraft(before => before ? { ...before, mode: result?.mode ?? id } : before)
+        } catch (failure) {
+          setPickedMode(null); setError(failure.message || '无法保存推演模式。')
+        } finally { setModeBusy(false) }
+      }
+      // Some themes move the native composer with flex `order`; keep the story dock
+      // immediately before that composer without relying on theme class names.
+      useEffect(() => {
+        const dock = dockRef.current
+        if (!dock || typeof window === 'undefined') return undefined
+        const item = dock.closest('.rplab-dock') ?? dock.parentElement
+        const slot = item?.parentElement
+        const stack = slot?.parentElement
+        if (!item || !stack || slot?.getAttribute('data-slot') !== 'conversation.input.dock') return undefined
+        const align = () => {
+          if (item.style.order) item.style.removeProperty('order')
+          const composer = stack.querySelector(':scope > [data-slot="conversation.composer.bar"]')
+          if (!composer) return
+          const base = Number.parseInt(window.getComputedStyle(item).order, 10) || 0
+          const composerOrder = Number.parseInt(window.getComputedStyle(composer).order, 10) || 0
+          if (composerOrder > base) item.style.order = String(composerOrder)
+        }
+        align()
+        let frame = requestAnimationFrame(align)
+        window.addEventListener('resize', align)
+        return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', align) }
+      }, [draft?.storyId, draft?.started, preset, summary?.blank])
+      useEffect(() => {
+        if (!sessionId) return undefined
+        let alive = true
+        const controller = new AbortController()
+        const load = async () => {
+          try {
+            const [data, readiness] = await Promise.all([
+              api('/journey/session?sessionId=' + encodeURIComponent(sessionId), { signal: controller.signal }),
+              api('/rules/readiness', { signal: controller.signal }).then(value => ({ ok: true, value })).catch(() => ({ ok: false })),
+            ])
+            if (!alive) return
+            const nextRules = readiness.ok ? (readiness.value?.readiness ?? null) : null
+            setDraft(data); setPickedMode(null); setError('')
+            setRules(nextRules); setRulesFailed(!nextRules)
+            updateSetupComposerBlock(sessionId, false)
+          } catch (failure) {
+            if (!alive || controller.signal.aborted) return
+            setError(failure.message)
+            updateSetupComposerBlock(sessionId, false)
+          }
+        }
+        const onStory = event => { if (!event?.detail?.sessionId || event.detail.sessionId === sessionId) void load() }
+        if (preset !== 'roleplay-lab') updateSetupComposerBlock(sessionId, false)
+        void load()
+        window.addEventListener('sekai-story-change', onStory)
+        return () => { alive = false; controller.abort(); window.removeEventListener('sekai-story-change', onStory); updateSetupComposerBlock(sessionId, false); startAbort.current?.abort() }
+      }, [sessionId, summary?.blank, preset])
+
+      // 已保存图片只能由「开始推演」随结构化设定发送；绑定了草稿但尚未开始时，
+      // 阻止直接发送原生消息，避免作者以为图片已随消息附带。未绑定草稿的新会话
+      // 在公共规则未部署或无法确认时同样阻止发送，并在 dock 中给出部署入口。
+      useEffect(() => {
+        if (!sessionId || preset !== 'roleplay-lab') return
+        if (!draft || draft.started) { updateSetupComposerBlock(sessionId, false); return }
+        if (draft.storyId === null || draft.storyId === undefined) {
+          if (rules?.valid === true) updateSetupComposerBlock(sessionId, false)
+          else if (rulesFailed || rules === null) updateSetupComposerBlock(sessionId, true, rulesUnknownBlockReason)
+          else updateSetupComposerBlock(sessionId, true, rulesMissingBlockReason)
+          return
+        }
+        if ((draft.opening?.attachments?.length ?? 0) > 0) {
+          updateSetupComposerBlock(sessionId, true, pendingAttachmentBlockReason)
+        } else {
+          updateSetupComposerBlock(sessionId, false)
+        }
+      }, [sessionId, preset, draft?.storyId, draft?.started, draft?.opening?.attachments?.length, rules, rulesFailed])
+
+      if (!draft || draft.started) return null
       if (preset !== 'roleplay-lab') return null
-      return h('div', { className: 'rplab-dock' },
-        h(WorkbenchStyles),
-        h(StoryDock, { key: sessionId, sessionId }),
-        h(OfficialForkPanel, { sessionId, disabled: false, onError: () => {}, onNotice: () => {} }))
+      // 规则未部署/无法确认时，即使会话因历史失败已不是空白也保留 dock，让作者
+      // 重新部署或查看原因；普通空白会话始终保持原有“故事设定”入口。
+      if (!draft.storyId && summary?.blank !== true && rules?.valid === true) return null
+      const mode = pickedMode ?? draft.mode
+      const rulesAlert = rulesFailed || rules === null
+        ? '暂时无法确认公共规则部署状态，请确认规则安装后重试。'
+        : rules.valid
+          ? (rules.upgradeAvailable ? '检测到旧版官方规则包，可备份并升级；故事、会话、记忆与分支都会保留。' : '')
+          : '开始之前需要完成公共规则部署与完整性检查。'
+      const rulesAction = rulesFailed || rules === null
+        ? h('button', { type: 'button', className: 'sekai-dock-chip', disabled: rulesBusy, onClick: () => void refreshRules() }, '重试')
+        : rules.canDeploy && (!rules.valid || rules.upgradeAvailable)
+          ? h('button', { type: 'button', className: 'sekai-dock-chip sekai-dock-rules-action', disabled: rulesBusy, onClick: () => void deployRules() },
+            rulesBusy ? (rules.upgradeAvailable ? '正在备份…' : '正在校验并部署…') : (rules.upgradeAvailable ? '备份并升级' : '确认部署公共规则'))
+          : null
+      const canStart = rules?.valid === true && Boolean(draft.storyId) && (Boolean((draft.opening?.rawPrompt ?? '').trim()) || STUDIO_TABS.some(item => storyDraftFilled(draft, item.id)))
+      return h('div', { ref: dockRef, className: 'sekai-story-dock', role: 'group', 'aria-label': '故事设定' },
+        h('div', { className: 'sekai-dock-leading' },
+          h('button', { type: 'button', className: 'sekai-dock-caption', title: '打开故事设定', onClick: () => openStorySetup(sessionId, 'background', mode) }, h(BookMark, { size: 13 }), '故事设定'),
+          h('div', { className: 'sekai-dock-mode', role: 'group', 'aria-label': '推演模式' },
+            ...[['formal', '正式', '作者可以作为角色参与'], ['pure', '纯粹', '固定第三人称多人物叙事']].map(([id, label, hint]) =>
+              h('button', {
+                key: id, type: 'button', title: hint, 'aria-pressed': mode === id, disabled: Boolean(busy) || modeBusy,
+                onClick: () => void chooseMode(id),
+              }, label)))),
+        h('div', { className: 'sekai-dock-sections', role: 'group', 'aria-label': '开局分区' },
+          ...STUDIO_TABS.map(item => h('button', {
+            key: item.id, type: 'button', className: 'sekai-dock-chip',
+            'data-filled': storyDraftFilled(draft, item.id) ? 'true' : 'false',
+            onClick: () => openStorySetup(sessionId, item.id, mode),
+          }, h('span', { className: 'sekai-dock-chip-label' }, item.label)))),
+        canStart && h('button', {
+          type: 'button', className: 'sekai-dock-start', disabled: Boolean(busy) || modeBusy || startBusy,
+          title: '按已保存的结构化开局开始推演',
+          onClick: () => void startStory(),
+        }, startBusy ? '正在开始…' : '开始推演'),
+        rulesAlert && h('div', { className: 'sekai-dock-alert', role: rules && rules.valid ? 'status' : 'alert' },
+          h('span', null, rulesAlert), rulesAction),
+        error && h('span', { className: 'sekai-dock-error', role: 'alert' }, error))
+    }
+
+    function StorySetupOverlay() {
+      const sheet = useSetupSheet()
+      if (!sheet) return null
+      return h(StorySetupSheet, { key: sheet.sessionId + ':' + sheet.tab + ':' + (sheet.mode ?? ''), sessionId: sheet.sessionId, initialTab: sheet.tab, preferredMode: sheet.mode ?? null })
+    }
+
+    function StorySetupSheet({ sessionId, initialTab = 'background', preferredMode = null }) {
+      const validTab = STUDIO_TABS.some(item => item.id === initialTab) ? initialTab : 'background'
+      const [tab, setTab] = useState(validTab)
+      const [mode, setMode] = useState('formal')
+      const [sections, setSections] = useState({ background: '', opening: '', materialDirectives: '', placeTime: '', specialWorld: '' })
+      const [legacyPrompt, setLegacyPrompt] = useState('')
+      const [viewpoint, setViewpoint] = useState('')
+      const [files, setFiles] = useState([])
+      const [images, setImages] = useState([])
+      const [dragSection, setDragSection] = useState(null)
+      const [rules, setRules] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [saving, setSaving] = useState(false)
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [dirty, setDirty] = useState(false)
+      const [editable, setEditable] = useState(true)
+      const [started, setStarted] = useState(false)
+      const sheetRef = useRef(null)
+      const patch = (key, value) => { if (!editable) return; setSections(before => ({ ...before, [key]: value })); setDirty(true) }
+      const mark = () => { if (editable) setDirty(true) }
+
+      useEffect(() => {
+        let alive = true
+        const controller = new AbortController()
+        Promise.all([
+          api('/journey/session?sessionId=' + encodeURIComponent(sessionId), { signal: controller.signal }),
+          api('/rules/readiness', { signal: controller.signal }).catch(() => null),
+        ]).then(([draft, readiness]) => {
+          if (!alive) return
+          const opening = draft.opening ?? {}
+          setRules(readiness?.readiness ?? null)
+          setEditable(draft.editable !== false)
+          setStarted(draft.started === true)
+          setMode(preferredMode === 'pure' || preferredMode === 'formal' ? preferredMode : (draft.mode === 'pure' ? 'pure' : 'formal'))
+          setViewpoint(opening.viewpoint ?? '')
+          setLegacyPrompt(opening.rawPrompt ?? '')
+          setSections({
+            background: draft.prologue ?? opening.sections?.background ?? '',
+            opening: opening.sections?.opening ?? opening.continuation ?? '',
+            materialDirectives: opening.sections?.materialDirectives ?? '',
+            placeTime: opening.sections?.placeTime ?? '',
+            specialWorld: opening.sections?.specialWorld ?? '',
+          })
+          setFiles((opening.files ?? []).map(file => ({ ...file, text: file.text ?? file.normalizedText ?? '' })))
+          setImages((opening.attachments ?? []).map(image => ({
+            ...image,
+            key: image.key ?? image.sha256 ?? crypto.randomUUID(),
+            preview: image.preview ?? `data:${image.mediaType};base64,${image.data}`,
+          })))
+          setDirty(false)
+          setLoading(false)
+        }).catch(failure => {
+          if (!alive || controller.signal.aborted) return
+          setError(failure.message)
+          setLoading(false)
+        })
+        return () => { alive = false; controller.abort() }
+      }, [sessionId])
+
+      useEffect(() => {
+        const node = sheetRef.current
+        if (!node) return
+        node.querySelectorAll('textarea').forEach(area => {
+          area.style.height = 'auto'
+          area.style.height = Math.min(Math.max(area.scrollHeight, 64), 300) + 'px'
+        })
+      }, [tab, sections, loading])
+
+      const close = () => {
+        if (saving) return
+        if (dirty && !window.confirm('放弃尚未保存的故事设定？')) return
+        closeStorySetup()
+      }
+
+      useEffect(() => {
+        const onKey = event => {
+          if (event.key === 'Escape') { event.preventDefault(); close() }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [dirty, saving])
+
+      const refreshRules = async () => {
+        const data = await api('/rules/readiness')
+        const next = data?.readiness ?? null
+        setRules(next)
+        announceStoryChange(sessionId)
+        return next
+      }
+      const readImage = async (file, section) => {
+        if (!/^image\/(png|jpeg|webp|gif)$/iu.test(file.type)) throw new Error('图片仅支持 PNG、JPEG、WebP 或 GIF：' + file.name)
+        if (file.size > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10 MB。')
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file)
+        })
+        return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section, preview: URL.createObjectURL(file) }
+      }
+      const addImages = async (input, section) => {
+        setBusy('images'); setError('')
+        try {
+          const added = await Promise.all(Array.from(input || []).map(file => readImage(file, section)))
+          setImages(before => [...before, ...added]); mark()
+        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+      }
+      const patchImage = (key, value) => { setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image)); mark() }
+      const removeImage = key => {
+        setImages(before => {
+          const image = before.find(item => item.key === key)
+          if (image?.preview && String(image.preview).startsWith('blob:')) URL.revokeObjectURL(image.preview)
+          return before.filter(item => item.key !== key)
+        })
+        mark()
+      }
+      const imageDropProps = section => ({
+        className: 'sekai-sheet-drop-zone',
+        'data-image-drag': dragSection === section ? 'true' : undefined,
+        onDragEnter: event => {
+          if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return
+          event.preventDefault()
+          setDragSection(section)
+        },
+        onDragOver: event => {
+          if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return
+          event.preventDefault()
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+          setDragSection(current => current === section ? current : section)
+        },
+        onDragLeave: event => {
+          if (event.currentTarget.contains(event.relatedTarget)) return
+          setDragSection(current => current === section ? null : current)
+        },
+        onDrop: event => {
+          event.preventDefault()
+          setDragSection(current => current === section ? null : current)
+          if (event.dataTransfer?.files?.length) void addImages(event.dataTransfer.files, section)
+        },
+      })
+      const imageControls = section => {
+        const chosen = images.filter(image => image.section === section)
+        if (!chosen.length) return null
+        return h('div', { className: 'sekai-sheet-attachments' },
+          chosen.map(image => h('div', { key: image.key, className: 'sekai-sheet-thumb' },
+            h('img', { src: image.preview, alt: image.note || image.name, draggable: false }),
+            h('div', { className: 'sekai-sheet-thumb-body' },
+              h('input', { type: 'text', value: image.note ?? '', placeholder: '图片说明（可选）', onChange: event => patchImage(image.key, { note: event.target.value }) }),
+              h('span', { className: 'sekai-sheet-thumb-name' }, image.name)),
+            h('button', { type: 'button', className: 'sekai-sheet-icon-btn', title: '移除图片', 'aria-label': '移除图片', onClick: () => removeImage(image.key) }, '×'))))
+      }
+      const textArea = (key, label, hint, placeholder, max = 300) => h('label', { className: 'sekai-sheet-field' },
+        h('span', { className: 'sekai-sheet-label' }, label),
+        h('span', { className: 'sekai-sheet-hint' }, hint),
+        h('div', imageDropProps(key),
+          h('textarea', { value: sections[key], rows: 2, maxLength: 24000, placeholder, onInput: event => autoGrowTextarea(event, max), onChange: event => patch(key, event.target.value) }),
+          dragSection === key && h('span', { className: 'sekai-sheet-drop-hint', role: 'status' }, '松开鼠标，将图片添加到此分区。'),
+          imageControls(key)))
+
+      const deploy = async () => {
+        setBusy('rules'); setError(''); setNotice('')
+        try {
+          const upgrade = rules?.upgradeAvailable === true
+          await api('/rules/deploy-default', jsonWrite('POST', { confirm: true, upgrade, confirmUpgrade: upgrade }))
+          const next = await refreshRules()
+          setNotice(next?.valid ? '公共规则已通过完整性校验并重载。' : '公共规则仍未处于可开始状态，请查看提示后重试。')
+        } catch (failure) { setError(explainError(failure.message || failure)); await refreshRules().catch(() => {}) } finally { setBusy('') }
+      }
+      const save = async () => {
+        if (saving || loading) return
+        if (!editable) { setError('故事已经开始，开局设定仅可查看。'); return }
+        if (!rules?.valid) { setError('开始之前需要完成公共规则部署与完整性检查。'); return }
+        const hasContent = Object.values(sections).some(text => text.trim()) || legacyPrompt.trim() || files.length > 0 || images.length > 0
+        if (!hasContent) {
+          setError('这个开局还是空的。填写至少一项内容后再保存；也可以直接关闭，使用普通会话。')
+          return
+        }
+        setSaving(true); setError(''); setNotice('')
+        try {
+          const attachments = images.map(image => ({ type: 'image', mediaType: image.mediaType, data: image.data, name: image.name, note: image.note ?? '', section: image.section }))
+          const payload = {
+            sessionId, mode, prologue: sections.background,
+            opening: {
+              continuation: sections.opening, rawPrompt: legacyPrompt, sections: { ...sections },
+              files: files.map(file => ({ name: file.name, source: file.source, kind: file.kind, text: file.text ?? file.normalizedText ?? '', role: file.role ?? null })),
+              viewpoint: mode === 'formal' ? viewpoint : '',
+              // 世界/时间背景由分区原文承载；交给服务端规范生成，避免旧字段重复或漏掉位置。
+              settings: { ...emptyJourneySettings },
+              attachments,
+            },
+          }
+          const result = await api('/journey/session', jsonWrite('POST', payload))
+          announceStoryChange(sessionId)
+          closeStorySetup()
+        } catch (failure) { setError(explainError(failure.message || failure)) } finally { setSaving(false) }
+      }
+
+      const panel = h('div', { className: 'sekai-sheet-panel', key: tab },
+        tab === 'background' && textArea('background', '背景历史', '已经发生的关系、经历与原作前提。', '描述故事开始前已经发生的事件、经历与人物关系。'),
+        tab === 'opening' && textArea('opening', '开场', '当前场景、开局事件或作者已经到达的位置。', '描述故事开始时的场景、事件或人物行动。'),
+        tab === 'place' && textArea('placeTime', '时间与地点', '可写地点、日期、年代和原作进度。', '描述故事发生的时间、地点及原作进度。'),
+        tab === 'world' && textArea('specialWorld', '世界补充', '架空世界、社会共识、原作遵循或明确偏离。', '描述特殊世界观、规则或与原作不同的设定。'),
+        tab === 'sources' && textArea('materialDirectives', '人物、资料与读取要求', '资料只作为参考，不会自动成为剧情事实；可直接写明工作区内文件路径，读取受宿主权限与资料授权边界约束。', '描述需要参考的人物、资料及读取要求。'))
+
+      return h('div', { className: 'sekai-sheet-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) close() } },
+        h('section', { ref: sheetRef, className: 'sekai-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': '故事设定' },
+          h('header', { className: 'sekai-sheet-header' },
+            h('div', { className: 'sekai-sheet-heading' },
+              h(StudioMark, { size: 20 }),
+              h('div', null,
+                h('h2', null, '故事设定'),
+                h('p', null, '只写你需要的那一部分。未填写的预期由 SEKAI 在推演中自然展开。'))),
+            h('button', { type: 'button', className: 'sekai-sheet-close', 'aria-label': '关闭故事设定', onClick: close }, '×')),
+          h('div', { className: 'sekai-sheet-tabs', role: 'tablist', 'aria-label': '开局内容' },
+            STUDIO_TABS.map(item => h('button', { key: item.id, type: 'button', role: 'tab', 'aria-selected': tab === item.id, onClick: () => setTab(item.id) }, item.label))),
+          h('div', { className: 'sekai-sheet-body' + (editable ? '' : ' is-readonly') },
+            loading && h('p', { className: 'sekai-sheet-muted' }, '正在读取故事设定…'),
+            !loading && !editable && h('div', { className: 'sekai-sheet-alert', role: 'status' },
+              h('span', null, started ? '故事已经开始，开局设定仅可查看。' : '当前只能查看这个故事的开局设定。')),
+            !loading && rules && !rules.valid && h('div', { className: 'sekai-sheet-alert', role: 'alert' },
+              h('span', null, '开始之前需要完成公共规则部署与完整性检查。'),
+              rules.canDeploy && h('button', { type: 'button', className: 'sekai-sheet-chip', disabled: busy === 'rules', onClick: deploy }, busy === 'rules' ? '正在校验并部署…' : '确认部署公共规则')),
+            !loading && rules?.upgradeAvailable && h('div', { className: 'sekai-sheet-alert', role: 'status' },
+              h('span', null, '检测到旧版官方规则包。升级前会备份旧规则，故事、会话、记忆、事实与分支都会保留。'),
+              h('button', { type: 'button', className: 'sekai-sheet-chip', disabled: busy === 'rules', onClick: deploy }, busy === 'rules' ? '正在备份…' : '备份并升级')),
+            !loading && editable && !started && images.length > 0 && h('p', { className: 'sekai-sheet-hint', role: 'status' },
+              '已添加的图片由「开始推演」随故事设定发送；直接发送原生消息不会附带它们。'),
+            !loading && !rules && h('div', { className: 'sekai-sheet-alert', role: 'alert' },
+              h('span', null, '暂时无法确认公共规则部署状态。请确认规则安装后重试。'),
+              h('button', {
+                type: 'button', className: 'sekai-sheet-chip', disabled: busy === 'rules',
+                onClick: () => { setBusy('rules'); setError(''); setNotice(''); refreshRules().catch(failure => setError(explainError(failure.message || failure))).finally(() => setBusy('')) },
+              }, busy === 'rules' ? '正在确认…' : '重试')),
+            !loading && panel,
+            error && h('p', { className: 'sekai-sheet-note is-error', role: 'alert' }, error),
+            notice && h('p', { className: 'sekai-sheet-note is-ok', role: 'status' }, notice)),
+          h('footer', { className: 'sekai-sheet-foot' },
+            h('div', { className: 'sekai-sheet-actions' },
+              h('button', { type: 'button', className: 'sekai-sheet-ghost', onClick: close, disabled: saving }, editable ? '取消' : '关闭'),
+              editable && h('button', { type: 'button', className: 'sekai-sheet-primary', onClick: save, disabled: saving || loading || !dirty }, saving ? '保存中…' : '完成')),
+          )))
+    }
+
+    function BoundStoryRowMark({ sessionId }) {
+      const [result] = useStorySidebar(sessionId, true, true, true)
+      if (!result?.data) return null
+      return h('span', { className: 'sekai-row-mark', title: 'SEKAI 故事会话' }, h(BookMark, { size: 13 }), h('span', null, '故事'))
+    }
+
+    function SessionRowMark(props) {
+      const sessionId = props?.sessionId ?? null
+      const preset = roleplayPresetOf(props, sessionId)
+      if (preset !== 'roleplay-lab' || !sessionId) return null
+      return h(BoundStoryRowMark, { key: sessionId, sessionId })
+    }
+
+    function StoryHeaderButtonBody({ sessionId }) {
+      const [result] = useStorySidebar(sessionId, true, true, true)
+      if (!result?.data) return null
+      return h('button', {
+        type: 'button', className: 'sekai-header-btn', title: '打开故事面板',
+        onClick: () => { try { sidebarRightFace?.openTabIn?.(sessionId, STORY_TAB) } catch {} },
+      }, h(BookMark, { size: 15 }), h('span', null, '故事'))
+    }
+
+    function StoryHeaderButton(props) {
+      const sessionId = props?.sessionId ?? props?.session?.sessionId ?? props?.session?.id ?? null
+      const preset = roleplayPresetOf(props, sessionId)
+      if (preset !== 'roleplay-lab' || !sessionId) return null
+      return h(StoryHeaderButtonBody, { key: sessionId, sessionId })
+    }
+
+    // ── 未认领原生 Fork：直接在原生会话输入区确认与认领（不恢复旧工作台） ──────
+    // DSH 官方 Fork 会复制父会话前缀；SEKAI 只有在切点证据完整或作者明确确认
+    // State/Scene 后才恢复分支。认领前发送会被拒绝（见 session-send-boundary.js
+    // 与 agent.js pre-step），本组件只负责在原生会话内给出入口与明确原因。
+    const FORK_DISCOVER_REASON = {
+      'already-bound': '当前会话已绑定 SEKAI 故事，不需要再次认领。',
+      'not-seeded': '当前会话不是从官方消息分支创建的子会话（没有可继承的历史），不能按官方分支认领。',
+      'missing-history': '宿主没有提供可核验的继承历史长度，无法确认切点。',
+      'marker-missing': '缺少官方分支继承标记（session/end-seed），历史证据不足。',
+      'ambiguous-parent': '有多个父会话的历史前缀与该会话一致，无法自动确定父故事。',
+      'prefix-mismatch': '继承历史与任何已绑定的父故事都不一致：可能不是官方分支，或父故事尚未绑定/已归档。',
+    }
+    function ForkClaimBanner({ sessionId }) {
+      const [phase, setPhase] = useState('checking') // checking | hidden | candidate | confirm | blocked | done
+      const [candidate, setCandidate] = useState(null)
+      const [missing, setMissing] = useState([])
+      const [reason, setReason] = useState('')
+      const [notice, setNotice] = useState('')
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [stateText, setStateText] = useState('')
+      const [sceneText, setSceneText] = useState('')
+      const [confirmed, setConfirmed] = useState(false)
+      const [tick, setTick] = useState(0)
+      useEffect(() => {
+        if (!sessionId) return undefined
+        let alive = true
+        setError('')
+        ;(async () => {
+          try {
+            const result = await api('/native-fork/discover?childSessionId=' + encodeURIComponent(sessionId))
+            if (!alive) return
+            if (result?.candidates?.length === 1) {
+              setCandidate(result.candidates[0]); setMissing([]); setReason(''); setPhase('candidate')
+            } else if (result?.candidates?.length > 1) {
+              setCandidate(null); setReason('ambiguous-parent'); setPhase('blocked')
+            } else if (['missing-history', 'marker-missing', 'prefix-mismatch', 'ambiguous-parent'].includes(result?.reason)) {
+              setCandidate(null); setReason(result.reason); setPhase('blocked')
+            } else {
+              setPhase('hidden')
+            }
+          } catch {
+            if (alive) setPhase('hidden')
+          }
+        })()
+        return () => { alive = false }
+      }, [sessionId, tick])
+      const adopt = async confirmMissing => {
+        if (!candidate || busy) return
+        setBusy(true); setError('')
+        try {
+          let payload = candidate
+          if (confirmMissing) {
+            if (!stateText.trim()) throw new Error('请粘贴你已核对的历史 State 原文（不能空白）；未提供则不会恢复分支。')
+            let scene
+            try { scene = JSON.parse(sceneText) } catch { throw new Error('历史 Scene 不是有效 JSON；未恢复分支。') }
+            if (!scene || typeof scene !== 'object' || Array.isArray(scene)) throw new Error('历史 Scene 必须是 JSON 对象（含时间、地点、光、声和在场名单）；未恢复分支。')
+            if (!confirmed) throw new Error('请先勾选确认：以上 State 与 Scene 来自真实历史切点。')
+            payload = { ...candidate, confirmMissing: true, confirmedStateText: true, stateText, sceneConfirmed: true, scene }
+          }
+          const result = await api('/native-fork/adopt-official', jsonWrite('POST', payload))
+          if (result?.status === 'confirmation-required') {
+            const missingNow = Array.isArray(result.missing) ? result.missing : []
+            if (missingNow.includes('open-cut')) throw new Error('切点位于未完成轮次，当前版本不能用完整历史快照恢复；请在父回合结束后再从官方 Fork 创建分支。未恢复、仍不可发送。')
+            setMissing(missingNow)
+            setNotice('缺少历史证据：' + (missingNow.join('、') || '未知') + '。SEKAI 不会用父故事最新 State/Scene 顶替切点；请粘贴你已核对的历史 State 与 Scene 并分别确认。')
+            setPhase('confirm')
+            return
+          }
+          if (result?.status !== 'restored') throw new Error('分支认领未完成，仍不可发送；请查看上方说明后重试。')
+          setPhase('done'); setNotice('官方分支已认领并绑定；现在可以在本会话继续推演。')
+          announceStoryChange(sessionId)
+          window.setTimeout(() => { setTick(value => value + 1) }, 1600)
+        } catch (failure) {
+          setError(explainError(failure.message || failure))
+        } finally { setBusy(false) }
+      }
+      if (phase === 'checking' || phase === 'hidden') return null
+      if (phase === 'blocked') {
+        return h('div', { className: 'rplab-warnings sekai-fork-claim', role: 'alert' },
+          h('div', null, h('b', null, '此会话是尚未认领的 SEKAI 原生分支'),
+            ' ', FORK_DISCOVER_REASON[reason] ?? ('无法核对分支切点（' + reason + '）。'), ' 认领前不能发送消息。'))
+      }
+      if (phase === 'done') {
+        return h('div', { className: 'rplab-warnings sekai-fork-claim', role: 'status' },
+          h('div', null, h('b', null, '官方分支已认领'), ' ', notice))
+      }
+      if (!candidate) return null
+      return h('div', { className: 'rplab-warnings sekai-fork-claim', role: 'alert', 'aria-live': 'polite' },
+        h('div', null, h('b', null, '此会话是尚未认领的原生分支'),
+          ' 它是从另一位作者的会话通过官方 Fork 创建的，SEKAI 尚未核对历史切点；认领前发送会被拒绝。'),
+        h('div', { className: 'rplab-muted' },
+          '候选父故事：' + (candidate.parentStoryId ?? '未知') + '；切点 seq=' + candidate.atSeq + '，继承 ' + candidate.inheritedEventCount + ' 条宿主事件。'),
+        error && h('p', { className: 'rplab-error', role: 'alert' }, error),
+        notice && h('p', { role: 'status' }, notice),
+        phase === 'confirm' && h(React.Fragment, null,
+          h('label', null, '历史 State 原文（切点时的状态；不能空白）',
+            h('textarea', { 'aria-label': '历史 State 原文', value: stateText, placeholder: '粘贴你已核对的历史 State 原文', onChange: event => setStateText(event.target.value) })),
+          h('label', null, '历史 Scene JSON（含时间、地点、光、声和在场名单）',
+            h('textarea', { 'aria-label': '历史 Scene JSON', value: sceneText, placeholder: '{"time":"…","place":"…","light":"…","sound":"…","present":["…"]}', onChange: event => setSceneText(event.target.value) })),
+          h('label', { className: 'sekai-fork-check' },
+            h('input', { type: 'checkbox', checked: confirmed, onChange: event => setConfirmed(event.target.checked) }),
+            h('span', null, '我确认以上 State 与 Scene 来自真实历史切点；恢复后从该切点继续，不使用父故事最新状态。')),
+          h('div', { className: 'sekai-fork-actions' },
+            h('button', { type: 'button', className: 'rplab-btn', disabled: busy, onClick: () => adopt(true) }, busy ? '正在恢复…' : '确认并恢复分支'),
+            h('button', { type: 'button', className: 'rplab-btn', disabled: busy, onClick: () => { setPhase('candidate'); setError(''); setNotice('') } }, '返回'))),
+        phase === 'candidate' && h('div', { className: 'sekai-fork-actions' },
+          h('button', { type: 'button', className: 'rplab-btn', disabled: busy, onClick: () => adopt(false) }, busy ? '正在核验…' : '核对并认领此分支')),
+        phase === 'candidate' && h('div', null, h('button', { type: 'button', className: 'rplab-btn', disabled: busy, onClick: () => setTick(value => value + 1) }, '重新检查')))
+    }
+
+    // ── RP 会话输入栏：只保留开局设定与回合内提示，不再放置重复的故事/分支按钮 ──
+    function RoleplayDock(props) {
+      const sessionId = props?.sessionId ?? props?.session?.sessionId ?? props?.session?.id ?? null
+      const preset = roleplayPresetOf(props, sessionId)
+      if (preset !== 'roleplay-lab' || !sessionId) return null
+      return h(RoleplayDockBody, { key: sessionId, sessionId })
+    }
+
+    function RoleplayDockBody({ sessionId }) {
+      const [result] = useStorySidebar(sessionId, true)
+      return h('div', { className: 'rplab-dock sekai-dock' },
+        h(ForkClaimBanner, { key: sessionId, sessionId }),
+        h(StorySetupDock, { sessionId }),
+        result?.data && h(StoryTurnWarnings, { sessionId, storyId: result.data.storyId }))
     }
 
     // ── 插件入口 ────────────────────────────────────────────────────────────
@@ -4268,21 +5746,20 @@
       sessionsFace = ctx.sessions
       workspacesFace = ctx.workspaces
       uiWorkspaceFace = ctx.uiWorkspace
+      conversationFace = ctx.conversation
       layoutFace = ctx.layout
       sidebarRightFace = ctx.sidebarRight
+      ctx.inject(['remote', 'remote.session', 'remote.agentTeams'], scope => { remoteFace = scope.remote })
+      ensureStoryStyle()
+      ctx.slots.inject('conversation.hero.brand.mark', () => ctx.slots.register(
+        { name: 'conversation.hero.brand.mark', id: 'roleplay-lab.hero-brand' }, SekaiHeroBrand,
+      ))
       if (sidebarRightFace && ctx.sidebarRightTabs) {
         ctx.effect(() => ctx.sidebarRightTabs.register({ id: STORY_TAB, kind: STORY_TAB, title: () => '故事信息' }))
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
           { name: 'sidebar.right.pane.tab', key: STORY_TAB }, StoryPane,
         )))
       }
-      ctx.slots.inject('main', () => ctx.slots.register(
-        { name: 'main', key: WORKBENCH_PANEL }, WorkbenchPanel,
-      ))
-      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
-        { name: 'sidebar.panellist', id: WORKBENCH_PANEL, order: 41, label: '开启旅程' },
-        WorkbenchIcon,
-      ))
       ctx.slots.inject('settings.section', () => ctx.slots.register(
         { name: 'settings.section', id: 'roleplay-lab', order: 41, label: () => '故事世界' },
         WorkbenchLauncher,
@@ -4291,15 +5768,25 @@
         { name: 'shell.overlay', id: 'roleplay-lab.overlay' },
         WorkbenchOverlay,
       ))
+      ctx.slots.inject('shell.overlay', () => ctx.slots.register(
+        { name: 'shell.overlay', id: 'roleplay-lab.setup-overlay' },
+        StorySetupOverlay,
+      ))
       ctx.slots.inject('conversation.input.dock', () => ctx.slots.register(
         { name: 'conversation.input.dock', id: 'roleplay-lab.dock', order: 20 },
         RoleplayDock,
+      ))
+      ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register(
+        { name: 'sidebar.session.row.trailing', id: 'roleplay-lab.row-mark' }, SessionRowMark,
+      ))
+      ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register(
+        { name: 'conversation.session.header.actions', id: 'roleplay-lab.story', order: 30 }, StoryHeaderButton,
       ))
     }
 
     exports.apply = apply
     exports.matchesStoryOperation = matchesStoryOperation
-    exports.inject = ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'layout', 'sidebarRight', 'sidebarRightTabs']
+    exports.inject = ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'conversation', 'layout', 'sidebarRight', 'sidebarRightTabs']
     exports.openBoundNativeStory = openBoundNativeStory
     // M10-4B / M11-1：纯函数单独导出，供定向测试直接验证（宿主只消费 apply/inject）。
     exports.prologueSaveState = prologueSaveState
