@@ -3703,7 +3703,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'rplab-kv' }, h('span', null, '文件数 / 字符'), h('b', null, ruleInfo ? `${ruleInfo.files.length} / ${ruleInfo.totalChars}` : '—')),
           h('div', { className: 'rplab-kv' }, h('span', null, '预设'), h('b', null, status ? status.presetId : '—')),
           ruleInfo ? h('div', { className: 'rplab-rules' }, ruleInfo.files.map(file => h('div', { key: file.id }, `${file.id} · ${file.chars} 字符 · ${hashPrefix(file.sha256)}`))) : null,
-          status && status.semanticRuntime && h('div', { className: 'rplab-rules' }, h('div', null, `认知辅助：${status.semanticRuntime.defaultStoryEnabled ? '已通过环境显式启用' : '默认关闭'} · ${status.semanticRuntime.mode} · 无内置外部端点`)),
+          status && status.semanticRuntime && h('div', { className: 'rplab-rules' }, h('div', null, `认知辅助：${status.semanticRuntime.defaultStoryEnabled ? '默认开启（可逐故事关闭）' : '默认关闭'} · ${status.semanticRuntime.mode} · 无内置外部端点`)),
         ),
         (!managementOnly || currentStoryId) && h('details', { className: 'rplab-card sekai-detail', 'data-sekai-group': 'diag' },
           h('summary', null, '最近请求与会话状态'),
@@ -4800,6 +4800,50 @@ window.__ModuleLoader__.load({
         error && h('p', { role: 'alert' }, error))
     }
 
+    function SemanticAssistSection({ storyId }) {
+      const [view, setView] = useState(null)
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      useEffect(() => {
+        let disposed = false
+        api(`/stories/${encodeURIComponent(storyId)}/semantic`).then(data => {
+          if (!disposed) { setView(data); setError('') }
+        }).catch(err => {
+          if (!disposed) setError(err?.message ?? String(err))
+        })
+        return () => { disposed = true }
+      }, [storyId])
+      const toggle = async () => {
+        if (!view || busy) return
+        setBusy(true)
+        try {
+          const next = !(view.config?.enabled === true)
+          const data = await api(`/stories/${encodeURIComponent(storyId)}/semantic/settings`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ confirm: true, enabled: next }),
+          })
+          setView(previous => ({ ...(previous ?? {}), config: data.config, runtime: data.runtime }))
+          setError('')
+        } catch (err) {
+          setError(err?.message ?? String(err))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const enabled = view?.config?.enabled === true
+      return h('section', { 'aria-label': '自动记忆整理' },
+        h('h3', null, '自动记忆整理'),
+        h('p', { className: 'sekai-sidebar-meta' }, !view
+          ? '正在读取…'
+          : enabled
+            ? '已开启 · 低频整理已落账的对白与认知证据，只生成本地派生知识，不写世界事实、不驱动人物行动；使用宿主已配置模型，可能产生额外调用。'
+            : '已关闭 · 不再自动调用模型做记忆整理。'),
+        h('div', { className: 'sekai-sidebar-actions' },
+          h('button', { type: 'button', disabled: busy || !view, onClick: toggle }, busy ? '正在保存…' : (enabled ? '关闭自动记忆整理' : '开启自动记忆整理'))),
+        error && h('p', { role: 'alert' }, error))
+    }
+
     function StoryPane({ sessionId, useTabInfo }) {
       const { tab } = useTabInfo()
       return tab.visible ? h(StoryPaneBody, { key: sessionId, sessionId, tab }) : null
@@ -4827,6 +4871,7 @@ window.__ModuleLoader__.load({
           h('strong', null, '聊天历史已回退，当前会话已停止推演'),
           h('p', null, 'SEKAI 账本保留原轮次。现有分支无法验证回退切点。'),
           button('查看故事记录', () => management('memory'))),
+        h(SemanticAssistSection, { key: `${data.storyId}:semantic`, storyId: data.storyId }),
         h('section', { className: 'sekai-sidebar-setting', 'aria-label': '已保存的时间与地点' },
           h('h3', null, '时间与地点'),
           h('strong', { className: 'sekai-sidebar-place' }, scene.location || world.place || '地点未设定'),

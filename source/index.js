@@ -150,6 +150,13 @@ const STORY_WRITE_SCOPE = new AsyncLocalStorage()
 const SEED_RULES_DIR = join(PLUGIN_ROOT, 'rules')
 const PRODUCTION_RULES_DIR = join(PLUGIN_ROOT, '..', 'production-rules')
 
+// 低频语义记忆整理属于正式版默认运行的核心机制：宿主已配置模型时无需环境变量
+// 或逐故事开关。允许通过故事设置显式关闭，或用 SEKAI_SEMANTIC_ENABLED=0 全局关闭。
+function semanticDefaultEnabled() {
+  const value = String(process.env.SEKAI_SEMANTIC_ENABLED ?? '').trim().toLowerCase()
+  return !['0', 'false', 'off', 'no'].includes(value)
+}
+
 const DEFAULT_STATE = `# 世界线状态
 
 - 时间：（未设定）
@@ -4277,7 +4284,8 @@ export class RoleplayLabService extends Service {
   /** 低频语义整理的运行入口。这里不决定"有没有重要事件"，只执行已经写明的到期规则。 */
   semanticConfigFor(story) {
     const explicit = { ...(this.semanticSettings ?? {}), ...(story?.semantic ?? {}) }
-    const enabled = explicit.enabled ?? (process.env.SEKAI_SEMANTIC_ENABLED === '1')
+    // 显式故事设置始终优先；缺省跟随正式版默认（开启），环境变量只提供 0/false/off/no 全局关闭。
+    const enabled = explicit.enabled ?? semanticDefaultEnabled()
     const config = semanticConfig({ ...explicit, requestedModel: explicit.model ?? null, reasoningEffort: explicit.reasoningEffort ?? null })
     config.enabled = enabled === true
     return config
@@ -4289,11 +4297,11 @@ export class RoleplayLabService extends Service {
       builtInThirdPartyEndpoint: false,
       externalEndpoint: null,
       apiKeySource: 'host session/provider configuration only',
-      defaultStoryEnabled: process.env.SEKAI_SEMANTIC_ENABLED === '1',
+      defaultStoryEnabled: semanticDefaultEnabled(),
       schedulerInstalled: Boolean(this.autopilot),
       schedulerEnabled: this.autopilot?.config?.enabled === true,
-      explicitEnable: 'per-story POST /stories/:id/semantic/settings { confirm: true, enabled: true, provider?, model? } 或环境变量 SEKAI_SEMANTIC_ENABLED=1',
-      note: '默认关闭；不存在授权配置时不会调用第三方或宿主模型。启用后只使用宿主已配置模型（不内置外部 endpoint）。',
+      explicitEnable: '默认开启；每故事在“故事信息 → 自动记忆整理”中关闭/开启（POST /stories/:id/semantic/settings { confirm: true, enabled }）；环境变量 SEKAI_SEMANTIC_ENABLED=0 可全局关闭',
+      note: '默认开启，使用宿主已配置模型（不内置外部 endpoint）；可在“故事信息 → 自动记忆整理”中逐故事关闭，或设 SEKAI_SEMANTIC_ENABLED=0 全局关闭。显式关闭后不再自动调用模型。',
     }
   }
 
@@ -7204,8 +7212,8 @@ export function installAutopilot(ctx, service, overrides = {}) {
   if (typeof ctx?.on !== 'function') return null
   const config = autopilotConfig({
     enabled: overrides.enabled !== false,
-    // 调度器可安装但不自动调用：每个故事默认 enabled=false（见 semanticConfigFor），
-    // 只有作者显式开启该故事或 SEKAI_SEMANTIC_ENABLED=1 才会到期调用宿主模型。
+    // 调度器按故事启用：每个故事缺省 enabled=true（见 semanticConfigFor），由作者显式关闭，
+    // 或 SEKAI_SEMANTIC_ENABLED=0 全局关闭后，到期也不会调用宿主模型。
     // M1 弹性触发：every=下界(minRounds)，maxRounds=强制上界，batchAgeMs=5–7 轮的批次年龄阈值。
     // 环境变量：SEKAI_SCHEDULER_EVERY / SEKAI_SCHEDULER_MAX_ROUNDS / SEKAI_BATCH_AGE_MS。
     // batchAgeMs=0 会退化为 M0 的"够 every 轮就触发"，供回归与显式配置使用。

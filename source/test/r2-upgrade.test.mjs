@@ -103,7 +103,7 @@ test('R2-U4 人物集合区分核心/离场/视角，Prompt 注明离场核心�
   assert.deepEqual(parts.meta.coreCardIds.sort(), ['a', 'b'])
 })
 
-test('R2-U5 语义辅助默认关闭且只声明宿主模型；显式设置才启用', async t => {
+test('R2-U5 语义辅助默认开启且只声明宿主模型；显式关闭与重新开启均生效', async t => {
   const previous = process.env.SEKAI_SEMANTIC_ENABLED
   delete process.env.SEKAI_SEMANTIC_ENABLED
   t.after(() => { if (previous === undefined) delete process.env.SEKAI_SEMANTIC_ENABLED; else process.env.SEKAI_SEMANTIC_ENABLED = previous })
@@ -115,8 +115,12 @@ test('R2-U5 语义辅助默认关闭且只声明宿主模型；显式设置才�
   assert.equal(runtime.mode, 'host-model')
   assert.equal(runtime.builtInThirdPartyEndpoint, false)
   assert.equal(runtime.externalEndpoint, null)
-  assert.equal(service.semanticConfigFor(story).enabled, false)
+  assert.equal(runtime.defaultStoryEnabled, true)
+  assert.equal(service.semanticConfigFor(story).enabled, true)
   assert.equal(service.status().semanticRuntime.mode, 'host-model')
+  const disabled = service.updateSemanticSettings(story.id, { enabled: false })
+  assert.equal(disabled.config.enabled, false)
+  assert.equal(service.semanticConfigFor(service.storyMeta(story.id)).enabled, false)
   const updated = service.updateSemanticSettings(story.id, { enabled: true, provider: 'host-provider', model: 'host-model' })
   assert.equal(updated.config.enabled, true)
   assert.equal(updated.config.provider, 'host-provider')

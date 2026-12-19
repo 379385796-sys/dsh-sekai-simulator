@@ -595,6 +595,8 @@ export class SemanticAutopilot {
 
   #enqueue(storyId, { kind = 'batch-window', reason = '', window = null, windowOnly = false, policy = null } = {}, evaluation = null) {
     if (this.stopped || !this.config.enabled) return { status: 'disabled' }
+    // 故事级显式关闭优先于所有排队/恢复入口：关闭后不再排入新的自动模型调用。
+    if (!this.storyConfig(storyId).enabled) return { status: 'disabled' }
     const dir = evaluation?.dir ?? this.host.storyDir(storyId)
     const queue = evaluation?.queue ?? this.queueOf(storyId)
     const now = nowMs()
@@ -686,6 +688,8 @@ export class SemanticAutopilot {
     for (const storyId of storyIds) {
       if (this.slots >= this.config.maxConcurrent) return
       if (this.inflight.has(storyId)) continue
+      // 关闭后即使队列里还留有旧任务也不启动；重新开启后由既有恢复入口再评估。
+      if (!this.storyConfig(storyId).enabled) continue
       const dir = this.host.storyDir(storyId)
       const queue = readQueue(dir)
       if (!queue) continue

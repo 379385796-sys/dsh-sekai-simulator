@@ -21,6 +21,7 @@
 - 账本、索引、规则损坏一律 fail-closed；不伪造缺失历史夹具、不以放宽断言换通过率。
 - 不在包内放测试卡/测试规则/夹具/探针/内部报告/凭据/私有路径/旧候选包；`source/cards` 不再存在（测试卡仅 `source/test/fixtures/cards/orin.md`）。
 - 不重新引入 `source/semantic/lifecycle-probe.js` 探针；不恢复 `RELEASE_NOTES_1.0.1.md`、`docs/DEVELOPMENT_HANDOFF.md`、`docs/ARCHITECTURE.md` 这类多份并行文档。
+- 低频语义记忆整理默认开启（`explicit.enabled ?? semanticDefaultEnabled()`，`SEKAI_SEMANTIC_ENABLED=0|false|off|no` 可全局关闭，故事信息中可逐故事关闭）；不得改回默认关闭，不得让它自动写世界事实或驱动人物行动；旧故事缺 `semantic` 字段默认开启且不改写旧数据。
 
 ## 3. 验证命令
 
@@ -32,7 +33,7 @@ $env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
 node --test --reporter=tap "source/test/*.test.mjs"
 ```
 
-- 安静环境运行；全量基线：**1130 项 / 24 套件 / 1129 通过 / 0 失败 / 1 显式跳过**（`scene-presentation.test.mjs` M8-H 历史 wire 锚点，9/9 原始证据缺失，保留 skip，不伪造）。
+- 安静环境运行；全量基线：**1132 项 / 24 套件 / 1131 通过 / 0 失败 / 1 显式跳过**（本地开发树；公开干净克隆不含作者本地规则夹具，为 1130 通过 / 0 失败 / 2 显式跳过——多出 `R2-FX2`）。唯一固定跳过为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失，保留 skip，不伪造）。
 - 历史缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json` 及相关 wire 不可恢复；替代夹具为合成等价物，不计为通过。
 - 构建正式包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（等价于 pnpm pack + `check-package --tarball` + 实算 lock/SHA256SUMS + `verify-release`）。
 - 任何候选构建后必须重新实算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。
