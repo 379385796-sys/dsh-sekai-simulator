@@ -452,7 +452,7 @@
 
 ### 真实宿主 + 真实模型验收（隔离环境、合成数据）
 
-- 环境：全新 `_stage6_fix/sandbox-sem`（独立 `home`、DSH Desktop 0.2.2-rc.5 / Windows、`opencode-go/deepseek-v4.1-flash`），安装含本次修正的中间包；**不设置 `SEKAI_SEMANTIC_ENABLED`、不调用手动 confirm、不手动触发 pass**；新开故事 `story-20261219075312-85affd`、会话 `session-cf812e5d-cf03-4507-ba75-9f341a0a0695`。
+- 环境：全新隔离的 Sandbox Profile（独立 `home`、DSH Desktop 0.2.2-rc.5 / Windows、宿主已配置的真实 Provider 模型），安装含本次修正的中间包；**不设置 `SEKAI_SEMANTIC_ENABLED`、不调用手动 confirm、不手动触发 pass**；新开故事 `story-20261219075312-85affd`、会话 `session-cf812e5d-cf03-4507-ba75-9f341a0a0695`。
 - 默认开启（ON）证据：作者发送 2 轮（t1/t2）后，等待 131 秒，idle-settle 自动触发第一章语义整理 `sp-1-2-9827dd1d`（`trigger: idle-settle / idle-120000ms`，窗口 `fromSeq:1,toSeq:2`），模型 1 次调用，用量 1,532 输入 / 338 输出 / 1,870 tokens；`semantic-calls` 出现该批次目录，队列 `completed`，`counts {candidates:0, accepted:0, beliefs:0, rejected:0}`，`knowledge.json` 重建含 `semanticRevision` 与 `semanticEnabled:true`；两轮纯叙事没有足以通过证据闸门的候选，故未写派生知识。
 - 继续发送 t3/t4（此时仍未关闭）后第二个 idle-settle 自动触发 `sp-3-4-b3be11a0`（窗口 `fromSeq:3,toSeq:4`，1,021 输入 / 115 输出 / 1,520 tokens，含 cacheRead 384）；总计 2 次自动语义 pass、2 次模型调用，无报错、无事实/世界线写入。
 - 显式关闭（OFF）证据：在右侧“故事信息 → 自动记忆整理”点击「关闭自动记忆整理」后，`GET /stories/<id>/semantic` 返回 `config.enabled:false`（页面提示“已关闭 · 不再自动调用模型”）；在关闭后发送 t5/t6 并等待 150 秒观察窗，`semantic-passes.jsonl` 保持 2 条、`semantic-calls` 保持 2 个批次、队列无新任务、无新模型调用，`config.enabled` 保持 false；两轮推演正常完成。
@@ -460,7 +460,8 @@
 
 ### 发行替换与归档
 
-- 旧包归档：首次发布的 76 文件包（945,351 字节，SHA-256 `0b9e2b6ae3186b9e3f74442bf2aaaff05a67d2cec894e3d04b4a2976873286df`）及其 `SHA256SUMS.txt`、`release-lock-1.0.1.json` 归档在开发环境 `_stage6_fix/archive-v1.0.1-initial`，不再作为公开下载；新包为 76 文件（白名单不变，仅源码、文档与发布记录更新），最终字节与 SHA-256 以 GitHub Release v1.0.1 资产、`release/SHA256SUMS.txt` 与 `release/release-lock-1.0.1.json` 为准。
+- 旧包归档：首次发布的 76 文件包（945,351 字节，SHA-256 `0b9e2b6ae3186b9e3f74442bf2aaaff05a67d2cec894e3d04b4a2976873286df`）及其 `SHA256SUMS.txt`、`release-lock-1.0.1.json` 归档在开发环境（未随仓库或安装包分发），不再作为公开下载；新包为 76 文件（白名单不变，仅源码、文档与发布记录更新），最终字节与 SHA-256 以 GitHub Release v1.0.1 资产、`release/SHA256SUMS.txt` 与 `release/release-lock-1.0.1.json` 为准。
+- 公开文档清理：替换后的复核发现本新节（验证环境与旧包归档说明）曾误带本地隔离环境目录名、具体 Provider/模型标识与内部归档目录名（不涉及凭据、密钥、真实故事数据或作者资料）；已移除这些内部标识并据此重建最终包。公开提交历史中更早的文档/资产快照保留不改写；本 CHANGELOG 与最终资产以当前 `main`/Release 为准。
 - `main` 将源码、测试、README/CHANGELOG/INSTALL 修正与发布记录作为文档/修正提交 fast-forward 推送；`v1.0.1` tag 移动到修正后的最终源码 commit；GitHub Release v1.0.1 原位更新：三资产替换为修正版 `local-dsh-sekai-simulator-1.0.1.tgz`、`SHA256SUMS.txt`、`release-lock-1.0.1.json`（旧资产归档开发环境），正文更新默认语义行为、关闭方式、验证对象区别、新包校验值，并提示已下载旧包的用户重新下载；不创建 v1.0.2、不发布第二个同名公开包；独立下载三资产复算 SHA-256 与字节一致。
 - 验证对象：真实语义 ON/OFF 验收与真实模型运行发生在“含修正的中间候选包”上；最终包在其后仅追加本 CHANGELOG 新节与发行记录并重建，单测、`check-package --tarball`、`verify-release`、干净克隆与隔离安装冒烟在最终包/最终源码上重跑；**没有在最终 76 文件包上重新跑全部 Stage 5 真实模型/图片/BC 长链路**，该部分真实模型证据仍来自 Stage 5 的 927,620 字节候选包；两者通过同一运行源码与规则清单关联，不能表述为同一包的复验。
 - 历史发布记录（上节 945,351 字节、tag 30539e5、Release 首次发布时间）保留为首次发布史实；本次移动 tag 与替换资产属于作者一次性修正授权，不构成“发布后随意移动 tag/替换资产”的先例，后续正式发布仍保持不可变原则。
