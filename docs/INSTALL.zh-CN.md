@@ -1,6 +1,6 @@
 # SEKAI Simulator 1.0.1：安装、升级、回退与删除边界
 
-> 状态：**v1.0.1 本地候选发行包**（等待作者验收与授权公开发布；未自动创建 GitHub Release，未上传 DSH Market）。
+> 状态：**v1.0.1 Stable 正式发行**（公开资产见 [GitHub Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)；未上传 DSH Market）。
 > 宿主：DeepSeek Harness Desktop `0.2.2-rc.5` / Windows；不进入 DSH 0.2.3 / 0.3.0。
 > 上一公开版本为 [v1.0.1-beta.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1-beta.2)。
 
@@ -83,7 +83,7 @@ node "$pkg\source\deploy-production-rules.mjs" --source "$pkg\production-rules" 
 回退：
 
 1. 停止隔离 Profile 中的推演，退出 DSH，备份完整数据目录。
-2. 在插件管理器移除 1.0.1，安装上一版候选/公开包（对应包文件名中的版本）：
+2. 在插件管理器移除 1.0.1，安装上一公开版本或候选包（对应包文件名中的版本）：
 
 ```powershell
 dsh plugin --profile <isolated-test-profile> remove @local/dsh-sekai-simulator
@@ -98,4 +98,4 @@ dsh plugin --profile <isolated-test-profile> add ".\local-dsh-sekai-simulator-1.
 - 自动化回归：在 Node 24 与本地 rc.5 测试依赖下执行 `source/test/*.test.mjs`（测试环境变量见开发仓库 `AGENTS.md`）；最终轮 1130 项测试、24 个套件，1129 通过、0 失败、1 显式跳过（`scene-presentation.test.mjs` 的 M8-H 历史 wire 逐字锚点，因 9/9 份历史 wire 原始证据缺失且不可恢复而保留 skip；缺失夹具未伪造；替代夹具与等效验证保留在开发仓库证据中）。
 - 真实宿主：在独立 Sandbox Profile 与全新 `DSH_HOME` 中以最终安装包完成全新安装、首次启动规则缺失提示与显式部署、首回合真实模型回复、故事标题与手动重命名、未认领原生 Fork 的可见阻止→核对认领→再次发送、归档/恢复、重启后绑定与标题一致、“删除故事及原生对话”在 rc.5 缺少公开删除能力时的 fail-closed、规则 manifest 损坏时发送被可见拒绝并保持账本不变。普通非 SEKAI 会话在真实宿主中不受本插件门控影响（48 个工具、含 17 个 mnemon 工具保持原样）；SEKAI 首轮仅暴露 4 个相关工具。
 - 真实模型：最终包在干净 Sandbox 中完成 Formal 真实模型回合（mnemon lifecycle 默认开启、插件准入默认配置）、Pure 真实模型回合、图片真实模型回合（原生图片内容块，模型描述与图片像素一致）以及 Billion Context 0.1.219 压缩续写复验；历史证据包含《留影斋的底片》Formal 6 轮真实模型创作（含一次模型自主 `character_consider`）。真实模型覆盖为有限场景样本，不构成对所有模型、所有创作主题或所有视觉模型的普遍保证；离线/脚本化验证只证明宿主与插件工程链。
-- 真实验证限于隔离 Sandbox、合成数据与本地安装包；未在生产 Profile 安装或修改，未执行 DSH Market 上传或宿主升级；正式环境由作者自行验收。完整演进、根因、验收数字与限制见仓库 `CHANGELOG.md` 与 GitHub Release v1.0.1；内部报告与证据不随发行包分发。
+- 真实验证限于隔离 Sandbox、合成数据与正式发行包；未在生产 Profile 安装或修改，未执行 DSH Market 上传或宿主升级；正式环境由作者自行验收。完整演进、根因、验收数字与限制见仓库 `CHANGELOG.md` 与 GitHub Release v1.0.1；内部报告与证据不随发行包分发。

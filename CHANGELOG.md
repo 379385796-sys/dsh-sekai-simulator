@@ -396,7 +396,7 @@
 
 - 最终包（`local-dsh-sekai-simulator-1.0.1.tgz`，76 个文件）：字节数、SHA-256 见 `release/SHA256SUMS.txt` 与 `release/release-lock-1.0.1.json`；GitHub Release v1.0.1 资产与独立下载复算一致。
 - Tag：`v1.0.1`；commit 与 Release 资产对应同一最终源码；`package.json` 版本 `1.0.1`、规则清单 `author-production-r3-2026-12-15@2026-12-15.r3`。
-- 回归：最终源码下全套 1130 项 / 24 套件 / 1129 通过 / 0 失败 / 1 显式跳过；`check-package --tarball`、`verify-release` 通过；`git diff --check` 无错误。
+- 回归：最终源码下全套 1130 项 / 24 套件 / 1129 通过 / 0 失败 / 1 显式跳过（本地开发树含作者规则夹具）；公开克隆不含该 gitignored 夹具时为 1128 通过 / 0 失败 / 2 显式跳过（多出 `R2-FX2` 本地作者规则夹具逐字节等价检查），两种统计均不伪造缺失材料；`check-package --tarball`、`verify-release` 通过；`git -c core.whitespace=cr-at-eol diff --check` 无错误。
 - 公开仓库：README、Release、Tag、版本、下载链接与文档交叉链接验证；仓库描述与 topics 更新为 SEKAI Simulator 产品定位。
 - 发布结论：**Stage 6 正式发布 PASS**（若最终校验失败则 FAIL 并停止发布，不扩大范围）。
 
