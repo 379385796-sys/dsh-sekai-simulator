@@ -1,9 +1,9 @@
-# SEKAI Simulator v1.0.1 — 维护者接续
+# SEKAI Simulator v1.0.2 — 维护者接续
 
-**当前版本：** v1.0.1 Stable（公开仓库 `379385796-sys/dsh-sekai-simulator`，tag `v1.0.1`，GitHub Release v1.0.1）。
+**当前版本：** v1.0.2 Stable（公开仓库 `379385796-sys/dsh-sekai-simulator`，tag `v1.0.2`，GitHub Release v1.0.2）。`v1.0.1` 的 Tag、Release 与资产保持冻结，不得移动或替换。
 **实测宿主：** DeepSeek Harness Desktop 0.2.2-rc.5 / Windows。不得假设 0.2.3 / 0.3.0 兼容。
 **生产规则包：** `author-production-r3-2026-12-15@2026-12-15.r3`。
-**发布边界：** 不发布 DSH Market、不升级宿主、不开启 v1.0.2；内部验收报告、审计原稿、测试证据与旧候选包保留在开发环境，等待 Stage 7 统一处理，不随安装包分发、不提交公开仓库。
+**发布边界：** 不发布 DSH Market、不升级宿主、不开启 v1.0.3；内部验收报告、审计原稿、测试证据与旧候选包保留在开发环境，等待 Stage 7 统一处理，不随安装包分发、不提交公开仓库。
 
 ## 1. 先读什么
 
@@ -22,7 +22,8 @@
 - 账本、索引、规则损坏一律 fail-closed；不伪造缺失历史夹具、不以放宽断言换通过率。
 - 不在包内放测试卡/测试规则/夹具/探针/内部报告/凭据/私有路径/旧候选包；`source/cards` 不再存在（测试卡仅 `source/test/fixtures/cards/orin.md`）。
 - 不重新引入 `source/semantic/lifecycle-probe.js` 探针；不恢复 `RELEASE_NOTES_1.0.1.md`、`docs/DEVELOPMENT_HANDOFF.md`、`docs/ARCHITECTURE.md` 这类多份并行文档。
-- 低频语义记忆整理默认开启（`explicit.enabled ?? semanticDefaultEnabled()`；`SEKAI_SEMANTIC_ENABLED=0|false|off|no` 仅覆盖未显式设置故事的默认开启值，不是强制全局关闭，故事显式设置优先；故事信息中可逐故事关闭）；不得改回默认关闭，不得让它自动写世界事实或驱动人物行动；旧故事缺 `semantic` 字段默认开启且不改写旧数据。
+- 自动语义记忆整理为基础后台机制，默认静默运行：不得改回默认关闭、不得恢复用户开关/设置接口/环境变量关闭入口（`SEKAI_SEMANTIC_ENABLED` 已不再生效）；历史故事 `semantic.enabled=false` 等记录不再阻止运行且不批量迁移/改写；内部调度 `enabled` 配置仅保留给测试/故障保护；不得让它自动写世界事实或驱动人物行动。
+- Stage 2 机制接入边界（2026-12-19 作者授权核对结论）：实际运行的是前台推演装配、`character_consider`、静态目标/立场、认知与证据隔离、自动语义整理；动态状态自动写入、目标/计划/承诺持久更新、通信渠道与逐人接收回执、后台状态维护任务、后台 Worker、后台人物自主行动/剧情尚未接入或未实现，不得用配置或空壳入口伪装已运行，不得新增后台自主行动系统或机械化触发规则。
 
 ## 3. 验证命令
 
@@ -31,10 +32,10 @@
 ```powershell
 $env:SEKAI_RULE_INTEGRITY_TEST='1'
 $env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
-node --test --reporter=tap "source/test/*.test.mjs"
+node --test --test-reporter=tap "source/test/*.test.mjs"
 ```
 
-- 安静环境运行；全量基线（含运行模式不可变修正 9 项新增测试）：**1141 项 / 24 套件 / 公开工作树 1139 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 与 `R2-FX2` 缺作者本地规则夹具）；本地开发树含作者夹具时对应 1140 通过 / 0 失败 / 1 显式跳过。`R2-FX2` 只证明本地作者规则夹具与公开替代物的逐字节等价，缺失时显式 skip，不伪造。唯一固定跳过为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失，保留 skip，不伪造）。
+- 安静环境运行；全量基线（v1.0.2）：**1143 项 / 24 套件 / 公开工作树 1141 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 与 `R2-FX2` 缺作者本地规则夹具）；本轮未在本地含作者夹具树复跑。`R2-FX2` 只证明本地作者规则夹具与公开替代物的逐字节等价，缺失时显式 skip，不伪造。唯一固定跳过为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失，保留 skip，不伪造）。
 - 历史缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json` 及相关 wire 不可恢复；替代夹具为合成等价物，不计为通过。
 - 构建正式包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（等价于 pnpm pack + `check-package --tarball` + 实算 lock/SHA256SUMS + `verify-release`）。
 - 任何候选构建后必须重新实算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。
@@ -42,6 +43,6 @@ node --test --reporter=tap "source/test/*.test.mjs"
 ## 4. 发布与文档边界
 
 - 包内根文档：`README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。
-- 发布资产：`release/local-dsh-sekai-simulator-1.0.1.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.0.1.json`；包内不写自身哈希。
+- 发布资产：`release/local-dsh-sekai-simulator-1.0.2.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.0.2.json`；包内不写自身哈希。`v1.0.1` 资产保持冻结，不再覆盖。
 - 公开仓库安全：只提交运行源码、公开测试、公开文档、截图、发布脚本与正式包；不提交内部报告/审计原稿/证据/真实故事记录/凭据/沙箱数据/旧候选包；不 force push、不改写历史；历史隐私风险单独报告。
 - 本地未跟踪的内部工作目录（如 `_stage6_work/`、`_r2_work/`、`_stage3_memory_audit/`、`corpus/`、`fixture/`、`probes/`）保留到 Stage 7 处理，不擅自删除，也不要 `git add -A`。

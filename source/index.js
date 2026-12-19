@@ -167,13 +167,10 @@ function storyModeLockedError(storyId, currentMode, requestedMode) {
 const SEED_RULES_DIR = join(PLUGIN_ROOT, 'rules')
 const PRODUCTION_RULES_DIR = join(PLUGIN_ROOT, '..', 'production-rules')
 
-// 低频语义记忆整理属于正式版默认运行的核心机制：宿主已配置模型时无需环境变量
-// 或逐故事开关。允许通过故事设置显式关闭；SEKAI_SEMANTIC_ENABLED=0/false/off/no
-// 仅覆盖“未显式设置的故事”的默认开启值，不是强制全局关闭，故事显式设置始终优先。
-function semanticDefaultEnabled() {
-  const value = String(process.env.SEKAI_SEMANTIC_ENABLED ?? '').trim().toLowerCase()
-  return !['0', 'false', 'off', 'no'].includes(value)
-}
+// 低频语义记忆整理属于 SEKAI 基础运行机制：宿主已配置模型时自动在后台运行。
+// 不提供面向用户的开关；历史故事中的 semantic.enabled=false、旧环境变量
+// SEKAI_SEMANTIC_ENABLED 与旧设置接口都不再能关闭本机制，也不批量迁移旧数据。
+// 内部调度器仍保留 config.enabled / 失败保护 / 证据闸门等工程测试与故障保护能力。
 
 const DEFAULT_STATE = `# 世界线状态
 
@@ -3386,7 +3383,14 @@ export class RoleplayLabService extends Service {
     if (!input.opening || typeof input.opening !== 'object') throw new Error('缺少开局资料。')
     const text = journeyUserMessage(input.prologue, input.opening.continuation, input.opening)
     const fingerprint = sha256(JSON.stringify(input))
-    return this.withStoryWrite(storyId, async () => {
+    // 故事锁 → 绑定锁：创建、绑定与创建前偏好必须作为一个整体串行，避免并发
+    // saveJourneyDraft / startNativeJourneyTask / setJourneyMode 在“故事已落盘、
+    // 尚未绑定”的窗口插入；持有绑定锁时内部 ensureStorySession 通过 ALS 重入。
+    return this.withStoryWrite(storyId, () => this.withBindingWrite(async () => {
+      // 会话已绑定到其它故事时，在创建故事之前拒绝，避免并发 saveJourneyDraft /
+      // 原生首条开局先绑定后留下不可绑定的孤儿故事目录。
+      const claimed = chosenSession ? this.getBinding(chosenSession) : null
+      if (claimed && claimed.storyId !== storyId) throw new Error('宿主会话已经绑定其他故事')
       const existing = readJson(join(this.storyDir(storyId), 'story.json'), null)
       if (existing) {
         if (existing.deletedAt || existing.journeyLaunch?.fingerprint !== fingerprint) {
@@ -3400,13 +3404,17 @@ export class RoleplayLabService extends Service {
         throw new Error('此开局请求已有不可重新创建的故事身份。')
       }
       await this.createStory(input, { storyId, requestId, fingerprint, firstMessageHash: sha256(text) })
-      // 创建与绑定在同一故事写锁内完成：并发的 setJourneyMode 要么在创建前改偏好，
-      // 要么在绑定后看到已创建故事并拒绝，不会在两者之间修改创建前偏好。
+      // 创建与绑定在同一故事写锁与绑定写锁内完成：并发的 setJourneyMode 要么在
+      // 创建前改偏好，要么在绑定后看到已创建故事并拒绝。
       return this.resumeJourney(storyId, workspace.id, chosenSession)
-    })
+    }))
   }
 
   async resumeJourney(storyId, workspaceId, sessionId) {
+    return this.withStoryWrite(storyId, () => this.resumeJourneyLocked(storyId, workspaceId, sessionId))
+  }
+
+  async resumeJourneyLocked(storyId, workspaceId, sessionId) {
     const chosenSession = typeof sessionId === 'string' && sessionId ? sessionId : null
     const workspace = chosenSession
       ? (await this.journeyWorkspaceForSession(chosenSession, { allowStoryId: storyId })).workspace
@@ -3449,26 +3457,28 @@ export class RoleplayLabService extends Service {
     const storyId = binding.storyId
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
-    if (story.journeyLaunch) return this.resumeJourney(storyId, (await this.journeyWorkspaceForSession(sessionId, { allowStoryId: storyId })).workspace.id, sessionId)
-    await this.withStoryWrite(storyId, async () => {
+    // 写入 journeyLaunch 与恢复绑定/标题在同一故事写锁内完成；恢复路径再按
+    // 绑定锁顺序进入 ensureStorySession，避免与归档/恢复或其它开门请求交错。
+    return this.withStoryWrite(storyId, async () => {
       const current = this.requireActiveStory(storyId)
-      if (current.journeyLaunch) return
+      if (!current.journeyLaunch) {
+        const { workspace } = await this.journeyWorkspaceForSession(sessionId, { allowStoryId: storyId })
+        const policy = await this.storyEditPolicy(storyId)
+        if (!policy.editable) throw new Error(policy.reason || '故事已经开始，无法再次发起开局')
+        const materials = this.storyMaterials(current)
+        const text = journeyUserMessage(this.readPrologueStrict(storyId), materials.continuation, materials)
+        if (!text.trim() && !(materials.attachments?.length)) throw new Error('故事设定中没有可发送的开局内容。')
+        const requestId = randomUUID()
+        const fingerprint = sha256(JSON.stringify({ storyId, text, openingHash: current.openingHash ?? null }))
+        this.writeStoryMeta(storyId, {
+          journeyLaunch: { requestId, fingerprint, firstMessageHash: sha256(text) },
+          updatedAt: Date.now(),
+        })
+        void workspace
+      }
       const { workspace } = await this.journeyWorkspaceForSession(sessionId, { allowStoryId: storyId })
-      const policy = await this.storyEditPolicy(storyId)
-      if (!policy.editable) throw new Error(policy.reason || '故事已经开始，无法再次发起开局')
-      const materials = this.storyMaterials(current)
-      const text = journeyUserMessage(this.readPrologueStrict(storyId), materials.continuation, materials)
-      if (!text.trim() && !(materials.attachments?.length)) throw new Error('故事设定中没有可发送的开局内容。')
-      const requestId = randomUUID()
-      const fingerprint = sha256(JSON.stringify({ storyId, text, openingHash: current.openingHash ?? null }))
-      this.writeStoryMeta(storyId, {
-        journeyLaunch: { requestId, fingerprint, firstMessageHash: sha256(text) },
-        updatedAt: Date.now(),
-      })
-      void workspace
+      return this.resumeJourney(storyId, workspace.id, sessionId)
     })
-    const { workspace } = await this.journeyWorkspaceForSession(sessionId, { allowStoryId: storyId })
-    return this.resumeJourney(storyId, workspace.id, sessionId)
   }
 
   nativeTitleForSession(sessionId, fallbackText = '') {
@@ -3518,7 +3528,7 @@ export class RoleplayLabService extends Service {
   }
 
   async startNativeJourneyTask(nativeSession, text) {
-    return this.withBindingWrite(async () => {
+    const started = await this.withBindingWrite(async () => {
       const sessionId = nativeSession.id
       if (this.getBinding(sessionId)) return null
       if (!String(text).trim()) return null
@@ -3544,11 +3554,19 @@ export class RoleplayLabService extends Service {
       if (!storyId) throw new Error('未能创建故事。')
       const binding = await this.ensureStorySession(storyId, { workspaceId: workspace.id, sessionId, nativeOpening: true })
       if (!binding?.sessionId) throw new Error('故事已创建，但未能绑定到当前原生会话。')
-      try { this.pinStoryTitle(binding.sessionId, storyId, title) } catch (error) {
-        this.ctx?.logger?.warn?.('roleplay-lab: 原生首条标题同步失败: %s', error instanceof Error ? error.message : error)
-      }
-      return binding
+      return { binding, storyId, title }
     })
+    if (!started) return null
+    // 绑定锁释放后按 story→binding 顺序钉标题；不再持有绑定锁等待故事锁。
+    try {
+      await this.withStoryWrite(started.storyId, () => {
+        if (!this.storyMeta(started.storyId)) return
+        this.pinStoryTitle(started.binding.sessionId, started.storyId, started.title)
+      })
+    } catch (error) {
+      this.ctx?.logger?.warn?.('roleplay-lab: 原生首条标题同步失败: %s', error instanceof Error ? error.message : error)
+    }
+    return started.binding
   }
 
   // 原生新会话里的故事设定入口：无绑定时读取默认空表单；保存时按需创建故事并
@@ -3635,7 +3653,21 @@ export class RoleplayLabService extends Service {
         if (this.getBinding(sessionId)) return { retry: true }
         return { retry: false, value: await this.saveNewJourneyDraft(sessionId, input) }
       })
-      if (!result.retry) return result.value
+      if (!result.retry) {
+        const value = result.value
+        if (value?.storyId && this.getBinding(sessionId)?.storyId === value.storyId) {
+          // 标题同步放在绑定锁释放之后、按 story→binding 顺序取得故事写锁，
+          // 避免与并发的故事写（归档、编辑设定）交错；不存在则安全跳过。
+          try {
+            await this.withStoryWrite(value.storyId, () => {
+              this.pinStoryTitle(sessionId, value.storyId, value.title)
+            })
+          } catch (error) {
+            this.ctx?.logger?.warn?.('roleplay-lab: 新故事标题同步失败: %s', error instanceof Error ? error.message : error)
+          }
+        }
+        return value
+      }
     }
   }
 
@@ -3654,9 +3686,6 @@ export class RoleplayLabService extends Service {
     const created = await this.createStory(createInput)
     const bound = await this.ensureStorySession(created.story.id, { workspaceId: workspace.id, sessionId })
     if (!bound?.sessionId) throw new Error('故事已创建，但未能绑定到当前会话。')
-    try { this.pinStoryTitle(bound.sessionId, created.story.id, prepared.title) } catch (error) {
-      this.ctx?.logger?.warn?.('roleplay-lab: 新故事标题同步失败: %s', error instanceof Error ? error.message : error)
-    }
     return await this.journeyDraftView(bound.sessionId)
   }
 
@@ -3717,13 +3746,14 @@ export class RoleplayLabService extends Service {
       if (prepared.prologue === '') await rm(join(this.storyDir(storyId), PROLOGUE_FILE), { force: true })
       else await writeFile(join(this.storyDir(storyId), PROLOGUE_FILE), prepared.prologue, 'utf8')
       await writeJsonAtomicAsync(join(this.storyDir(storyId), 'story.json'), next)
-    })
-    const savedStory = this.storyMeta(storyId)
-    if (savedStory?.title) {
-      try { this.pinStoryTitle(sessionId, storyId, savedStory.title) } catch (error) {
-        this.ctx?.logger?.warn?.('roleplay-lab: 草稿标题同步失败: %s', error instanceof Error ? error.message : error)
+      // 标题钉住与本次故事写入同锁；避免与并发的宿主重命名/故事写入互相覆盖。
+      const savedStory = this.storyMeta(storyId)
+      if (savedStory?.title) {
+        try { this.pinStoryTitle(sessionId, storyId, savedStory.title) } catch (error) {
+          this.ctx?.logger?.warn?.('roleplay-lab: 草稿标题同步失败: %s', error instanceof Error ? error.message : error)
+        }
       }
-    }
+    })
     return await this.journeyDraftView(sessionId)
   }
 
@@ -4357,11 +4387,11 @@ export class RoleplayLabService extends Service {
 
   /** 低频语义整理的运行入口。这里不决定"有没有重要事件"，只执行已经写明的到期规则。 */
   semanticConfigFor(story) {
-    const explicit = { ...(this.semanticSettings ?? {}), ...(story?.semantic ?? {}) }
-    // 显式故事设置始终优先；缺省跟随正式版默认（开启），环境变量 0/false/off/no 仅覆盖未显式设置故事的默认开启值，不是强制全局关闭。
-    const enabled = explicit.enabled ?? semanticDefaultEnabled()
+    // 基础机制始终启用；仅保留模型/推理/批次预算等内部资源参数。
+    // 历史故事里的 semantic.enabled（含 false）被忽略但不改写原文件。
+    const explicit = { ...(story?.semantic ?? {}) }
     const config = semanticConfig({ ...explicit, requestedModel: explicit.model ?? null, reasoningEffort: explicit.reasoningEffort ?? null })
-    config.enabled = enabled === true
+    config.enabled = true
     return config
   }
 
@@ -4371,40 +4401,12 @@ export class RoleplayLabService extends Service {
       builtInThirdPartyEndpoint: false,
       externalEndpoint: null,
       apiKeySource: 'host session/provider configuration only',
-      defaultStoryEnabled: semanticDefaultEnabled(),
+      defaultStoryEnabled: true,
       schedulerInstalled: Boolean(this.autopilot),
       schedulerEnabled: this.autopilot?.config?.enabled === true,
-      explicitEnable: '默认开启；每故事在“故事信息 → 自动记忆整理”中关闭/开启（POST /stories/:id/semantic/settings { confirm: true, enabled }）；环境变量 SEKAI_SEMANTIC_ENABLED=0/false/off/no 仅覆盖未显式设置故事的默认开启值，不是强制全局关闭，故事显式设置优先',
-      note: '默认开启，使用宿主已配置模型（不内置外部 endpoint）；可在“故事信息 → 自动记忆整理”中逐故事关闭。SEKAI_SEMANTIC_ENABLED=0/false/off/no 只覆盖未显式设置故事的默认开启值，非强制全局关闭；故事显式设置优先。显式关闭后不再自动调用模型。',
+      explicitEnable: '基础机制自动运行，不提供面向用户的开关；历史故事中的 semantic.enabled=false 与旧环境变量均不再阻止运行，也不批量迁移旧故事数据',
+      note: '自动运行，使用宿主已配置模型（不内置外部 endpoint）；证据完整才生成可失效派生知识，不写世界事实、不驱动人物行动。',
     }
-  }
-
-  updateSemanticSettings(storyId, input = {}) {
-    const story = this.requireActiveStory(storyId)
-    const next = { ...(story.semantic ?? {}) }
-    if (Object.hasOwn(input, 'enabled')) {
-      if (typeof input.enabled !== 'boolean') throw new Error('semantic.enabled 必须是布尔值')
-      next.enabled = input.enabled
-    }
-    for (const key of ['provider', 'model', 'reasoningEffort']) {
-      if (!Object.hasOwn(input, key)) continue
-      const value = input[key]
-      if (value === null || value === '') { delete next[key]; continue }
-      if (typeof value !== 'string' || value.trim() === '') throw new Error('semantic.' + key + ' 必须是非空字符串或 null')
-      next[key] = value.trim().slice(0, 160)
-    }
-    for (const key of ['every', 'maxTurnsPerBatch', 'maxTokens']) {
-      if (!Object.hasOwn(input, key)) continue
-      const value = Number(input[key])
-      if (!Number.isFinite(value) || value <= 0) throw new Error('semantic.' + key + ' 必须是正数')
-      next[key] = Math.floor(value)
-    }
-    this.writeStoryMeta(storyId, { semantic: next })
-    // pendingSemantic 由 effective semanticEnabled 决定；开关变化必须同步重建
-    // 派生视图，避免后台语义入口直接读到旧的 knowledge.json。
-    this.rebuildStoryKnowledge(storyId)
-    const updated = this.storyMeta(storyId)
-    return { storyId, config: this.semanticConfigFor(updated), runtime: this.semanticRuntimeStatus() }
   }
   nativeEventsForStory(storyId) {
     try {
@@ -7290,9 +7292,9 @@ export class RoleplayLabService extends Service {
 export function installAutopilot(ctx, service, overrides = {}) {
   if (typeof ctx?.on !== 'function') return null
   const config = autopilotConfig({
+    // 内部调度器保留 enabled 作为工程测试/故障保护开关；不以用户故事、环境变量、
+    // HTTP 设置或 UI 暴露。正常安装始终为 true，故事语义配置始终 enabled=true。
     enabled: overrides.enabled !== false,
-    // 调度器按故事启用：每个故事缺省 enabled=true（见 semanticConfigFor），由作者显式关闭；
-    // SEKAI_SEMANTIC_ENABLED=0/false/off/no 只覆盖未显式设置故事的默认值，故事显式设置优先。
     // M1 弹性触发：every=下界(minRounds)，maxRounds=强制上界，batchAgeMs=5–7 轮的批次年龄阈值。
     // 环境变量：SEKAI_SCHEDULER_EVERY / SEKAI_SCHEDULER_MAX_ROUNDS / SEKAI_BATCH_AGE_MS。
     // batchAgeMs=0 会退化为 M0 的"够 every 轮就触发"，供回归与显式配置使用。
@@ -7330,8 +7332,16 @@ export function installAutopilot(ctx, service, overrides = {}) {
         const sourceKind = event?.data?.source?.kind
         if (sourceKind !== 'fallback') {
           const nativeTitle = normalizeStoryTitle(String(event?.data?.title ?? ''))
-          if (nativeTitle && service.storyMeta(binding.storyId)?.title !== nativeTitle) {
-            service.writeStoryMeta(binding.storyId, { title: nativeTitle })
+          if (nativeTitle) {
+            const applyTitle = () => {
+              const current = service.storyMeta(binding.storyId)
+              if (current && current.title !== nativeTitle) service.writeStoryMeta(binding.storyId, { title: nativeTitle })
+            }
+            const held = STORY_WRITE_SCOPE.getStore()
+            if (held?.has(binding.storyId)) applyTitle()
+            else service.withStoryWrite(binding.storyId, applyTitle).catch(error => {
+              ctx.logger?.warn?.('roleplay-lab: 故事标题与原生会话同步失败: %s', error instanceof Error ? error.message : error)
+            })
           }
         }
       }
@@ -7747,14 +7757,6 @@ async function route(req, res, service) {
     sendJson(res, 200, service.semanticView(decodeURIComponent(semanticViewMatch[1])))
     return
   }
-  const semanticSettingsMatch = /^\/stories\/([^/]+)\/semantic\/settings$/.exec(path)
-  if (semanticSettingsMatch && method === 'POST') {
-    const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-    if (body.confirm !== true) { sendJson(res, 409, { error: '启用或修改后台认知辅助模型调用需要明确确认。' }); return }
-    sendJson(res, 200, service.updateSemanticSettings(decodeURIComponent(semanticSettingsMatch[1]), body))
-    return
-  }
-
   const ledgerMatch = /^\/stories\/([^/]+)\/ledger$/.exec(path)
   if (ledgerMatch) {
     const storyId = decodeURIComponent(ledgerMatch[1])

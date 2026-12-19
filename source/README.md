@@ -1,4 +1,4 @@
-# DSH Sekai Simulator v1.0.1 Beta 1
+# DSH Sekai Simulator v1.0.2
 
 DSH 私人角色推演插件：**独立现场工作台 + DSH 原生会话/模型/流式响应 + 规则原文注入 + 事实账本**。
 
@@ -117,7 +117,7 @@ if ($LASTEXITCODE -ne 0) { throw '生产规则部署失败' }
 
 ## 双模式（正式 / 纯角色）
 
-- **运行模式仅在故事创建（`story.json` 首次写入）前选择**：尚未创建故事时可在「故事设定」中选择正式或纯角色；`story.json` 创建后立即锁定（包括 draft、bound-empty、started），不可再修改。已创建故事在 dock、故事信息与编辑故事设定中只读展示当前模式；不提供运行中切换入口。
+- **运行模式仅在故事创建（`story.json` 首次写入）前选择**：尚未创建故事时可在「故事设定」中选择正式或纯角色；`story.json` 创建后立即锁定（包括 draft、bound-empty、started），不可再修改。已创建故事在 dock、故事信息与编辑故事设定中只读展示当前模式；不提供运行中切换入口；跨模式 API 请求 HTTP 409，同模式幂等，不产生部分写入。
 - 正式模式按 `manifest.json` 的 `formal.include` 原文拼接：`general` → `calltable` → `scene-seed`。
 - 纯角色模式按 `pure.include` 原文拼接：`pure-guide` → `pure-calltable` → `scene-seed`，
   **不自动叠加完整总则**（`general`）。调用表是资料调用与生命周期的元文件，插在核心指南与场景种子卡之间；
@@ -125,6 +125,7 @@ if ($LASTEXITCODE -ne 0) { throw '生产规则部署失败' }
   本顺序与之一致。
 - 运行模式与初始故事设定锁定相互独立：已创建但尚未开始推演的故事仍可正常编辑五个设定分区等允许编辑的内容；模式本身不再写入。Fork（官方原生 Fork、历史快照继承、copyBranch 与旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级均继承原运行模式；跨模式 API 请求返回 HTTP 409，同模式请求幂等，不产生快照或部分写入。
 - 每次请求只包含当前模式的文件各一份；无运行中切换路径。
+- 模式继承：Fork（含旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级继承原模式；Pure 子故事不引入 Formal 视角/玩家绑定。
 
 ## 事实层（Phase 2 · M5）
 
@@ -353,6 +354,7 @@ if ($LASTEXITCODE -ne 0) { throw '生产规则部署失败' }
 | `presetId` | `roleplay-lab` | 工作台创建会话时使用的 preset id |
 | `dataDir` | `$DSH_HOME/roleplay-lab` | 插件数据根目录 |
 | `cwd` | 空 | 仅测试用：强制会话工作目录；生产中省略以使用当前工作区 |
+| 语义整理 | 始终运行 | 基础后台机制，无用户开关；`story.semantic.enabled` / 环境变量不再关闭；内部 `autopilot` 配置 `enabled` 仅测试/故障保护 |
 
 ## 明确未实现（后续里程碑）
 

@@ -1,5 +1,5 @@
 <p>
-  <a href="https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/version-v1.0.1%20Stable-2ea44f" alt="version v1.0.1 Stable"></a>
+  <a href="https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2"><img src="https://img.shields.io/badge/version-v1.0.2%20Stable-2ea44f" alt="version v1.0.2 Stable"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
   <a href="#安装与升级"><img src="https://img.shields.io/badge/verified%20host-DSH%20Desktop%200.2.2--rc.5%20%2F%20Windows-555" alt="verified host DSH Desktop 0.2.2-rc.5 / Windows"></a>
 </p>
@@ -251,7 +251,7 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 
 ## 产品截图
 
-以下截图来自 **v1.0.1 在隔离的 DeepSeek Harness Desktop 0.2.2-rc.5 / Windows 宿主中的真实运行**，使用合成测试故事与人物；界面会随宿主主题与窗口尺寸变化。
+以下截图来自 **v1.0.1 系列同源界面在隔离的 DeepSeek Harness Desktop 0.2.2-rc.5 / Windows 宿主中的真实运行**，使用合成测试故事与人物；v1.0.2 移除了故事信息中的自动记忆整理用户开关，其余布局保持一致；界面会随宿主主题与窗口尺寸变化。
 
 ### 开始新故事：首次规则部署提示
 
@@ -306,7 +306,8 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 ### 人物状态、关系、目标、认知与通信
 
 - **解决什么问题**：人物需要随时间变化，而不是停留在静态人设；人物之间也需要保留“各自知道什么、误以为什么、对谁说了什么”的差异。
-- **当前如何工作**：人物状态、关系、情绪、目标、习惯与认知分别记录在故事数据中；客观事实、人物认知与人物之间的通信保持区分。人物之间的信息传递不会自动变成所有人的共同知识；秘密和角色受限信息继续按可见性过滤。人物是否采取主动行为由推演决定，不通过 `pending_beat` 或动态意图状态机强制触发。
+- **当前如何工作**：人物完整卡、运行小卡、动态驻留、认知边界、关系、情绪与目标进入实际推演装配；`character_consider` 由模型按需调用，用于前台人物自主考量。客观事实、人物认知与人物之间的通信保持区分；人物之间的信息传递不会自动变成所有人的共同知识；秘密和角色受限信息继续按可见性过滤。人物是否采取主动行为由推演决定，不通过 `pending_beat` 或动态意图状态机强制触发。
+- **当前机制边界**：动态人物状态档案的自动写入、目标/计划/承诺的持久更新、通信渠道与逐人接收回执、后台状态维护、后台 Worker 及后台人物自主行动/剧情推进尚未接入正常产品运行链路（后台自主行动与剧情尚未实现）；当前版本不通过开关或空壳入口把它们表述为已运行。实际运行的是前台推演装配、`character_consider`、静态目标/立场、认知与证据隔离及自动语义整理。
 - **用户如何使用**：在设定中说明人物之间的关系、各自动机与初始认知；在推演中用对话、旁白或行动描写推动关系变化。修改人物状态请通过故事内事件或明确补充说明，不要把“希望发生的变化”直接当作已经发生的事实。
 
 ### 事实账本、证据与叙事边界
@@ -318,8 +319,8 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 ### Memory 与语义整理
 
 - **解决什么问题**：长期故事需要记住人物经历过什么、听说过什么，并防止已撤回或错误的信息继续影响推理。
-- **当前如何工作**：Memory 以来源化记忆记录经历、对话与听到的信息；召回按当前场景、人物可见性与预算进行筛选与去重，长正文中的中间事实尽量以证据方式呈现。`heard`（听说）与 `confirmed`（确认）保持区分，撤回后相应记忆失效；语义审计批次有日志与校验，覆盖到的序号必须经过校验；派生知识可重建、可失效。语义后台辅助的**调度默认开启**：安装宿主并配置好模型后，无需环境变量或逐故事手动开启，低频调度器会按批次规则（默认每 5 轮、5–7 轮批次年龄达 180 秒、或空闲 120 秒后结算；每批最多一次模型调用；全局并发 1；失败退避与重试）整理已落账的对白；模型输出只能作为候选，经逐字引文与场景证据校验后才进入可失效的派生知识，不会写入事实账本，也不会驱动人物行动。开启或修改某故事的语义设置需要显式确认（`confirm: true`）；普通用户无需接触任何开发或测试开关。语义机制启用、后台调度、后台作业与事实确认是不同层级，不混为一谈；系统不会因开启语义机制自动把模型输出写成事实。
-- **用户如何使用**：默认无需配置。如果希望避免额外的模型调用、费用或后台整理，可在“故事信息 → 自动记忆整理”中关闭当前故事的调度。环境变量 `SEKAI_SEMANTIC_ENABLED=0`（亦接受 `false` / `off` / `no`）只覆盖**未显式设置**故事的默认开启值，不是强制全局关闭：已经逐故事显式开启的故事仍保持开启，逐故事显式设置始终优先。关闭后该故事的自动整理不再调用模型；此前已生成的派生知识保留且仍可失效/重建，已被接受的事实与账本不会被改写。开启时使用你在宿主中配置的 Provider 与模型，可能产生额外调用与费用；证据不完整时不会产生派生知识。长期故事可配合 Billion Context 控制上下文体积。
+- **当前如何工作**：Memory 以来源化记忆记录经历、对话与听到的信息；召回按当前场景、人物可见性与预算进行筛选与去重，长正文中的中间事实尽量以证据方式呈现。`heard`（听说）与 `confirmed`（确认）保持区分，撤回后相应记忆失效；语义审计批次有日志与校验，覆盖到的序号必须经过校验；派生知识可重建、可失效。自动语义记忆整理属于 SEKAI 基础后台机制，**默认静默运行**：安装宿主并配置好模型后，无需用户开启或逐故事设置；低频调度器按批次规则（默认每 5 轮、5–7 轮批次年龄约 180 秒、或空闲约 120 秒后结算；每批最多一次模型调用；全局并发 1；失败退避与重试）整理已落账的对白；模型输出只能作为候选，经逐字引文与场景证据校验后才进入可失效的派生知识，不会写入事实账本，也不会驱动人物行动。v1.0.2 移除了面向用户的“自动记忆整理”开关与相应设置接口/环境变量入口；历史故事中 `semantic.enabled=false` 等旧关闭记录不再阻止运行，且不批量迁移或改写旧数据。内部调度配置仅用于自动化测试与故障保护，不是用户开关。
+- **用户如何使用**：无需配置或操作。自动整理会使用你在宿主中配置的 Provider 与模型，并可能产生额外的后台模型调用与费用；其输出仅作为可失效派生知识，不改变账本事实、人物绑定或运行模式；证据不完整时不会产生派生知识。若需控制上下文体积，可配合 Billion Context；当前版本不提供逐故事关闭自动整理的用户入口。
 
 ### 资料库：读取、采用与版本
 
@@ -390,7 +391,7 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 - **模型叙事与摘要**：模型生成的正文、旁白、摘要或 BC 压缩结果，不是事实权威；摘要不会自动成为事实。
 - **完整人物卡、运行小卡、Memory、上下文帧与 BC**：完整卡保存人物设定；运行小卡是当前回合进入模型上下文的精简人物信息；Memory 记录来源化的经历与听说；上下文帧管理故事如何被装配与压缩；BC 负责上下文压缩与召回。它们职责不同，不能互相替代。
 
-每回合并非所有语义任务都会自动运行：语义后台辅助的整理调度默认开启，按低频批次触发（可在“故事信息 → 自动记忆整理”逐故事关闭；`SEKAI_SEMANTIC_ENABLED=0` 仅覆盖未显式设置故事的默认开启值，不是强制全局关闭，逐故事显式设置优先）；事实写入由证据与确认流程约束，而不是由“模型说了”决定。SEKAI 通过数据治理、装配与工具边界降低信息泄漏风险，但**不承诺模型内部的绝对信息隔离，也不承诺进程级隔离**。
+每回合并非所有语义任务都会自动运行：自动语义整理作为基础后台机制默认静默运行，按低频批次触发（无需用户开启或逐故事设置；历史关闭记录不再阻止运行且不迁移旧数据；内部调度配置仅用于测试与故障保护，不是用户开关）；事实写入由证据与确认流程约束，而不是由“模型说了”决定。SEKAI 通过数据治理、装配与工具边界降低信息泄漏风险，但**不承诺模型内部的绝对信息隔离，也不承诺进程级隔离**。
 
 ## Formal 与 Pure 模式
 
@@ -410,7 +411,7 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 
 Formal 并不要求你每次输入都必须控制作者角色；具体行为以正式规则与当前故事状态为准。开局示例不需要写 JSON，也不需要套用固定模板。
 
-**运行模式在创建故事时确定。** 仅允许在故事尚未创建（`story.json` 尚未写入）时选择 Formal / Pure；`story.json` 一旦创建，运行模式立即锁定，draft、bound-empty、started 均不可再修改。已创建故事的 dock 模式按钮、故事信息与“编辑故事设定”中的模式控件只读展示当前模式，不提供切换入口；服务层与 API 同样拒绝既有故事的跨模式写入，跨模式请求返回 HTTP 409 冲突且不产生快照或部分写入，相同模式的重复请求幂等返回。Fork（官方原生 Fork、历史快照继承、copyBranch 与旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级均继承原运行模式；不存在通过清除人物绑定、重建记忆或替换规则来转换既有故事模式的机制。初始故事设定锁定与运行模式锁定是两项独立约束：已创建但尚未开始推演的故事，其五个设定分区等原本允许编辑的内容仍可正常编辑。公开的 v1.0.1 正式包（971,591 字节，修正前构建）曾允许在运行中切换模式；本修正废止该行为。候选包尚未发行，正式发行状态以作者最终裁定与 GitHub Release 为准；历史测试报告中的“模式切换”记录属于旧版本行为，不代表当前能力。
+**运行模式在创建故事时确定。** 仅允许在故事尚未创建（`story.json` 尚未写入）时选择 Formal / Pure；`story.json` 一旦创建，运行模式立即锁定，draft、bound-empty、started 均不可再修改。已创建故事的 dock 模式按钮、故事信息与“编辑故事设定”中的模式控件只读展示当前模式，不提供切换入口；服务层与 API 同样拒绝既有故事的跨模式写入，跨模式请求返回 HTTP 409 冲突且不产生快照或部分写入，相同模式的重复请求幂等返回。Fork（官方原生 Fork、历史快照继承、copyBranch 与旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级均继承原运行模式；不存在通过清除人物绑定、重建记忆或替换规则来转换既有故事模式的机制。初始故事设定锁定与运行模式锁定是两项独立约束：已创建但尚未开始推演的故事，其五个设定分区等原本允许编辑的内容仍可正常编辑。公开的 v1.0.1 正式包（971,591 字节，修正前构建）曾允许在运行中切换模式；v1.0.2 起废止该行为，模式不可变修正已纳入正式发行。当前正式发行见 [GitHub Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)，v1.0.1 的 Tag、Release 与资产保持冻结；历史测试报告中的“模式切换”记录属于旧版本行为，不代表当前能力。
 
 ## 安装与升级
 
@@ -422,33 +423,33 @@ Formal 并不要求你每次输入都必须控制作者角色；具体行为以�
 
 ### 下载与校验
 
-正式资产位于 [GitHub Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)：
+正式资产位于 [GitHub Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)（上一版 [v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1) 的 Tag、Release 与资产保持冻结，不再更新）：
 
 | 文件 | 说明 |
 | --- | --- |
-| `local-dsh-sekai-simulator-1.0.1.tgz` | 正式安装包，76 个文件；字节数与 SHA-256 以 Release 正文、`SHA256SUMS.txt` 与发布锁为准 |
+| `local-dsh-sekai-simulator-1.0.2.tgz` | 当前正式安装包，76 个文件；字节数与 SHA-256 以 Release 正文、`SHA256SUMS.txt` 与发布锁为准 |
 | `SHA256SUMS.txt` | 安装包校验和 |
-| `release-lock-1.0.1.json` | 发布锁：包哈希、字节数、规则包清单与构建元数据 |
+| `release-lock-1.0.2.json` | 发布锁：包哈希、字节数、规则包清单与构建元数据 |
 
-安装包大小、SHA-256 与发布锁内容均可在 [GitHub Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1) 正文核对；下载后先在目标目录校验，再安装：
+安装包大小、SHA-256 与发布锁内容均可在 [GitHub Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2) 正文核对；下载后先在目标目录校验，再安装：
 
 ```powershell
 $expected = (Get-Content .\SHA256SUMS.txt -Raw).Trim() -split '\s+' | Select-Object -First 1
-$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.0.1.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
+$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.0.2.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected.ToLowerInvariant()) { throw "SHA-256 mismatch" }
 Write-Host "SHA-256 OK"
 ```
 
-更完整的校验、升级与回退命令见 [安装指南 docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。如果使用官方 Release 页面只下载到 tgz，也可用同一 SHA-256 值手工比对；`SHA256SUMS.txt` 与 `release-lock-1.0.1.json` 用于交叉核对。
+更完整的校验、升级与回退命令见 [安装指南 docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。如果使用官方 Release 页面只下载到 tgz，也可用同一 SHA-256 值手工比对；`SHA256SUMS.txt` 与 `release-lock-1.0.2.json` 用于交叉核对。
 
 ### 新用户安装
 
 1. 退出 DSH，备份你准备使用的隔离 Profile 的整个 `roleplay-lab` 数据目录（普通用户建议先在备份后的隔离 Profile 中试用，而不是直接操作生产 Profile）。
 2. 下载并校验上表中的三件套。
-3. 在 DSH 插件管理器选择“从本地文件安装”并指向 `local-dsh-sekai-simulator-1.0.1.tgz`；命令行可用时，也可执行（`<隔离 Profile>` 换为你的 Profile 名）：
+3. 在 DSH 插件管理器选择“从本地文件安装”并指向 `local-dsh-sekai-simulator-1.0.2.tgz`；命令行可用时，也可执行（`<隔离 Profile>` 换为你的 Profile 名）：
 
    ```powershell
-   dsh plugin --profile <isolated-test-profile> add ".\local-dsh-sekai-simulator-1.0.1.tgz"
+   dsh plugin --profile <isolated-test-profile> add ".\local-dsh-sekai-simulator-1.0.2.tgz"
    ```
 
 4. 确认插件已启用且没有加载错误，然后打开宿主的**新会话**，在原生 Agent 选择器中选择 `DSH Sekai Simulator`。
@@ -459,7 +460,9 @@ Write-Host "SHA-256 OK"
 
 ### 旧规则、旧故事与升级
 
-- **从 1.0.1-beta.2 升级（此前的本地 beta.3 / beta.4 候选同样适用）**：故事数据目录仍为 `$DSH_HOME/roleplay-lab`，无需手工迁移；升级前备份整个数据目录并退出 DSH。在插件管理器移除旧版本，再安装 1.0.1 正式包；故事、人物卡、事实账本、记忆与绑定保持兼容，新版本不会自动删除历史数据。
+- **从 1.0.1 升级到 1.0.2**：先备份整个 `$DSH_HOME/roleplay-lab` 数据目录并退出 DSH；在插件管理器移除旧插件后安装 `local-dsh-sekai-simulator-1.0.2.tgz`。故事数据、规则包、人物卡、事实账本、记忆、快照与绑定保持兼容；升级不迁移或改写旧故事数据。旧故事中 `semantic.enabled=false` 等历史语义关闭记录不再阻止自动整理，但不会被批量修改；运行模式保持原有锁定值与不可变约束。v1.0.1 的 Release 与资产保持冻结，升级请使用 v1.0.2。
+- **从 1.0.1-beta.2 升级（及更早本地 beta.3 / beta.4 候选）**：数据目录仍为 `$DSH_HOME/roleplay-lab`，无需手工迁移；先备份并退出 DSH，在插件管理器移除旧版本，再安装 1.0.2 正式包；故事、人物卡、事实账本、记忆与绑定保持兼容，新版本不会自动删除历史数据。
+
 - **旧官方规则**：界面若显示“检测到旧版官方规则包”，在你确认后才先备份旧 `rules/` 再升级，故事规则基线随之更新；人物关系、事实、状态、记忆与绑定不变。非官方或自定义规则目录不会被覆盖。
 - **从 1.0.0 升级**：1.0.1 修复了组合包清单缺少根 `package.json` 导致的安装问题；建议先卸载 1.0.0，再安装 1.0.1，数据保留在 `$DSH_HOME/roleplay-lab`。
 - **安装是否成功**：插件显示已启用且无加载错误；打开新会话并选择 `DSH Sekai Simulator` 后能看到 Formal/Pure 与“故事设定”；规则部署后输入区不再阻断；旧故事在原生会话列表中仍存在且可以打开。若规则损坏，界面会显示完整性错误与原因，不会继续推演；请先排除规则目录后重试。
@@ -567,10 +570,20 @@ Write-Host "SHA-256 OK"
 ### 模型与验证范围
 
 - 真实推演质量受模型、Provider、采样参数与上下文影响；本包不绑定 Provider，也不提供凭据。视觉理解依赖所选模型，图片回合验证的是主要视觉特征识别，不等同像素级还原（包括表盘时间等细节读数，不能把模型估计当作已确认的正确读数）。
-- 完整真实宿主验证在隔离的 DSH Desktop 0.2.2-rc.5 / Windows Sandbox 与合成数据中进行。Stage 5 真实模型、图片与 BC 长链路证据来自 927,620 字节 / 77 文件的 Stage 5 候选安装包；默认语义整理修正的 76 文件中间候选包在全新隔离宿主上完成了默认配置语义整理验收（不设环境变量、不手动 confirm 自动触发；逐故事关闭后无自动调用）。当前正式发行包 971,591 字节 / 76 文件在此后又包含 CHANGELOG 私有路径清理、发行记录与三件套更新并重建，实际执行全量单元测试、包检查、干净克隆与隔离安装/启动验证，没有重新运行全部 Stage 5 真实模型/图片/BC 长链路或语义真实模型链路。各候选包与发行包在源码、规则、文档与发行记录上并不完全相同，不能表述为同一个包的复验。运行模式不可变性修正的候选验证（确定性测试与隔离宿主 UI 验证）另见 CHANGELOG 对应修正节；该修正的正式发行状态以作者最终裁定与 GitHub Release 为准。真实模型覆盖为有限场景样本，不构成对所有模型、所有创作主题或所有视觉模型的普遍保证；离线与脚本化验证只证明宿主与插件工程链。
-- 不承诺无限上下文、绝对不遗忘、完全还原原作或进程级隔离；独立世界模拟、自动意图状态机、强制 NPC 主动行动等不是 v1.0.1 的当前能力。
+- 完整真实宿主验证在隔离的 DSH Desktop 0.2.2-rc.5 / Windows Sandbox 与合成数据中进行。历史真实模型、图片与 BC 长链路证据来自 Stage 5 的 927,620 字节 / 77 文件候选包；v1.0.1 期间的默认语义整理与运行模式不可变修正分别在对应中间候选包上完成真实语义验收与隔离 UI 验证；当前 v1.0.2（76 文件）的公开干净克隆全量回归、`check-package --tarball` 与 `verify-release` 在最终树/正式包上执行，隔离安装/启动冒烟在最终正式包上执行；v1.0.2 针对性隔离宿主验证（无用户语义开关、历史 `semantic.enabled=false` 记录不阻止自动语义整理、Pure 创建前选择/创建后只读、bound-empty 编辑、开始推演、官方 Fork 继承与认领）在同源码候选包上完成，最终正式包仅再更新文档/发行记录后重建；并发锁场景由自动化回归覆盖。**没有**在 v1.0.2 正式包上重复运行全部 Stage 5 真实模型/图片/BC 长链路或大规模真实模型样本；各候选包与正式包在源码、文档与发行记录上并不完全相同，不能表述为同一个包的复验。Stage 2 核对中尚未接入产品链路的机制没有被启用；真实模型覆盖仍是有限样本，不构成对所有模型、创作主题或视觉模型的普遍保证；离线与脚本化验证只证明宿主与插件工程链。
+- 不承诺无限上下文、绝对不遗忘、完全还原原作或进程级隔离；`pending_beat`、动态意图状态机、强制 NPC 主动行动等不是当前能力；Stage 2 未接入的自动动态状态/目标写入、通信渠道与回执、后台状态维护、后台 Worker、后台人物自主行动/剧情也未启用。详见 CHANGELOG 的 v1.0.2 与机制边界章节。
 
 ## 版本更新与相关项目
+
+### v1.0.2 Stable 主要变化（当前发行）
+
+v1.0.2 基于 v1.0.1 源码与发行记录，保持生产规则包、数据目录与故事数据兼容；v1.0.1 的 Tag、Release 与三份资产保持冻结不变。完整记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)。
+
+- **Formal / Pure 运行模式不可变**：自 v1.0.1 发布后修正纳入正式发行——仅创建故事前选择；`story.json` 创建即锁定；Fork、归档、恢复、重启、规则升级与插件升级继承原模式；已创建故事只读展示；跨模式请求返回 409，同模式幂等；不迁移既有数据。
+- **自动语义记忆整理成为基础后台机制**：默认静默运行，无需用户开启或逐故事设置；移除用户开关与相应设置接口/环境变量入口；历史关闭记录不阻止运行且不批量迁移；保留内部测试/故障保护配置；输出仍经证据闸门，只生成可失效派生知识，不写事实账本、不驱动人物行动。
+- **并发与持久化收口**：修复 `prepareJourney` 创建/绑定窗口、`saveJourneyDraft` 新故事标题、故事标题同步与 session/title 事件的锁边界；新增并发锁回归。
+- **Stage 2 机制核对**：确认 `character_consider` 前台考量、人物认知边界、静态目标/立场与自动语义整理已实际运行；动态人物状态写入、目标/计划写入、通信渠道/逐人接收回执、后台状态维护、后台 Worker、后台自主行动/剧情等仍未接入产品链路或未实现，本轮不伪装启用，待后续工程。
+- **验证**：全量 1143 项 / 24 套件（公开工作树 1141 通过 / 0 失败 / 2 显式跳过）；新增/更新语义无开关、并发锁、模式不可变测试；隔离宿主完成 v1.0.2 候选包安装与启动、故事信息无用户语义开关、历史关闭记录下自动语义实际运行、Pure 创建前选择/编辑/开始推演、官方 Fork 继承与认领等验证，最终正式包另做安装/启动冒烟；证据留存开发环境，不随包分发（具体边界见上）。
 
 ### v1.0.1 Stable 相对 v1.0.1-beta.2 的主要变化
 
@@ -589,18 +602,19 @@ v1.0.1 是首个 Stable 版本；完整演进、根因、迁移、废弃设计�
 
 ### 相关项目与链接
 
-- [GitHub Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)（安装包与发布说明）
-- [v1.0.1 发行时源码与安装指南](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.0.1)
-- [最新在线 CHANGELOG](https://github.com/379385796-sys/dsh-sekai-simulator/blob/main/CHANGELOG.md)（含发布后在线勘误、「Stage 6 默认功能修正与发行替换」与「Stage 6 运行模式不可变性修正」）
+- [GitHub Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)（当前安装包与发布说明）
+- [v1.0.2 发行时源码与安装指南](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.0.2)
+- [GitHub Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)（历史版本；Tag、Release 与资产保持冻结）
+- [最新在线 CHANGELOG](https://github.com/379385796-sys/dsh-sekai-simulator/blob/main/CHANGELOG.md)（含 v1.0.2 最终机制接入与发行、Stage 6 默认功能修正与发行替换、运行模式不可变性修正等）
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（本插件运行的宿主）
 - [Billion Context](https://github.com/ranxianglei/billion-context)（可选上下文压缩与召回插件）
 - [产品介绍独立页面](docs/SEKAI_Simulator_Introduction.html) · [许可证 MIT](LICENSE) · [第三方许可证](THIRD_PARTY_LICENSES)
 
 ## 文档与维护入口
 
-- [CHANGELOG.md](CHANGELOG.md)：v1.0.1 的 Stage 1–6 完整演进记录——功能与机制、Bug 根因与解决方式、架构迁移、已废弃设计（请勿恢复）、兼容性变化、设计决策与机制边界、验收结果与已知限制。
+- [CHANGELOG.md](CHANGELOG.md)：v1.0.2 与 v1.0.1 的 Stage 1–6 完整演进记录——功能与机制、Bug 根因与解决方式、架构迁移、已废弃设计（请勿恢复）、兼容性变化、设计决策与机制边界、验收结果与已知限制。
 - [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)：安装、首次规则部署、升级、回退与删除边界。
 - [AGENTS.md](AGENTS.md)：维护者接续要点、硬约束、验证命令与发布边界。
 - 源码、公开测试与发布脚本位于仓库根目录；`scripts/build-release.ps1`、`scripts/check-package.mjs`、`scripts/verify-release.mjs` 用于构建与校验正式包。维护者请先读 CHANGELOG 的「已废弃设计」「重要设计决策与机制边界」与模块索引，再修改机制。
 
-> **在线文档与发行快照**：本 README 与 CHANGELOG 位于 `main`，可能包含发布后的在线修订（包括默认语义整理修正与运行模式不可变性修正）；已下载安装包内的文档保持该包构建时快照。安装、源码与正式资产以 [v1.0.1 tag](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.0.1) 和 [Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1) 为准。若你在此前下载过 1.0.1，请按 Release 说明重新下载并核对 `SHA256SUMS.txt`。
+> **在线文档与发行快照**：本 README 与 CHANGELOG 位于 `main`，可能包含发布后的在线修订；已下载安装包内的文档保持该包构建时快照。当前安装、源码与正式资产以 [v1.0.2 tag](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.0.2) 和 [Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2) 为准。v1.0.1 的 Tag、Release 与资产保持冻结；若你持有 1.0.1，升级到 1.0.2 请按 Release 与安装指南重新下载并核对 `SHA256SUMS.txt`。

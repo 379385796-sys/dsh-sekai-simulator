@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-sekai-simulator",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "SEKAI Simulator：面向 DeepSeek Harness 的人物与故事推演引擎（AI-powered Fanfiction, Roleplay & Story Simulation Engine）。",

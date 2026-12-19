@@ -213,7 +213,7 @@ test('R2-L2-a 批次正文损坏而 seal 不变时 passRevision 变化、knowled
   const dir = service.storyDir(story.id)
   appendEvent(dir, authorFactEntry(story.id))
   appendBoundTurn(story, dir, { seq: 2 })
-  service.updateSemanticSettings(story.id, { enabled: true })
+  service.knowledgeView(story.id)
   appendPass(dir, { batchId: 'batch-a', status: 'ran', window: { fromSeq: 1, toSeq: 1 }, triggerKind: 'window', triggerDetail: 'r2-test', decisions: { accepted: [], rejected: [], diagnostics: [] } })
   appendPass(dir, { batchId: 'batch-b', status: 'ran', window: { fromSeq: 2, toSeq: 2 }, triggerKind: 'window', triggerDetail: 'r2-test', decisions: { accepted: [], rejected: [], diagnostics: [] } })
   const beforeView = service.knowledgeView(story.id)
@@ -538,7 +538,7 @@ test('R2-L6-a 正文被篡改（seal 未变）的批次不得推进 coveredSeq �
   const dir = service.storyDir(story.id)
   appendEvent(dir, authorFactEntry(story.id))
   appendBoundTurn(story, dir, { seq: 2 })
-  service.updateSemanticSettings(story.id, { enabled: true })
+  service.knowledgeView(story.id)
   appendPass(dir, { batchId: 'valid-a', status: 'ran', window: { fromSeq: 1, toSeq: 1 }, triggerKind: 'window', triggerDetail: 'r2-test', decisions: { accepted: [], rejected: [], diagnostics: [] } })
   appendPass(dir, { batchId: 'valid-b', status: 'ran', window: { fromSeq: 2, toSeq: 2 }, triggerKind: 'window', triggerDetail: 'r2-test', decisions: { accepted: [], rejected: [], diagnostics: [] } })
   assert.equal(coveredSeq(readPasses(dir)), 2, '有效批次应正常推进水位')
@@ -565,7 +565,7 @@ test('R2-L6-b 无 seal 的伪造 ran 批次不得推进 coveredSeq 或 pendingSe
   const dir = service.storyDir(story.id)
   appendEvent(dir, authorFactEntry(story.id))
   appendBoundTurn(story, dir, { seq: 2 })
-  service.updateSemanticSettings(story.id, { enabled: true })
+  service.knowledgeView(story.id)
   appendPass(dir, { batchId: 'valid-a', status: 'ran', window: { fromSeq: 1, toSeq: 1 }, triggerKind: 'window', triggerDetail: 'r2-test', decisions: { accepted: [], rejected: [], diagnostics: [] } })
   // 直接追加一条从未经 appendPass 盖章的伪造记录
   appendFileSync(join(dir, PASS_FILE), JSON.stringify({ version: PASS_VERSION, batchId: 'forged-raw', status: 'ran', window: { fromSeq: 1, toSeq: 2 }, decisions: { accepted: [], rejected: [], diagnostics: [] } }) + '\n', 'utf8')
@@ -598,7 +598,7 @@ test('R2-L7-a knowledge.json 缺失或损坏时，runScheduledPass 先重建再�
     const dir = service.storyDir(story.id)
     appendEvent(dir, authorFactEntry(story.id))
     const turn = appendBoundTurn(story, dir, { seq: 2 })
-    service.updateSemanticSettings(story.id, { enabled: true })
+    service.knowledgeView(story.id)
     damage(dir)
     const captured = []
     service.semanticCall = spySemanticCall(captured)
@@ -618,7 +618,7 @@ test('R2-L7-b 账本损坏或历史账本缺失时 runScheduledPass fail-closed�
     const dir = service.storyDir(story.id)
     appendEvent(dir, authorFactEntry(story.id))
     const turn = appendBoundTurn(story, dir, { seq: 2 })
-    service.updateSemanticSettings(story.id, { enabled: true })
+    service.knowledgeView(story.id)
     const corruptLedger = '{"seq":1,"kind":"author"\n'
     writeFileSync(join(dir, LEDGER_FILE), corruptLedger, 'utf8')
     const captured = []
@@ -637,7 +637,7 @@ test('R2-L7-b 账本损坏或历史账本缺失时 runScheduledPass fail-closed�
     const dir = service.storyDir(story.id)
     appendEvent(dir, authorFactEntry(story.id))
     const turn = appendBoundTurn(story, dir, { seq: 2 })
-    service.updateSemanticSettings(story.id, { enabled: true })
+    service.knowledgeView(story.id)
     service.writeStoryMeta(story.id, { ledgerSeq: 2 })
     rmSync(join(dir, LEDGER_FILE))
     const knowledgeBefore = readFileSync(join(dir, KNOWLEDGE_FILE), 'utf8')

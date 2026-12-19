@@ -74,7 +74,6 @@ test('P0-3：归档后人物状态、驻留、渠道、场景、世界及其他�
   await assert.rejects(service.updateScene(storyId, { location: '归档后不应写入的场景' }), expectArchived)
   await assert.rejects(service.updateWorld(storyId, { entries: [] }), expectArchived)
   await assert.rejects(service.updateBodyCard(storyId, 'reina', { path: '' }), expectArchived)
-  assert.throws(() => service.updateSemanticSettings(storyId, { enabled: false }), expectArchived)
   assert.throws(() => service.appendAuthorEvent(storyId, { kind: 'author', summary: '归档后作者事实' }), expectArchived)
   assert.throws(() => service.createProposal(storyId, { summary: '归档后候选' }), expectArchived)
   assert.throws(() => service.retractFact(storyId, event.entry.id), expectArchived)

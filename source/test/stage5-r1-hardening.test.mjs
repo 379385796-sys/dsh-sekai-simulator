@@ -218,24 +218,24 @@ async function serviceFixture(t) {
   return { service, story }
 }
 
-test('R1-008 semantic switch invalidates the derived cognition view and is rebuilt on settings change', async t => {
+test('R1-008 semantic rebuild stays enabled; legacy disabled flag is ignored and never migrated', async t => {
   const { service, story } = await serviceFixture(t)
   const dir = service.storyDir(story.id)
   appendEvent(dir, { storyId: story.id, kind: 'turn', authority: 'prose', derivation: 'deterministic', summary: '正文', evidence: {} })
-  const on = service.updateSemanticSettings(story.id, { enabled: true })
-  assert.equal(on.config.enabled, true)
-  assert.equal(service.knowledgeView(story.id).rebuiltFrom.semanticEnabled, true)
-  assert.ok(service.knowledgeView(story.id).pendingSemantic, '开启时存在未整理窗口')
-  const off = service.updateSemanticSettings(story.id, { enabled: false })
-  assert.equal(off.config.enabled, false)
+  const initial = service.knowledgeView(story.id)
+  assert.equal(initial.rebuiltFrom.semanticEnabled, true)
+  assert.ok(initial.pendingSemantic, '默认开启时存在未整理窗口')
+  // 历史故事里的关闭字段不阻止运行、不批量迁移；派生视图仍按开启重建。
+  service.writeStoryMeta(story.id, { semantic: { enabled: false } })
   const payload = service.knowledgeView(story.id)
-  assert.equal(payload.rebuiltFrom.semanticEnabled, false)
-  assert.equal(payload.pendingSemantic, null, '关闭后不得沿用旧 pendingSemantic')
-  assert.equal(JSON.parse(readFileSync(join(dir, 'knowledge.json'), 'utf8')).pendingSemantic, null, '后台入口读到的落盘视图也必须一致')
-  // 账本、事实与认知事实不因开关变化而改变
+  assert.equal(payload.rebuiltFrom.semanticEnabled, true)
+  assert.ok(payload.pendingSemantic, '历史关闭字段不得吞掉待整理窗口')
+  assert.equal(JSON.parse(readFileSync(join(dir, 'knowledge.json'), 'utf8')).pendingSemantic !== null, true, '后台入口读到的落盘视图也必须一致')
+  // 账本、事实与认知事实不因历史开关字段变化而改变
   assert.equal(readLedger(dir).events.length, 1)
-  assert.equal(service.updateSemanticSettings(story.id, { enabled: true }).config.enabled, true)
-  assert.ok(service.knowledgeView(story.id).pendingSemantic)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'story.json'), 'utf8')).semantic.enabled, false, '旧故事数据保持原样，不做迁移')
+  const legacy = service.storyMeta(story.id)
+  assert.equal(service.semanticConfigFor(legacy).enabled, true)
 })
 
 test('R1-008b storyEditPolicy refuses an unreadable ledger instead of treating it as an editable draft', async t => {
