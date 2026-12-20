@@ -1,5 +1,5 @@
 <p>
-  <a href="https://github.com/379385796-sys/dsh-sekai-simulator/releases"><img src="https://img.shields.io/badge/version-v1.0.3%20候选（待发布）-2ea44f" alt="version v1.0.3 候选（待发布）"></a>
+  <a href="https://github.com/379385796-sys/dsh-sekai-simulator/releases"><img src="https://img.shields.io/badge/version-v1.0.3%20兼容维护-2ea44f" alt="version v1.0.3 兼容维护"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
   <a href="#安装与升级"><img src="https://img.shields.io/badge/verified%20host-DSH%20Desktop%200.3.0--rc.4%20%2F%20Windows-555" alt="verified host DSH Desktop 0.3.0-rc.4 / Windows"></a>
 </p>
@@ -411,7 +411,7 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 
 Formal 并不要求你每次输入都必须控制作者角色；具体行为以正式规则与当前故事状态为准。开局示例不需要写 JSON，也不需要套用固定模板。
 
-**运行模式在创建故事时确定。** 仅允许在故事尚未创建（`story.json` 尚未写入）时选择 Formal / Pure；`story.json` 一旦创建，运行模式立即锁定，draft、bound-empty、started 均不可再修改。已创建故事的 dock 模式按钮、故事信息与“编辑故事设定”中的模式控件只读展示当前模式，不提供切换入口；服务层与 API 同样拒绝既有故事的跨模式写入，跨模式请求返回 HTTP 409 冲突且不产生快照或部分写入，相同模式的重复请求幂等返回。Fork（官方原生 Fork、历史快照继承、copyBranch 与旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级均继承原运行模式；不存在通过清除人物绑定、重建记忆或替换规则来转换既有故事模式的机制。初始故事设定锁定与运行模式锁定是两项独立约束：已创建但尚未开始推演的故事，其五个设定分区等原本允许编辑的内容仍可正常编辑。公开的 v1.0.1 正式包（971,591 字节，修正前构建）曾允许在运行中切换模式；v1.0.2 起废止该行为，模式不可变修正已纳入正式发行。当前 v1.0.3 为待发布候选，发行资产见 [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（正式发布后生效），v1.0.2 与 v1.0.1 的 Tag、Release 与资产保持冻结；历史测试报告中的“模式切换”记录属于旧版本行为，不代表当前能力。
+**运行模式在创建故事时确定。** 仅允许在故事尚未创建（`story.json` 尚未写入）时选择 Formal / Pure；`story.json` 一旦创建，运行模式立即锁定，draft、bound-empty、started 均不可再修改。已创建故事的 dock 模式按钮、故事信息与“编辑故事设定”中的模式控件只读展示当前模式，不提供切换入口；服务层与 API 同样拒绝既有故事的跨模式写入，跨模式请求返回 HTTP 409 冲突且不产生快照或部分写入，相同模式的重复请求幂等返回。Fork（官方原生 Fork、历史快照继承、copyBranch 与旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级均继承原运行模式；不存在通过清除人物绑定、重建记忆或替换规则来转换既有故事模式的机制。初始故事设定锁定与运行模式锁定是两项独立约束：已创建但尚未开始推演的故事，其五个设定分区等原本允许编辑的内容仍可正常编辑。公开的 v1.0.1 正式包（971,591 字节，修正前构建）曾允许在运行中切换模式；v1.0.2 起废止该行为，模式不可变修正已纳入正式发行。当前 v1.0.3 为面向 DSH 0.3.0-rc.4 的最小兼容维护版本，发行资产见 [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)，v1.0.2 与 v1.0.1 的 Tag、Release 与资产保持冻结；历史测试报告中的“模式切换”记录属于旧版本行为，不代表当前能力。
 
 ## 安装与升级
 
@@ -419,16 +419,16 @@ Formal 并不要求你每次输入都必须控制作者角色；具体行为以�
 
 - **当前兼容宿主**：DeepSeek Harness Desktop **0.3.0-rc.4 / Windows**（`engines.dsh` 精确声明 `0.3.0-rc.4`）。v1.0.2 及更早版本面向 0.2.2-rc.5 的历史验收与发行记录保持冻结；它们不适用于 0.3.0-rc.4，v1.0.3 也不再声明支持 0.2.2 系列、其他 0.3.0 预发布、未来 0.3.0 正式版或 macOS / Linux。
 - **包声明的依赖范围**：v1.0.3 的 `peerDependencies` 对齐本机实测宿主实际携带的包版本：`@deepseek-ai/cordis` `4.2.1`，`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-tools` 均 `0.3.0-rc.4`。DSH 0.3.0-rc.4 的插件准入以 `engines.dsh` 判定；不匹配的宿主不会加载本包，也不提供绕过开关。
-- **v1.0.3 的维护边界**：v1.0.3 是面向 0.3.0-rc.4 的最小兼容维护，不新增功能或机制、不改推演规则、不改变 Formal / Pure 不可变与统一引擎边界，生产规则包与数据目录不变。经对照 rc.4 宿主源码与生产调用链，除宿主与依赖声明、文档和发行元数据外，仅做了以下 rc.4 接口与行为适配：`source/material-tools.js` 不再调用 rc.4 已移除的 `ctx.tools.register(definition, { when })`，改为在实际 Agent 作用域调用 `register(definition)`；已符合原 `when` 准入条件的注册保持同一 definition 对象、不因 turn/step 推进被替换（仅首次符合时注册、不再符合时移除，确保 `ToolStep.capture` 的对象身份校验通过）；资料读取回执按 `exec.callId` 从会话 `tool/call` 事件读取权威 turn/step，并在该 turn 的 `turn/start` 定位 turnStartSeq（`turnContext` 仅作 fallback），使延迟到后续回合的读取仍记录当前读取的 turn/step/turnStartSeq；`source/agent.js` 工具准入扫描由已移除的 `ctx.tools.definitions(agent)` 改为 `ctx.tools.getAll(agent)`，并将已认领会话的首次工具安装移到 `startNativeJourney` 置位 `pendingNativeStarts` 之后，使 rc.4 `ToolStep.capture` 前的快照可见三件资料工具（seeded/null 启动及失败回退仍由绑定完成或 pre-step 重新安装保证）；`source/rule-pack.js` 的 section 存在性核对容忍 rc.4 `renderPrompt` 对每个 section 首尾的 `trim()`，不改变规则块内容或哈希校验；`package.json` 的 `dsh.client.inject` 由短名改为完整包名（rc.4 对短名静默忽略）。隔离 `DSH_HOME` / Profile 中的候选发行包安装、加载与启动冒烟结果见下方“验证边界”；未在 rc.4 下重跑真实模型、图片或 Billion Context 全链路，历史真实模型证据来自 0.2.2-rc.5 的对应候选包，不表述为 v1.0.3 包的复验。
+- **v1.0.3 的维护边界**：v1.0.3 是面向 0.3.0-rc.4 的最小兼容维护，不新增功能或机制、不改推演规则、不改变 Formal / Pure 不可变与统一引擎边界，生产规则包与数据目录不变。经对照 rc.4 宿主源码与生产调用链，除宿主与依赖声明、文档和发行元数据外，仅做了以下 rc.4 接口与行为适配：`source/material-tools.js` 不再调用 rc.4 已移除的 `ctx.tools.register(definition, { when })`，改为在实际 Agent 作用域调用 `register(definition)`；已符合原 `when` 准入条件的注册保持同一 definition 对象、不因 turn/step 推进被替换（仅首次符合时注册、不再符合时移除，确保 `ToolStep.capture` 的对象身份校验通过）；资料读取回执按 `exec.callId` 从会话 `tool/call` 事件读取权威 turn/step，并在该 turn 的 `turn/start` 定位 turnStartSeq（`turnContext` 仅作 fallback），使延迟到后续回合的读取仍记录当前读取的 turn/step/turnStartSeq；`source/agent.js` 工具准入扫描由已移除的 `ctx.tools.definitions(agent)` 改为 `ctx.tools.getAll(agent)`，并将已认领会话的首次工具安装移到 `startNativeJourney` 置位 `pendingNativeStarts` 之后，使 rc.4 `ToolStep.capture` 前的快照可见三件资料工具（seeded/null 启动及失败回退仍由绑定完成或 pre-step 重新安装保证）；`source/rule-pack.js` 的 section 存在性核对容忍 rc.4 `renderPrompt` 对每个 section 首尾的 `trim()`，不改变规则块内容或哈希校验；`package.json` 的 `dsh.client.inject` 由短名改为完整包名（rc.4 对短名静默忽略）。隔离 `DSH_HOME` / Profile 中的 v1.0.3 发行包安装、加载与启动冒烟结果见下方“验证边界”；未在 rc.4 下重跑真实模型、图片或 Billion Context 全链路，历史真实模型证据来自 0.2.2-rc.5 的对应候选包，不表述为 v1.0.3 包的复验。
 - **模型与 Provider**：Provider、凭据、Memory 与 Billion Context 不随包提供。真实推演质量与视觉理解取决于你选择的模型与 Provider；本包不包含任何凭据、Token 或私人路径。
 
 ### 下载与校验
 
-v1.0.3 候选发行资产位于 [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（正式发布后生效；历史 [v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2) 与 [v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1) 的 Tag、Release 与资产保持冻结，不再更新）：
+v1.0.3 发行资产位于 [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（历史 [v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2) 与 [v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1) 的 Tag、Release 与资产保持冻结，不再更新）：
 
 | 文件 | 说明 |
 | --- | --- |
-| `local-dsh-sekai-simulator-1.0.3.tgz` | v1.0.3 候选发行安装包，76 个文件；字节数与 SHA-256 以 Release 正文、`SHA256SUMS.txt` 与发布锁为准 |
+| `local-dsh-sekai-simulator-1.0.3.tgz` | v1.0.3 发行安装包，76 个文件；字节数与 SHA-256 以 Release 正文、`SHA256SUMS.txt` 与发布锁为准 |
 | `SHA256SUMS.txt` | 安装包校验和 |
 | `release-lock-1.0.3.json` | 发布锁：包哈希、字节数、规则包清单与构建元数据 |
 
@@ -572,19 +572,19 @@ Write-Host "SHA-256 OK"
 
 - 真实推演质量受模型、Provider、采样参数与上下文影响；本包不绑定 Provider，也不提供凭据。视觉理解依赖所选模型，图片回合验证的是主要视觉特征识别，不等同像素级还原（包括表盘时间等细节读数，不能把模型估计当作已确认的正确读数）。
 - 完整真实模型与真实宿主长链路验证在隔离的 DSH Desktop 0.2.2-rc.5 / Windows Sandbox 与合成数据中进行。历史真实模型、图片与 BC 长链路证据来自 Stage 5 的 927,620 字节 / 77 文件候选包；v1.0.1 期间的默认语义整理与运行模式不可变修正分别在对应中间候选包上完成真实语义验收与隔离 UI 验证；v1.0.2（76 文件）的公开干净克隆全量回归、`check-package --tarball` 与 `verify-release` 在最终树/正式包上执行，隔离安装/启动冒烟在最终正式包上执行；v1.0.2 针对性隔离宿主验证（无用户语义开关、历史 `semantic.enabled=false` 记录不阻止自动语义整理、Pure 创建前选择/创建后只读、bound-empty 编辑、开始推演、官方 Fork 继承与认领）在同源码候选包上完成，最终正式包仅再更新文档/发行记录后重建；并发锁场景由自动化回归覆盖。**没有**在 v1.0.2 正式包上重复运行全部 Stage 5 真实模型/图片/BC 长链路或大规模真实模型样本；各候选包与正式包在源码、文档与发行记录上并不完全相同，不能表述为同一个包的复验。Stage 2 核对中尚未接入产品链路的机制没有被启用；真实模型覆盖仍是有限样本，不构成对所有模型、创作主题或视觉模型的普遍保证；离线与脚本化验证只证明宿主与插件工程链。
-- **v1.0.3 候选发行包验证**：面向 DSH 0.3.0-rc.4 / Windows，属于最小兼容维护。`check-package --tarball`、`verify-release` 与候选 tgz 在最终树/包上执行；在独立 `DSH_HOME` 隔离 Profile 中使用 `dsh plugin --profile web add` 真实安装候选 tgz，并核验插件加载与启动状态（具体结果与未覆盖边界以 GitHub Release v1.0.3 正文、CHANGELOG v1.0.3 节与安装指南为准，正式发布后生效）。本轮未在 0.3.0-rc.4 上重跑真实模型推演、图片识别或 Billion Context 压缩续写，也未在 macOS / Linux 或 0.3.0 其他版本上验证；不新增机制、不改推演规则。
+- **v1.0.3 发行包验证**：面向 DSH 0.3.0-rc.4 / Windows，属于最小兼容维护。`check-package --tarball`、`verify-release` 与 v1.0.3 tgz 在最终树/包上执行；在独立 `DSH_HOME` 隔离 Profile 中使用 `dsh plugin --profile web add` 真实安装 v1.0.3 tgz，并核验插件加载与启动状态（具体结果与未覆盖边界以 GitHub Release v1.0.3 正文、CHANGELOG v1.0.3 节与安装指南为准）。本轮未在 0.3.0-rc.4 上重跑真实模型推演、图片识别或 Billion Context 压缩续写，也未在 macOS / Linux 或 0.3.0 其他版本上验证；不新增机制、不改推演规则。
 - 不承诺无限上下文、绝对不遗忘、完全还原原作或进程级隔离；`pending_beat`、动态意图状态机、强制 NPC 主动行动等不是当前能力；Stage 2 未接入的自动动态状态/目标写入、通信渠道与回执、后台状态维护、后台 Worker、后台人物自主行动/剧情也未启用。详见 CHANGELOG 的 v1.0.2 与机制边界章节。
 
 ## 版本更新与相关项目
 
-### v1.0.3 主要变化（候选，待发布）
+### v1.0.3 主要变化（DSH 0.3.0-rc.4 兼容维护）
 
-v1.0.3 是面向 DeepSeek Harness Desktop **0.3.0-rc.4** 的最小兼容维护候选（待正式发布），基于 v1.0.2 源码与发行记录；v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结。完整记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（正式发布后生效）。
+v1.0.3 是面向 DeepSeek Harness Desktop **0.3.0-rc.4** 的最小兼容维护版本，基于 v1.0.2 源码与发行记录；v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结。完整记录见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)。
 
 - **宿主与依赖声明对齐**：`engines.dsh` 从旧 0.2.2 范围改为精确 `0.3.0-rc.4`（旧范围会被 rc.4 插件准入拒绝）；`peerDependencies` 更新为宿主实际携带的 `@deepseek-ai/cordis` `4.2.1` 与 `@deepseek-ai/dsh-llm` / `dsh-home-paths` / `dsh-scope` / `dsh-tools` `0.3.0-rc.4`；构建脚本默认宿主元数据同步为 `0.3.0-rc.4`。
 - **最小运行源码兼容修正**：`source/material-tools.js` 将资料工具注册从 rc.4 已移除的 `ctx.tools.register(def, { when })` 迁移为经实际 Agent 作用域调用 rc.4 `register(definition)`；符合原准入条件的注册保持同一 definition 对象，不因 turn/step 推进被替换（仅首次符合时注册、不再符合时移除，避免 `ToolStep.capture` 后调用变成 `UNKNOWN_TOOL`）；资料读取回执按 `exec.callId` 从会话 `tool/call` 事件读取权威 turn/step，并在该 turn 的 `turn/start` 定位 turnStartSeq（`turnContext` 仅作 fallback），使延迟到后续回合的读取仍记录当前读取的 turn/step/turnStartSeq；`source/agent.js` 工具准入扫描改用 `ctx.tools.getAll(agent)`，并将已认领会话的首次资料工具安装移到 `startNativeJourney` 置位 pending 之后，使 rc.4 `ToolStep.capture` 前的首轮快照可见三件资料工具；`source/rule-pack.js` 的 section 存在性核对兼容 rc.4 `renderPrompt` 的 section 首尾 `trim()`；`package.json` 的 `dsh.client.inject` 改为完整包名，并移除 rc.4 不再接受的 `peerDependenciesMeta`。生产规则包、数据格式与推演规则未改动，不新增机制，Formal / Pure 不可变、统一引擎不可开关、Stage 2 未接入边界保持原状。
 - **文档与发行元数据**：README、CHANGELOG、安装指南、`release-lock-1.0.3.json`、`SHA256SUMS.txt` 与 Release 正文对齐到 v1.0.3 / 0.3.0-rc.4，并如实区分 rc.4 兼容维护验证与 0.2.2-rc.5 历史真实模型证据。
-- **验证**：自动化回归结果见 CHANGELOG「v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护」；隔离 `DSH_HOME` 下候选发行包安装与加载/启动冒烟结果见 Release 正文（正式发布后生效）。未在 rc.4 上重跑真实模型/图片/BC 全链路。
+- **验证**：自动化回归结果见 CHANGELOG「v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护」；隔离 `DSH_HOME` 下 v1.0.3 发行包安装与加载/启动冒烟结果见 Release 正文。未在 rc.4 上重跑真实模型/图片/BC 全链路。
 
 ### v1.0.2 Stable 主要变化（历史发行）
 
@@ -613,7 +613,7 @@ v1.0.1 是首个 Stable 版本；完整演进、根因、迁移、废弃设计�
 
 ### 相关项目与链接
 
-- [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（v1.0.3 候选发行资产与发布说明；正式发布后生效）
+- [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（v1.0.3 发行资产与发布说明）
 - [v1.0.3 发行时源码与安装指南](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.0.3)
 - [GitHub Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)（历史版本；Tag、Release 与资产保持冻结）
 - [GitHub Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)（历史版本；Tag、Release 与资产保持冻结）
