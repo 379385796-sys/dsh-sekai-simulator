@@ -35,7 +35,7 @@ $env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
 node --test --test-reporter=tap "source/test/*.test.mjs"
 ```
 
-- 安静环境运行；历史全量基线（v1.0.2，rc.5 依赖）：**1143 项 / 24 套件 / 公开工作树 1141 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 与 `R2-FX2` 缺作者本地规则夹具）。v1.0.3 候选在 DSH 0.3.0-rc.4 对应依赖下实际收集 **1146 项 / 24 套件，1144 通过 / 0 失败 / 2 跳过**；两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；详见 CHANGELOG v1.0.3 节。
+- 安静环境运行；历史全量基线（v1.0.2，rc.5 依赖）：**1143 项 / 24 套件 / 公开工作树 1141 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 与 `R2-FX2` 缺作者本地规则夹具）。v1.0.3 候选在 DSH 0.3.0-rc.4 对应依赖下实际收集 **1147 项 / 24 套件，1145 通过 / 0 失败 / 2 跳过**；两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；详见 CHANGELOG v1.0.3 节。
 - 历史缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json` 及相关 wire 不可恢复；替代夹具为合成等价物，不计为通过。
 - 构建正式包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（等价于 pnpm pack + `check-package --tarball` + 实算 lock/SHA256SUMS + `verify-release`）。
 - 任何候选构建后必须重新实算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。

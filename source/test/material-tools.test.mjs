@@ -36,6 +36,29 @@ async function executableFor(service, name, agent) {
   }
 }
 
+function sessionLog(initial = []) {
+  const events = [...initial]
+  let seq = events.reduce((max, event) => Math.max(max, event.seq ?? 0), 0)
+  return {
+    events,
+    append(type, data) {
+      const event = { seq: ++seq, type, data }
+      events.push(event)
+      return event
+    },
+    snapshotEvents: () => events.slice(),
+  }
+}
+
+async function executeCaptured(tools, agent, toolStep, { callId, name, args, log }) {
+  const batch = await tools.execute({
+    calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }],
+    signal: AbortSignal.timeout(3000),
+    agent, toolStep, log,
+  })
+  return batch.results[0]?.result
+}
+
 async function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'sekai-material-tools-')); t.after(() => rmSync(root, { recursive: true, force: true }))
   const dataDir = join(root, 'data'); const source = join(root, 'source'); mkdirSync(source)
@@ -477,32 +500,70 @@ test('Stage 3 integration: re-adopting a character preserves state, residency, k
   assert.ok(ledger.some(entry => entry.id === authorEvent.id))
 })
 
-test('rc.4: pre-step refresh replaces an earlier no-turn registration so receipts record the current turn and step', async t => {
-  const { service } = await setup(t)
-  const agent = scopedAgents.get('session-dynamic')
-  const nativeSession = { id: 'session-dynamic', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }, { seq: 8, type: 'turn/start', data: { turn: 5 } }, { seq: 9, type: 'assistant/message' }] }
-  agent.session.snapshotEvents = nativeSession.snapshotEvents
+test('rc.4: first-step pre-step install after ToolStep.capture keeps the declared definitions and receipt turn/step', async t => {
+  const { service, story } = await setup(t)
+  const sessionId = 'session-step1'
+  await seedBinding(service, sessionId, story.id)
+  const log = sessionLog([{ seq: 1, type: 'turn/start', data: { turn: 1 } }])
+  const agent = { id: sessionId, session: log }
+  const scoped = createScope(service.ctx, agent)
 
-  const initial = installMaterialTools(createScope(service.ctx, agent).ctx, service, { nativeSession: { id: 'session-dynamic', snapshotEvents: () => [] } })
+  const initial = installMaterialTools(scoped.ctx, service, { nativeSession: log })
   assert.equal(initial.available, true)
-  assert.equal(initial.deduped, false, 'the no-turn install replaces the setup registration')
+  assert.equal(initial.deduped, false)
+  const captured = ToolStep.capture(service.ctx.tools, agent)
+  assert.deepEqual(captured.declarations.map(tool => tool.name).sort(), ['sekai_material_read', 'sekai_material_search'])
 
-  const refreshed = installMaterialTools(createScope(service.ctx, agent).ctx, service, { nativeSession, turn: 5, step: 2 })
+  const refreshed = installMaterialTools(scoped.ctx, service, { nativeSession: log, turn: 1, step: 1 })
   assert.equal(refreshed.available, true)
-  assert.equal(refreshed.deduped, false)
+  assert.equal(refreshed.deduped, true, 'eligible definitions are not replaced when turn/step appears')
   assert.equal(refreshed.disposers.length, 2)
+  assert.ok(captured.declarations.every(tool => service.ctx.tools.getAll(agent).includes(tool)), 'captured definition objects keep their identity')
 
-  const repeated = installMaterialTools(createScope(service.ctx, agent).ctx, service, { nativeSession, turn: 5, step: 2 })
-  assert.equal(repeated.deduped, true)
-  assert.equal(repeated.disposers.length, 2)
+  const searchResult = await executeCaptured(service.ctx.tools, agent, captured, { callId: 'call-step1-search', name: 'sekai_material_search', args: { query: '丽奈' }, log: { turn: 1, step: 1 } })
+  assert.equal(searchResult.isError, false, JSON.stringify(searchResult.error))
+  const document = searchResult.value.documents[0]
+  assert.ok(document, 'material search returned the authorized document through the captured step')
+  const readResult = await executeCaptured(service.ctx.tools, agent, captured, { callId: 'call-step1-read', name: 'sekai_material_read', args: { documentId: document.id, expectedSha256: document.sha256 }, log: { turn: 1, step: 1 } })
+  assert.equal(readResult.isError, false, JSON.stringify(readResult.error))
+  const receipt = readReceipts(service.dataDir, story.id).at(-1)
+  assert.equal(receipt.evidence.turn, 1, JSON.stringify(receipt.evidence))
+  assert.equal(receipt.evidence.step, 1)
+  assert.equal(receipt.evidence.turnStartSeq, 1)
+})
 
-  const search = await (await executableFor(service, 'sekai_material_search', agent)).execute({ query: '丽奈' })
-  const read = await (await executableFor(service, 'sekai_material_read', agent)).execute({ documentId: search.documents[0].id, expectedSha256: search.documents[0].sha256 })
-  assert.ok(read)
-  const receipt = readReceipts(service.dataDir, service.getBinding('session-dynamic').storyId).at(-1)
-  assert.equal(receipt.evidence.turn, 5, JSON.stringify(receipt.evidence))
+test('rc.4: second-step ToolStep.capture and pre-step install keep the declarations executable with the new turn/step', async t => {
+  const { service, story } = await setup(t)
+  const sessionId = 'session-step2'
+  await seedBinding(service, sessionId, story.id)
+  const log = sessionLog([{ seq: 1, type: 'turn/start', data: { turn: 1 } }])
+  const agent = { id: sessionId, session: log }
+  const scoped = createScope(service.ctx, agent)
+
+  installMaterialTools(scoped.ctx, service, { nativeSession: log })
+  const step1 = ToolStep.capture(service.ctx.tools, agent)
+  const step1Install = installMaterialTools(scoped.ctx, service, { nativeSession: log, turn: 1, step: 1 })
+  assert.equal(step1Install.deduped, true)
+  const firstSearch = await executeCaptured(service.ctx.tools, agent, step1, { callId: 'call-turn1-search', name: 'sekai_material_search', args: { query: '丽奈' }, log: { turn: 1, step: 1 } })
+  assert.equal(firstSearch.isError, false, JSON.stringify(firstSearch.error))
+
+  log.append('assistant/message', { turn: 1, step: 1 })
+  log.append('turn/end', { turn: 1 })
+  log.append('turn/start', { turn: 2 })
+  const step2 = ToolStep.capture(service.ctx.tools, agent)
+  assert.ok(step1.declarations.every(tool => step2.declarations.includes(tool)), 'step 2 captured the same definition objects')
+  const step2Install = installMaterialTools(scoped.ctx, service, { nativeSession: log, turn: 2, step: 2 })
+  assert.equal(step2Install.deduped, true, 'step 2 does not replace the captured definitions')
+  assert.equal(step2Install.disposers.length, 2)
+  assert.ok(step2.declarations.every(tool => service.ctx.tools.getAll(agent).includes(tool)), 'captured step 2 declarations remain registered')
+
+  const document = firstSearch.value.documents[0]
+  const readResult = await executeCaptured(service.ctx.tools, agent, step2, { callId: 'call-turn2-read', name: 'sekai_material_read', args: { documentId: document.id, expectedSha256: document.sha256 }, log: { turn: 2, step: 2 } })
+  assert.equal(readResult.isError, false, JSON.stringify(readResult.error))
+  const receipt = readReceipts(service.dataDir, story.id).at(-1)
+  assert.equal(receipt.evidence.turn, 2, JSON.stringify(receipt.evidence))
   assert.equal(receipt.evidence.step, 2)
-  assert.equal(receipt.evidence.turnStartSeq, 8)
+  assert.equal(receipt.evidence.turnStartSeq, 6)
 })
 
 test('rc.4: default-on stage2 consider gate stays per-agent and drops when disabled', async t => {
@@ -525,10 +586,12 @@ test('rc.4: default-on stage2 consider gate stays per-agent and drops when disab
   assert.equal(service.ctx.tools.getAll(agent).filter(tool => tool.name === 'character_consider').length, 1)
   assert.equal(service.ctx.tools.getAll(offAgent).some(tool => tool.name === 'character_consider'), false, 'consider does not leak to another agent')
 
+  const captured = ToolStep.capture(service.ctx.tools, agent)
   const refreshed = installMaterialTools(scoped.ctx, service, { nativeSession: agent.session, turn: 1, step: 1 })
-  assert.equal(refreshed.deduped, false)
+  assert.equal(refreshed.deduped, true)
   assert.equal(refreshed.disposers.length, 3)
-  assert.equal(service.ctx.tools.getAll(agent).filter(tool => tool.name === 'character_consider').length, 1, 'turn refresh replaces consider instead of duplicating it')
+  assert.equal(service.ctx.tools.getAll(agent).filter(tool => tool.name === 'character_consider').length, 1, 'turn refresh keeps a single consider registration')
+  assert.ok(captured.declarations.every(tool => service.ctx.tools.getAll(agent).includes(tool)), 'turn refresh keeps the consider definition identity')
 
   const meta = service.storyMeta(story.id)
   service.writeStoryMeta(story.id, { stage2: { ...meta.stage2, enabled: false } })
@@ -558,9 +621,10 @@ test('rc.4: claimed first-turn install lands before ToolStep.capture on a fresh 
   applyAgent(ctx)
 
   const sessionId = 'session-claimed'
+  const log = sessionLog([{ seq: 1, type: 'turn/start', data: { turn: 1 } }])
   const nativeSession = {
     id: sessionId, agentPreset: 'roleplay-lab', header: { id: sessionId, agentPreset: 'roleplay-lab' },
-    isSeeded: false, inheritedEventCount: 0, snapshotEvents: () => [],
+    isSeeded: false, inheritedEventCount: 0, snapshotEvents: log.snapshotEvents, append: log.append,
   }
   const agent = { id: sessionId, session: nativeSession }
   agent.ctx = createScope(ctx, agent).ctx
@@ -573,13 +637,17 @@ test('rc.4: claimed first-turn install lands before ToolStep.capture on a fresh 
   })
 
   assert.equal(service.nativeJourneyPending(sessionId), true, 'startNativeJourney marked its pending start synchronously')
-  const captured = ToolStep.capture(ctx.tools, agent).declarations.map(tool => tool.name)
+  const captured = ToolStep.capture(ctx.tools, agent)
+  const capturedNames = captured.declarations.map(tool => tool.name)
   for (const name of ['sekai_material_search', 'sekai_material_read', 'character_consider']) {
-    assert.ok(captured.includes(name), `rc.4 first-step capture includes ${name}; got ${captured.join(',')}`)
+    assert.ok(capturedNames.includes(name), `rc.4 first-step capture includes ${name}; got ${capturedNames.join(',')}`)
   }
   for (let i = 0; i < 100 && !service.getBinding(sessionId); i++) await new Promise(resolve => setTimeout(resolve, 5))
   const binding = service.getBinding(sessionId)
   assert.ok(binding?.storyId, 'claimed handler created and bound the story')
+  const searchResult = await executeCaptured(ctx.tools, agent, captured, { callId: 'call-claimed-search', name: 'sekai_material_search', args: { query: '丽奈' }, log: { turn: 1, step: 1 } })
+  assert.equal(searchResult.isError, false, JSON.stringify(searchResult.error))
+  assert.deepEqual(searchResult.value.documents, [], 'the captured first-step tool executed on the bound story instead of UNKNOWN_TOOL')
   assert.equal(service.nativeJourneyPending(sessionId), false, 'pending marker is cleared after the start settles')
   assert.match(service.storyMeta(binding.storyId).title, /故事从雨夜的车站开始/)
 })

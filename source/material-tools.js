@@ -276,19 +276,19 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     entriesByOwner.set(owner, installed)
   }
   let changed = false
-  const requestedTurn = Number.isSafeInteger(turnContext.turn) ? turnContext.turn : null
-  const requestedStep = Number.isSafeInteger(turnContext.step) ? turnContext.step : null
   // rc.4 removed `register(definition, { when })`: the calling scope decides
   // visibility. Install runs on `agent.ctx`, so only that Agent's scope owns
   // these tools. Re-evaluate the former per-Agent conditions on every install
   // (claimed, pre-step, restore) and add or remove only the affected tools.
+  // ToolStep.capture keeps the exact registered definition objects and the
+  // host rejects calls after a same-name replacement with UNKNOWN_TOOL, so an
+  // eligible entry is never replaced merely because turn or step advanced.
   const registerWithWhen = (definition, { when }) => {
     let eligible = false
     try { eligible = Boolean(agentRef && when({ agent: agentRef })) } catch { eligible = false }
     const current = installed.get(definition.name)
-    if (eligible && (!current || current.turn !== requestedTurn || current.step !== requestedStep)) {
-      current?.disposer()
-      installed.set(definition.name, { disposer: ctx.tools.register(definition), turn: requestedTurn, step: requestedStep })
+    if (eligible && !current) {
+      installed.set(definition.name, { disposer: ctx.tools.register(definition) })
       changed = true
     } else if (!eligible && current) {
       try { current.disposer() } catch { /* the host may already have disposed this Agent scope */ }
@@ -299,13 +299,23 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
   const runtimeOf = exec => {
     const session = exec.agent?.session ?? turnContext.nativeSession
     const events = session?.snapshotEvents?.() ?? []
+    // rc.4 logs `tool/call` before dispatching the batch; its durable turn and
+    // step are authoritative, while the install-time turnContext is fallback.
+    const callEvent = exec.callId === undefined
+      ? undefined
+      : events.findLast(event => event.type === 'tool/call' && event.data?.callId === exec.callId)
+    const callTurn = callEvent?.data?.turn
+    const callStep = callEvent?.data?.step
+    const turn = Number.isSafeInteger(callTurn)
+      ? callTurn
+      : Number.isSafeInteger(turnContext.turn) ? turnContext.turn : Number.isSafeInteger(exec.turn) ? exec.turn : null
+    const step = Number.isSafeInteger(callStep)
+      ? callStep
+      : Number.isSafeInteger(turnContext.step) ? turnContext.step : Number.isSafeInteger(exec.step) ? exec.step : null
     const turnStarts = events.filter(event => event.type === 'turn/start')
-    const explicitTurn = Number.isSafeInteger(exec.turn) ? exec.turn : (Number.isSafeInteger(turnContext.turn) ? turnContext.turn : null)
-    const turnStartEvent = (explicitTurn === null ? undefined : turnStarts.findLast(event => event.data?.turn === explicitTurn)) ?? turnStarts.at(-1)
+    const turnStartEvent = (turn === null ? undefined : turnStarts.findLast(event => event.data?.turn === turn)) ?? (callEvent ? turnStarts.filter(event => event.seq < callEvent.seq).at(-1) : turnStarts.at(-1))
     const turnStart = turnStartEvent?.seq ?? null
     const previousAssistant = events.filter(event => event.type === 'assistant/message' && (turnStart === null || event.seq < turnStart)).at(-1)?.seq ?? null
-    const turn = explicitTurn ?? (Number.isSafeInteger(turnStartEvent?.data?.turn) ? turnStartEvent.data.turn : null)
-    const step = Number.isSafeInteger(exec.step) ? exec.step : (Number.isSafeInteger(turnContext.step) ? turnContext.step : null)
     return { session, events, turnStart, previousAssistant, turn, step }
   }
   const scoped = (exec, action) => {
