@@ -79,32 +79,33 @@ test('D1: a tool registered after agent creation is restricted through tools/cha
   const denied = new Set()
   let restrictCalls = 0
   const tools = {
-    definitions: () => toolNames.filter((name) => !denied.has(name)).map((name) => ({ name })),
+    getAll: (agent) => agent === target ? toolNames.filter((name) => !denied.has(name)).map((name) => ({ name })) : [],
     restrict: ({ deny }) => {
       restrictCalls += 1
       for (const name of deny) denied.add(name)
       events.emit('tools/change')
     },
   }
-  const agent = {
+  const target = {
     id: 'agent-late-tools',
     ctx: { on: (event, handler) => events.on(event, handler), tools },
   }
+  const agent = { ...target, ctx: { ...target.ctx, tools: { ...tools, getAll: () => tools.getAll(target) } } }
   const ctx = { roleplayLab: { dataDir: '' }, logger: { warn: () => {} } }
 
   ensureAgentAdmission(ctx, agent)
   assert.equal(restrictCalls, 0)
-  assert.deepEqual(tools.definitions().map((tool) => tool.name), ['read'])
+  assert.deepEqual(tools.getAll(target).map((tool) => tool.name), ['read'])
 
   // Third-party plugin (mnemon) finishes async registration and emits the
   // registry change; the watcher must restrict the denied tool immediately.
   toolNames.push('mnemon_recall', 'mnemon_status')
   events.emit('tools/change')
   assert.deepEqual([...denied].sort(), ['mnemon_recall', 'mnemon_status'])
-  assert.deepEqual(tools.definitions().map((tool) => tool.name), ['read'])
+  assert.deepEqual(tools.getAll(target).map((tool) => tool.name), ['read'])
 
   // A second change does not re-restrict already handled names.
   events.emit('tools/change')
   assert.equal(restrictCalls, 2)
-  assert.deepEqual(tools.definitions().map((tool) => tool.name), ['read'])
+  assert.deepEqual(tools.getAll(target).map((tool) => tool.name), ['read'])
 })

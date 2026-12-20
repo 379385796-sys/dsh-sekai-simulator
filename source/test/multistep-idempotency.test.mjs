@@ -20,7 +20,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { createSession } from './fixtures/rc4-session.mjs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { RoleplayLabService } from '../index.js'
 import {
@@ -69,7 +69,7 @@ async function fixture() {
   const created = await env.service.createStory({ title: 'M5-B 多 step' })
   const storyId = created.story.id
   await seedBinding(env.service, SESSION, storyId)
-  const session = Session.create(SessionId(SESSION))
+  const session = createSession(SESSION)
   env.sessions.set(SESSION, session)
   return { ...env, storyId, session }
 }
@@ -210,12 +210,12 @@ test('S5 同一步重复 reconcile（请求重试）不产生第二条帧', asyn
 test('S6 Fork 继承的父帧不被复用：身份不同就必须退休后重建', async () => {
   const env = await fixture()
   const parts = partsFor(env.storyId)
-  const parent = Session.create(SessionId(PARENT))
+  const parent = createSession(PARENT)
   env.sessions.set(PARENT, parent)
   const parentMessage = prepareContext(PARENT, parts, { turn: 1, step: 1 })
   parent.append('user/message', parentMessage, { surfaceOp: 'append' })
   // 子会话继承父日志（宿主 Fork 的真实形态：同故事、同 revision、不同 sessionId）。
-  const child = Session.create(SessionId(SESSION), parent.snapshotEvents())
+  const child = createSession(SESSION, parent.snapshotEvents())
   env.sessions.set(SESSION, child)
   const prepared = env.service.prepareContextView(child, parts, { turn: 1, step: 1 })
   assert.equal(prepared.reuse, null)
@@ -288,7 +288,7 @@ test('S9 冷恢复（重放日志）后同 revision 仍复用同一身份', asyn
   const parts = partsFor(env.storyId)
   step(env.service, env.session, parts, { turn: 1, step: 1 })
   const firstId = framesOf(env.session)[0].id
-  const restored = Session.create(SessionId(SESSION), env.session.snapshotEvents())
+  const restored = createSession(SESSION, env.session.snapshotEvents())
   env.sessions.set(SESSION, restored)
   const prepared = env.service.prepareContextView(restored, parts, { turn: 1, step: 2 })
   assert.equal(prepared.reuse?.id, firstId)
@@ -312,7 +312,7 @@ test('S10 未装配 / 关闭生命周期时不产生帧，也不误退休', asyn
 })
 
 test('S11 纯函数边界：reusableContext 只在单帧且身份/修订完全一致时返回条目', () => {
-  const session = Session.create(SessionId(SESSION))
+  const session = createSession(SESSION)
   const desired = prepareContext(SESSION, partsFor('story-a'), { turn: 1, step: 1 })
   assert.equal(reusableContext(session, { active: [] }, desired), null)
   const entry = { seq: 3, id: 'frame-1', hash: 'h', storyId: 'story-a', sessionId: SESSION, revision: desired.source.revision }

@@ -1,0 +1,21 @@
+{
+    "name":  "@local/dsh-sekai-simulator",
+    "version":  "1.0.3",
+    "build":  "stage6",
+    "rulePackId":  "author-production-r3-2026-12-15",
+    "rulePackVersion":  "2026-12-15.r3",
+    "rulePackFiles":  [
+                          "formal.runtime.txt",
+                          "pure.runtime.txt",
+                          "scene-seed.runtime.txt"
+                      ],
+    "packageJsonSha256":  "f04a96315b52541b3494ccf20f1019ae6925e75ef7190e1ab415800bc0f7aed1",
+    "tarball":  "local-dsh-sekai-simulator-1.0.3.tgz",
+    "tarballBytes":  991060,
+    "tarballSha256":  "a0ca2c5b03229624d1a7b6f525d86f7c2c950814dd9946ce7a046dc77f5e70e7",
+    "ruleManifestSha256":  "a58e24fe01d1a951ad31bfa5a6097041d26d325b337dbd0d8f85cb1e27dac1a7",
+    "host":  {
+                 "desktop":  "0.3.0-rc.4"
+             },
+    "builtAt":  "2026-12-20T16:39:35+08:00"
+}

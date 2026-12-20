@@ -77,7 +77,7 @@ function handlerOf(ctx, event) {
 function makeAgent(ctx, session, presetOverride) {
   const calls = ctx.calls
   const tools = {
-    definitions: () => {
+    getAll: (agent) => {
       calls.definitions += 1
       return [{ name: 'read' }, { name: 'mnemon_recall' }]
     },

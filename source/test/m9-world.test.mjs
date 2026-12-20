@@ -31,6 +31,7 @@ import {
 } from '../world.js'
 import { CONTEXT_VERSION, contextProjection, prepareContext, isOwnedContext } from '../context-lifecycle.js'
 import { selectMemory, buildMemoryIndex, MemoryIndex, formatMemoryFrame } from '../memory.js'
+import { createSession } from './fixtures/rc4-session.mjs'
 
 const sha = s => createHash('sha256').update(s).digest('hex')
 const req = createRequire(process.env.D1B_RUNTIME_REQUIRE ?? import.meta.url)
@@ -509,14 +510,14 @@ test('F2 Fork 父子独立：子故事改 world 不污染父故事', async () =>
 test('F3 冷恢复：世界版本进 revisions，状态变化不复用旧帧', async () => {
   const { service, dataDir } = await makeService()
   const storyId = await storyWithWorld(service, dataDir)
-  const { Session, SessionId } = req('@deepseek-ai/dsh-session')
+
   const fold = session => session.snapshotEvents().reduce(contextProjection.apply, contextProjection.init())
 
   const parts1 = service.promptPartsForStory(storyId, { sessionId: 'm9-resume' })
   const message1 = prepareContext('m9-resume', parts1, { turn: 1, step: 1 })
   assert.ok(message1.source.revisions.world, 'revisions 必须含 world 摘要')
   assert.equal(message1.source.revisions.world.hash, parts1.meta.worldHash)
-  const session = Session.create(SessionId('m9-resume'), [])
+  const session = createSession('m9-resume', [])
   session.append('user/message', message1, { surfaceOp: 'append' })
   assert.equal(fold(session).active.length, 1)
   assert.ok(isOwnedContext(message1))
@@ -852,7 +853,7 @@ test('H7 旧路径（contextLifecycle:false）实际 SystemPrompt 装配包含�
   const ctx = new Context()
   ctx.roleplayLab = service
   try {
-    ctx.systemPrompt = new SystemPrompt(ctx, {})
+    ctx.systemPrompt = new SystemPrompt(ctx, SystemPrompt.Config({}))
     const { apply: applyAgent } = await import('../agent.js')
     applyAgent(ctx)
     const agent = { id: 's-h7', session: null }

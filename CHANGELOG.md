@@ -1,6 +1,6 @@
 # CHANGELOG
 
-本文件是 **SEKAI Simulator 1.0.2** 的完整演进记录，按 Stage 1–6 组织，面向维护者与后续 Agent。目标不是罗列测试流水账或原始 Debug 日志，而是让读者快速理解：
+本文件是 **SEKAI Simulator 1.0.3** 的完整演进记录（含 v1.0.2 与更早的 Stage 1–6 历史），面向维护者与后续 Agent。目标不是罗列测试流水账或原始 Debug 日志，而是让读者快速理解：
 
 - 每个阶段交付了什么功能与机制；
 - 每个重要 Bug 的症状、根因与修复方式；
@@ -10,12 +10,32 @@
 - 重要设计决策、机制边界、最终验收结果与已知限制。
 
 > 阅读顺序建议：先看「快速索引」与「重要设计决策与机制边界」，再按 Stage 查阅。
-> 当前正式版本：**v1.0.2 Stable**（上一公开版本：v1.0.1，其 Tag、Release 与三份资产保持冻结不变；更早为 v1.0.1-beta.2）。实际完整验收宿主：DeepSeek Harness Desktop **0.2.2-rc.5 / Windows**；包声明范围为 `0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5`，但 rc.1/rc.3 与 macOS/Linux 未在当前轮完整验收，不承诺 0.2.3 / 0.3.0。
+> 当前状态：**v1.0.3 待发布候选**（面向 DeepSeek Harness Desktop **0.3.0-rc.4 / Windows** 的最小兼容维护；`engines.dsh` 精确声明 `0.3.0-rc.4`；正式发布后更新为 Stable 并创建 tag `v1.0.3` 与 GitHub Release v1.0.3）。历史公开版本：v1.0.2、v1.0.1，其 Tag、Release 与资产保持冻结不变；更早为 v1.0.1-beta.2。完整真实模型验收宿主为 DeepSeek Harness Desktop **0.2.2-rc.5 / Windows**，相关历史证据与声明范围仅适用于对应历史版本；v1.0.3 未在 rc.4 下重跑真实模型/图片/BC 全链路，也未验证 macOS/Linux、其他 0.3.0 预发布或未来正式版。
 > 生产规则包：`author-production-r3-2026-12-15@2026-12-15.r3`。
-> 最终验证：**1143 项测试 / 24 套件**（公开工作树 1141 通过、0 失败、2 显式跳过——M8-H 历史 wire 证据缺失与 `R2-FX2` 缺作者本地规则夹具；本轮未在本地含作者夹具树复跑）。当前正式发行包为 v1.0.2 的 76 文件白名单；字节数/SHA-256 以 GitHub Release v1.0.2、`release/SHA256SUMS.txt` 与 `release/release-lock-1.0.2.json` 为准（包内不写自身哈希）。v1.0.1 的 Tag、Release 与资产保持冻结。真实历史模型/图片/BC 证据来自 Stage 5 候选包（927,620 字节 / 77 文件）与各自中间候选包，v1.0.2 正式包未重跑全部真实模型/图片/BC 长链路，不能表述为同一包复验；详见「Stage 6 — v1.0.2 最终机制接入与正式发行」与「最终验收摘要」。
+> 历史验证（v1.0.2）：**1143 项测试 / 24 套件**（公开工作树 1141 通过、0 失败、2 显式跳过——M8-H 历史 wire 证据缺失与 `R2-FX2` 缺作者本地规则夹具；当时未在本地含作者夹具树复跑）。v1.0.2 正式发行包为 76 文件白名单；v1.0.3 候选发行包同为 76 文件白名单，正式发布后字节数/SHA-256 以 GitHub Release v1.0.3、`release/SHA256SUMS.txt` 与 `release/release-lock-1.0.3.json` 为准（包内不写自身哈希）。v1.0.1、v1.0.2 的 Tag、Release 与资产保持冻结。真实历史模型/图片/BC 证据来自 Stage 5 候选包（927,620 字节 / 77 文件）与各自中间候选包，v1.0.2、v1.0.3 正式包均未重跑全部真实模型/图片/BC 长链路，不能表述为同一包复验；详见「v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护」、「Stage 6 — v1.0.2 最终机制接入与正式发行」与「最终验收摘要」。
 > 安装、升级、回退与删除边界见 [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。
 >
-> **修订说明：** 2026-12-19：首次发布后在线文档勘误（未改资产）→ 默认语义修正与 v1.0.1 发行替换 → 运行模式不可变性修正（v1.0.1 发布的候选修正）→ **v1.0.2 最终机制接入与正式发行**（Stage 2 实际接入核对、自动语义整理无用户开关默认运行、并发锁收口、独立 v1.0.2 发行；v1.0.1 的 Tag、Release 与资产保持冻结）。各历史节中“默认关闭”“可逐故事关闭”“运行中切换模式”“候选待发行”等均为相应时点的历史记录；**当前行为以「Stage 6 — v1.0.2 最终机制接入与正式发行」、产品文档与最终验收摘要为准**。
+> **修订说明：** 2026-12-19：首次发布后在线文档勘误（未改资产）→ 默认语义修正与 v1.0.1 发行替换 → 运行模式不可变性修正（v1.0.1 发布的候选修正）→ **v1.0.2 最终机制接入与正式发行**（Stage 2 实际接入核对、自动语义整理无用户开关默认运行、并发锁收口、独立 v1.0.2 发行；v1.0.1 的 Tag、Release 与资产保持冻结）→ **v1.0.3 面向 DSH 0.3.0-rc.4 的最小兼容维护候选（待正式发布）**（宿主声明与发行元数据对齐，并做 rc.4 工具注册/发现接口、首轮工具注册顺序、规则 section 比较与客户端 inject 包名的最小运行源码适配；推演规则、机制与数据不变）。各历史节中“默认关闭”“可逐故事关闭”“运行中切换模式”“候选待发行”等均为相应时点的历史记录；**当前行为以 v1.0.3 兼容维护节、产品文档与各机制边界为准**。
+
+## v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护（候选，待发布）
+
+**背景。** DeepSeek Harness Desktop 0.3.0-rc.4 的插件准入只读取 `engines.dsh`，不匹配即拒绝安装（只允许显式 allow-version 豁免；本包不使用）。v1.0.2 声明的 `0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5` 因此不能安装到 rc.4；其 peer 依赖也停留在旧宿主。v1.0.3 仅做让既有 v1.0.2 能力在 rc.4 上可安装、可加载、可启动的最小兼容维护。
+
+**改动范围。**
+
+- `package.json`：版本 `1.0.2` → `1.0.3`；`engines.dsh` → 精确 `0.3.0-rc.4`；`engines.node` → `^24.22.3 || >=26.13.1`（对齐目标宿主自身 engines；本机实际 Node `24.22.3`）；`peerDependencies` → `@deepseek-ai/cordis` `4.2.1`，`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-tools` 均 `0.3.0-rc.4`（与本机 rc.4 宿主实际携带版本一致；均为与 rc.4 宿主实际携带版本一致的必选 peer，`peerDependenciesMeta` 已整体移除（rc.4 不再接受该元数据），不新增 devDependencies 或运行依赖）。无必要的旧范围已删除，不声明未来版本。
+- `scripts/build-release.ps1`：默认宿主元数据 `host.desktop` 从 `0.2.2-rc.5` 更新为 `0.3.0-rc.4`；发布锁结构、校验顺序、白名单检查与 `SHA256SUMS.txt` 格式保持旧资产先例不变。
+- `source/material-tools.js`：rc.4 的 `ctx.tools.register` 只接受 `definition`（旧第二参 `{ when }` 已移除），且按 Agent 取工具定义的入口改为根注册表/Scope 模型。迁移为在实际使用该 Agent 的 `ctx.tools` 作用域注册 rc.4 definition（保留原 `when` 准入条件与工具定义/权限隔离），在 `agent/pre-step` 观察到 turn/step 变化或 Agent 切换时 dispose 旧注册并用最新 `turnContext` 闭包重新注册（同一 turn/step 重复 pre-step 幂等防抖）；同步修正回读/采用/持久化三种读取回执的 `evidence` 合并，使延迟到后续回合的采纳或回读仍记录当前读取的 turn/step/turnStartSeq，不被早先无 turn 的旧回执覆盖。未改变资料读取规则、账本写入或叙事权限。
+- `source/agent.js`：工具准入扫描将已移除的 `agent.ctx.tools.definitions(agent)` 改为 `ctx.tools.getAll(agent)`，语义仍是以该 Agent 实际可见工具匹配被拒绝工具名，不放宽准入；并将 `agent/inbox/claimed` 中已认领会话的首次 `installMaterialTools` 移到 `startNativeJourney` 同步置位 `pendingNativeStarts` 之后，使 rc.4 `ToolStep.capture` 在 `inbox/claim` 返回后捕获的快照包含三件资料工具；seeded/null 启动及失败回退仍由绑定完成或 `agent/pre-step` 超时前二次安装保证。
+- `source/rule-pack.js`：`hasSection` 比较规则 section 时，对 prompt 文本与规则块两端执行与 rc.4 `renderPrompt` 一致的 section 首尾 `trim()`（仅边沿空白，不删除内部字节、不改变 `renderPrompt` 拼接后的其他内容），修复 rc.4 下 `roleplay-lab:rules` 末尾换行被宿主 trim 后导致的 `request-rules-mismatch` 误报；未放宽规则哈希、账本或任何内容断言。
+- `package.json` 的 `dsh.client.inject`：10 个短名改为 rc.4 要求的完整包名（`@deepseek-ai/dsh-client-ui-session`、`@deepseek-ai/dsh-client-ui-workspace`、`@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-conversation`、`@deepseek-ai/dsh-client-ui-chat`、`@deepseek-ai/dsh-client-ui-settings`、`@deepseek-ai/dsh-client-ui-sidebar-right`、`@deepseek-ai/dsh-client-ui-tool`、`@deepseek-ai/dsh-client-locale`、`@deepseek-ai/dsh-client-ui-primitives`）。rc.4 按完整包名查加载图，短名不报错但被静默忽略。
+- `README.md`、`docs/INSTALL.zh-CN.md`、本文件：版本、宿主/依赖声明、资产名、升级说明与验证边界同步到 v1.0.3；保留核心理念“让人物成为自己，让故事拥有无限可能。”“你可以决定故事如何开始，却不必决定故事如何结束。”与既有机制说明，不宣传未实现机制。历史 Stage 1–6 记录保持原文，仅加历史版本限定，不重写演进事实。
+- `source/material-tools.js` 配套测试 `material-tools.test.mjs`：在 rc.4 真实 `ToolsService`/`NativeToolRegistry`/`ToolStep`/`createScope` 上验证资料工具注册与按 Agent 隔离、turn/step 变化后重新注册及回执真实 turn/step；新增「先 `agent/inbox/claimed` 注册（无 turn）、下一 turn pre-step 后读取仍记录真实 turn/step」与「已认领会话在 `ToolStep.capture` 快照即见三件资料工具」定向回归。`source/test/fixtures/rc4-session.mjs` 为公开 rc.4 测试夹具；其余受影响套件完成 rc.4 会话/投影夹具迁移（`context-lifecycle`、`deactivation`、`m14-n5-request-identity`、`m14-rule-integrity`、`m8j-scene-state`、`m9-world`、`multistep-idempotency`、`request-admission`、`restore-guard`、`scene-presentation`、`stage2-residency-integration`、`stage5-r2-admission-fixes`、`stage5-r2-non-sekai-gate`），保留原断言与可见性/权限语义，未放宽断言、未伪造历史夹具。
+- 发行资产：`release/local-dsh-sekai-simulator-1.0.3.tgz`（76 文件）、`release/SHA256SUMS.txt`、`release/release-lock-1.0.3.json`；v1.0.2 与 v1.0.1 的 Tag、Release 与资产保持冻结，不移动、不覆盖。
+
+**运行源码与机制边界。** 经对照 rc.4 宿主源码（`packages/boot/app-boot` 准入、Cordis 4.2.1 API、`dsh-tools` 根注册表/Scope、`SystemPrompt`/`ToolStep` 与原生会话/模型/设置接口）及实际生产调用链，运行源码只修改 rc.4 已移除、改名或行为收紧的宿主接口：`source/material-tools.js` 的资料工具注册/按 turn 重新注册/回执证据合并，`source/agent.js` 的工具准入发现与首次安装顺序，`source/rule-pack.js` 的 section 边沿 trim 兼容；`package.json` 的客户端 inject 改用完整包名、移除 `peerDependenciesMeta`。插件入口、`cordis.patch.yml` 预设/Agent 注册、原生会话绑定、工具权限隔离、systemPrompt/context 注入、辅助模型调用、config/settings、slot/UI 与数据目录逻辑保持 v1.0.2 语义。本轮**不新增机制、不改推演规则、不改变数据**：生产规则包仍为 `author-production-r3-2026-12-15@2026-12-15.r3`；Formal / Pure 创建前选择、创建后不可变；统一引擎不可开关；Stage 2 中未接入产品链路的动态状态/目标写入、通信渠道与回执、后台状态维护、后台 Worker、后台自主行动/剧情仍未启用，不因兼容维护而伪装启用。数据目录仍为 `$DSH_HOME/roleplay-lab`，不迁移或改写既有故事数据。
+
+**验证。** 在 DSH 0.3.0-rc.4 对应依赖（本机 `@deepseek-ai/cordis` 4.2.1、`@deepseek-ai/dsh-*` 0.3.0-rc.4、Node 24.22.3）下，公开树全量 `node --test --test-reporter=tap "source/test/*.test.mjs"` 实际结果：**1146 项测试 / 24 套件，1144 通过 / 0 失败 / 2 显式跳过**（1146 为本轮实际收集口径，含新增 rc.4 定向回归与迁移后的测试，不复用 v1.0.2 的 1143 口径）。两项跳过保持原样：`scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。本轮先定位并修复了 rc.4 下旧夹具 `createSession` 导入/遮蔽导致的 14 项 deactivation 归零、rc.4 `SystemPrompt.renderPrompt` 的 section 首尾 trim 引发的 rules-mismatch，以及按 Agent 工具注册与首轮 `ToolStep.capture` 顺序问题；未通过删除测试或放宽断言换取通过率。隔离 `DSH_HOME` 安装/加载/启动与构建校验结果见 GitHub Release v1.0.3 正文（正式发布后生效）；内部报告保存在开发环境、不随包分发。历史 rc.5 真实模型/图片/BC 证据仍归属 0.2.2-rc.5 对应候选包，不表述为 v1.0.3 包复验。
 
 ## 发布后在线文档勘误（首次，2026-12-19；资产未变更）
 
@@ -38,6 +58,7 @@
 | Stage 5 | 真实宿主/真实模型验收、准入根因、工程收尾 | 最终候选包（927,620 字节 / 77 文件）真实验证；普通会话隔离；标题/规则/分支/删除；最终 1130 项测试 |
 | Stage 6（v1.0.1 发布与修订） | 正式发行、发布后勘误、默认语义修正与发行替换、运行模式不可变修正 | 首次发布 945,351 字节 / 76 文件；v1.0.1 资产后替换为 971,591 字节；语义默认真实验收与模式不可变 UI 验证；v1.0.1 现保持冻结 |
 | Stage 6 — v1.0.2 | 最终机制接入、语义整理无用户开关默认运行、并发锁收口与独立发行 | Stage 2 十二项核对（实际运行与未接入/未实现如实区分）；移除语义用户开关/接口/环境变量入口；锁缺陷修复；全量 1143 项（公开 1141/0/2）；v1.0.2 正式发行（76 文件） |
+| v1.0.3 | 面向 DSH 0.3.0-rc.4 的最小兼容维护候选（待发布） | `engines.dsh` 精确 `0.3.0-rc.4`，peer 对齐 cordis 4.2.1 / dsh-* 0.3.0-rc.4；运行源码、规则、模式与机制边界不变；rc.4 接口最小适配与自动化回归见「v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护」 |
 
 ## 模块与文件职责索引
 
@@ -508,7 +529,7 @@
 
 ---
 
-## Stage 6 — v1.0.2 最终机制接入与正式发行（2026-12-19，当前发行）
+## Stage 6 — v1.0.2 最终机制接入与正式发行（2026-12-19，v1.0.2 发行时）
 
 ### 背景与作者裁定
 

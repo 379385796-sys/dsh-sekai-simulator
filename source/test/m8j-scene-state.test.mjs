@@ -30,6 +30,7 @@ import {
 import { buildStandingView, standingHeader } from '../standing.js'
 import { captureCommunicationRequest, communicationHash } from '../communication.js'
 import { contextProjection, isOwnedContext, prepareContext, reconcileContext } from '../context-lifecycle.js'
+import { createSession } from './fixtures/rc4-session.mjs'
 
 const sha = s => createHash('sha256').update(s).digest('hex')
 // 本文件验证旧场景/人物集合契约；Stage 2 已是新故事默认，故显式关闭以保留旧契约回归。
@@ -294,15 +295,15 @@ test('J7 冷恢复与 Fork：帧身份确定、父帧退休、场景不串故事
 
   // Fork：父帧被退休，子帧换成子故事的场景；父故事场景不被子故事改写
   const req = createRequire(process.env.D1B_RUNTIME_REQUIRE ?? import.meta.url)
-  const { Session, SessionId } = req('@deepseek-ai/dsh-session')
+
   const fold = s => s.snapshotEvents().reduce(contextProjection.apply, contextProjection.init())
-  const parent = Session.create(SessionId('m8j-parent'), [])
+  const parent = createSession('m8j-parent', [])
   parent.append('user/message', a, { surfaceOp: 'append' })
   const childStory = await createLegacyStory(service, {
     title: 'M8J-child', mode: 'formal', cardIds: cards.map(c => c.id), viewpointCardId: 'ilai', playerCardId: 'shenzhou',
   })
   const childParts = service.promptPartsForStory(childStory.story.id, {})
-  const child = Session.create(SessionId('m8j-child'), parent.snapshotEvents())
+  const child = createSession('m8j-child', parent.snapshotEvents())
   const plan = reconcileContext(child, fold(child), prepareContext('m8j-child', childParts, { turn: 2, step: 1 }), { turn: 2, step: 1 })
   if (plan.message) child.append('user/message', plan.message, { surfaceOp: 'append' })
   assert.equal(plan.retired.length, 1, '继承来的父帧必须被退休')

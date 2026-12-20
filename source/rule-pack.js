@@ -223,7 +223,12 @@ export function ruleRequestRefusal(pack, mode, seedRequired, messages) {
     message?.role === 'system' && message.source?.kind === 'system-prompt' && message.content?.length > 0) : null
   const blocks = Array.isArray(system?.content) ? system.content : []
   const text = blocks.filter(block => block?.type === 'text').map(block => block.text).join('')
-  const hasSection = block => `\n\n${text}\n\n`.includes(`\n\n${block}\n\n`)
+  // rc.4 trims each section edge in `renderPrompt`; pinned mode/seed blocks may
+  // end with a newline, so compare section edges without trailing whitespace.
+  const hasSection = block => {
+    const edge = value => value.replace(/^\s+|\s+$/g, '')
+    return `\n\n${edge(text)}\n\n`.includes(`\n\n${edge(block)}\n\n`)
+  }
   if (!hasSection(pack.modes[mode])) {
     return refusal(pack, mode, {
       file: pack.modeList.find(item => item.id === mode).include.join(', '),

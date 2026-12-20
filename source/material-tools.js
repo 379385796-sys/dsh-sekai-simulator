@@ -22,7 +22,7 @@ const text = value => [{ type: 'text', text: typeof value === 'string' ? value :
 const receiptFile = (dir, storyId) => join(dir, 'stories', storyId, 'material-receipts.json')
 const installedToolScopes = new WeakMap()
 const installedToolAgents = new WeakMap()
-const unscopedToolContexts = new WeakSet()
+const installedToolContexts = new WeakMap()
 const STORY_WRITE_BLOCK_CODES = new Set(['E_STORY_ARCHIVED', 'E_STORY_PURGING'])
 const storyWriteBlocked = error => STORY_WRITE_BLOCK_CODES.has(error?.code)
 
@@ -263,15 +263,50 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
   if (!ctx.tools?.register) return { available: false, reason: 'tool-registry-unavailable' }
   const scope = scopeOf(ctx)
   const agentKey = turnContext.nativeSession
-  if (agentKey && installedToolAgents.has(agentKey)) return { available: true, deduped: true }
-  if (scope === undefined && unscopedToolContexts.has(ctx)) return { available: true, deduped: true }
-  if (scope !== undefined && installedToolScopes.has(scope)) return { available: true, deduped: true }
+  const agentRef = scope !== undefined
+    ? scope
+    : turnContext.agent ?? (agentKey ? { id: agentKey.id, session: agentKey } : undefined)
+  const isScoped = scope !== undefined
+  const owner = isScoped ? scope : agentKey ?? ctx
+  const entriesByOwner = isScoped ? installedToolScopes : agentKey ? installedToolAgents : installedToolContexts
+  let installed = entriesByOwner.get(owner)
+  const firstInstall = !installed
+  if (!installed) {
+    installed = new Map()
+    entriesByOwner.set(owner, installed)
+  }
+  let changed = false
+  const requestedTurn = Number.isSafeInteger(turnContext.turn) ? turnContext.turn : null
+  const requestedStep = Number.isSafeInteger(turnContext.step) ? turnContext.step : null
+  // rc.4 removed `register(definition, { when })`: the calling scope decides
+  // visibility. Install runs on `agent.ctx`, so only that Agent's scope owns
+  // these tools. Re-evaluate the former per-Agent conditions on every install
+  // (claimed, pre-step, restore) and add or remove only the affected tools.
+  const registerWithWhen = (definition, { when }) => {
+    let eligible = false
+    try { eligible = Boolean(agentRef && when({ agent: agentRef })) } catch { eligible = false }
+    const current = installed.get(definition.name)
+    if (eligible && (!current || current.turn !== requestedTurn || current.step !== requestedStep)) {
+      current?.disposer()
+      installed.set(definition.name, { disposer: ctx.tools.register(definition), turn: requestedTurn, step: requestedStep })
+      changed = true
+    } else if (!eligible && current) {
+      try { current.disposer() } catch { /* the host may already have disposed this Agent scope */ }
+      installed.delete(definition.name)
+      changed = true
+    }
+  }
   const runtimeOf = exec => {
     const session = exec.agent?.session ?? turnContext.nativeSession
     const events = session?.snapshotEvents?.() ?? []
-    const turnStart = events.findLast(event => event.type === 'turn/start' && event.data?.turn === exec.turn)?.seq ?? events.findLast(event => event.type === 'turn/start')?.seq ?? null
+    const turnStarts = events.filter(event => event.type === 'turn/start')
+    const explicitTurn = Number.isSafeInteger(exec.turn) ? exec.turn : (Number.isSafeInteger(turnContext.turn) ? turnContext.turn : null)
+    const turnStartEvent = (explicitTurn === null ? undefined : turnStarts.findLast(event => event.data?.turn === explicitTurn)) ?? turnStarts.at(-1)
+    const turnStart = turnStartEvent?.seq ?? null
     const previousAssistant = events.filter(event => event.type === 'assistant/message' && (turnStart === null || event.seq < turnStart)).at(-1)?.seq ?? null
-    return { session, events, turnStart, previousAssistant }
+    const turn = explicitTurn ?? (Number.isSafeInteger(turnStartEvent?.data?.turn) ? turnStartEvent.data.turn : null)
+    const step = Number.isSafeInteger(exec.step) ? exec.step : (Number.isSafeInteger(turnContext.step) ? turnContext.step : null)
+    return { session, events, turnStart, previousAssistant, turn, step }
   }
   const scoped = (exec, action) => {
     const sessionId = String(exec.agent?.session?.id ?? exec.agent?.id ?? '')
@@ -283,12 +318,11 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     schema: { type: 'object', additionalProperties: true },
     render: (_args, value) => text(value),
   }
-  const disposers = []
   const when = ({ agent }) => {
     const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
     return Boolean(service.getBinding(sessionId)?.storyId || service.nativeJourneyPending?.(sessionId))
   }
-  disposers.push(ctx.tools.register(defineTool({
+  registerWithWhen(defineTool({
     name: 'sekai_material_search',
     description: 'Search only the user-authorized SEKAI material library for character cards, body cards, canon, places, events or supplements. Returns metadata and document IDs, not facts.',
     parameters: {
@@ -300,8 +334,8 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
       scoped(exec)
       return lossless({ documents: service.materialLibrary.search(args), authority: 'external-reference-not-author-fact' })
     },
-  }), { when }))
-  disposers.push(ctx.tools.register(defineTool({
+  }), { when })
+  registerWithWhen(defineTool({
     name: 'sekai_material_read',
     description: 'Read an authorized document by documentId. Character/body/supplement reads also read and persist all uniquely associated character, body and supplement texts for this story. References never assert presence, relationships or author facts.',
     parameters: {
@@ -320,11 +354,12 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
       const events = runtime.events
       const turnStart = runtime.turnStart
       const previousAssistant = runtime.previousAssistant
+      const runtimeEvidence = { turn: runtime.turn, step: runtime.step, turnStartSeq: turnStart, previousMessageSeq: previousAssistant, lastSeq: events.at(-1)?.seq ?? null, readSeq: events.at(-1)?.seq ?? null }
       const receipt = {
         documentId: result.document.id, name: result.document.name, kind: result.document.kind,
         sha256: result.document.sha256, relativePath: result.document.relativePath,
         text: result.text, storyId, sessionId, at: Date.now(), authority: 'external-reference-not-author-fact',
-        evidence: { turn: exec.turn ?? turnContext.turn ?? null, step: exec.step ?? turnContext.step ?? null, turnStartSeq: turnStart, previousMessageSeq: previousAssistant, lastSeq: events.at(-1)?.seq ?? null, readSeq: events.at(-1)?.seq ?? null },
+        evidence: runtimeEvidence,
       }
       let retention = { status: 'reference-only' }
       let group = null
@@ -338,7 +373,8 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
           const writeAdoption = async () => {
             if (typeof service.requireActiveStory === 'function') service.requireActiveStory(storyId)
             if (materialAdoptionIsClean(service, storyId, prepared)) {
-              receipt.evidence = readReceipts(service.dataDir, storyId).find(item => item.documentId === prepared.receipt.documentId && item.sha256 === prepared.receipt.sha256 && item.adopted)?.evidence ?? receipt.evidence
+              const existing = readReceipts(service.dataDir, storyId).find(item => item.documentId === prepared.receipt.documentId && item.sha256 === prepared.receipt.sha256 && item.adopted)?.evidence
+              if (existing) receipt.evidence = { ...existing, ...runtimeEvidence }
               return { cardId: prepared.cardId, receipt: { ...prepared.receipt, evidence: receipt.evidence }, deduped: true }
             }
             await service.snapshotStory(storyId)
@@ -357,7 +393,7 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
             archiveError = error
           }
           if (persisted) {
-            receipt.evidence = persisted.receipt.evidence
+            receipt.evidence = { ...persisted.receipt.evidence, ...runtimeEvidence }
             retention = { status: 'retained', cardId: persisted.cardId, associatedCharacterId: persisted.cardId, associatedDocuments: [], authority: 'reference-not-presence-or-author-fact' }
           } else {
             retention = { status: 'reference-only', archived: true, reason: '读取后、写回前故事已被归档或进入永久删除；本次只返回读取内容，不采纳、不写回执。' }
@@ -394,7 +430,9 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
             ...existing.filter(item => !safe.some(next => next.documentId === item.documentId && next.sha256 === item.sha256)),
             ...safe.map(item => {
               const first = existing.find(previous => previous.documentId === item.documentId && previous.sha256 === item.sha256 && previous.adopted === true)
-              return first?.evidence && item.adopted ? { ...item, evidence: first.evidence, at: first.at ?? item.at } : item
+              return first?.evidence && item.adopted
+                ? { ...item, evidence: { ...first.evidence, ...(item.evidence ?? {}) }, at: first.at ?? item.at }
+                : item
             }),
           ])
         }
@@ -426,14 +464,14 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
           : 'The tool actually read every uniquely associated text. Retained references never assert presence, relationships or author facts.',
       })
     },
-  }), { when }))
+  }), { when })
   const whenConsider = ({ agent }) => {
     const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
     const binding = service.getBinding(sessionId)
     if (!binding?.storyId) return Boolean(service.nativeJourneyPending?.(sessionId))
     try { return service.storyMeta(binding.storyId)?.stage2?.enabled !== false } catch { return false }
   }
-  disposers.push(ctx.tools.register(defineTool({
+  registerWithWhen(defineTool({
     name: 'character_consider',
     description: 'Read-only foreground consideration for whether a SEKAI character might initiate an action or contact from their own perspective. Builds a transient CharacterView on demand (no persistent mini card, no background trigger), calls the host-configured model in isolation, and returns a candidate intent only. It never writes world facts, character state, or communication delivery. Use only when the current scene gives a concrete reason to consider an offstage or re-entering character; do not call every turn or for author-controlled characters.',
     parameters: {
@@ -449,15 +487,14 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
         characterId: input.characterId,
         situation: input.situation,
         question: input.question,
-        signal: exec.signal ?? exec.abortSignal,
+        signal: exec.signal,
       })
       return lossless(result)
     },
-  }), { when: whenConsider }))
-  if (scope !== undefined) installedToolScopes.set(scope, disposers)
-  if (agentKey) {
-    installedToolAgents.set(agentKey, disposers)
-    if (typeof ctx.effect === 'function') ctx.effect(() => () => { installedToolAgents.delete(agentKey) }, 'sekai-material-tools')
-  } else if (scope === undefined) unscopedToolContexts.add(ctx)
-  return { available: true, disposers }
+  }), { when: whenConsider })
+  if (firstInstall && !isScoped && agentKey && typeof ctx.effect === 'function') {
+    ctx.effect(() => () => { installedToolAgents.delete(agentKey) }, 'sekai-material-tools')
+  }
+  const disposers = [...installed.values()].map(entry => entry.disposer)
+  return { available: true, deduped: !changed, disposers }
 }

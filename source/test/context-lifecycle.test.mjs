@@ -7,12 +7,13 @@ import { RoleplayLabService, apply as applyHost } from '../index.js'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import { createSession } from './fixtures/rc4-session.mjs'
 const req = createRequire(process.env.D1B_RUNTIME_REQUIRE)
-const { Session, SessionId } = req('@deepseek-ai/dsh-session')
+
 const { createUserMessage } = req('@deepseek-ai/dsh-llm')
 const parts = (text='current', storyId='story') => ({scene:'scene',state:'state',cognition:text,memory:'',meta:{storyId},evidenceInputs:{ledger:{events:[],lastSeq:0},story:{id:storyId},cards:[]}})
 const fold = s => s.snapshotEvents().reduce(contextProjection.apply,contextProjection.init())
-const fresh = id => Session.create(SessionId(id),[])
+const fresh = id => createSession(id, [])
 const admit = (s,p) => {
  const plan = reconcileContext(s,fold(s),p,{turn:1,step:1})
  if(plan.message)s.append('user/message',plan.message,{surfaceOp:'append'})
@@ -29,7 +30,7 @@ test('replacement removes own old text from derived messages; raw history surviv
  assert.ok(!JSON.stringify(s.deriveMessages()).includes('OLD'));assert.ok(JSON.stringify(s.snapshotEvents()).includes('OLD'))
  assert.deepEqual(s.deriveMessages().find(m=>m.id===foreign.id),foreign)
  assert.deepEqual(s.deriveMessages().find(m=>m.id===mixed.id),mixed)
- const restored=Session.create(SessionId('replace'),s.snapshotEvents())
+ const restored=createSession('replace', s.snapshotEvents())
  assert.deepEqual(restored.deriveMessages(),s.deriveMessages());assert.deepEqual(fold(restored),fold(s))
 })
 test('same source revision reuses message, repeated preparation has no log effect',()=>{
@@ -40,7 +41,7 @@ test('same source revision reuses message, repeated preparation has no log effec
 })
 test('fork identity and story identity force replacement before new admission',()=>{
  const parent=fresh('parent');admit(parent,prepareContext('parent',parts('PARENT')))
- const child=Session.create(SessionId('child'),parent.snapshotEvents())
+ const child=createSession('child', parent.snapshotEvents())
  admit(child,prepareContext('child',parts('CHILD','branch')))
  assert.ok(!JSON.stringify(child.deriveMessages()).includes('PARENT'));assert.ok(JSON.stringify(parent.deriveMessages()).includes('PARENT'))
  assert.equal(fold(child).active[0].sessionId,'child')

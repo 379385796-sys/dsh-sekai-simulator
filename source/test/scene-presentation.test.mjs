@@ -23,6 +23,7 @@ import {
 import { captureCommunicationRequest, communicationHash } from '../communication.js'
 import { prepareContext, isOwnedContext, reconcileContext, contextProjection } from '../context-lifecycle.js'
 import { buildStandingView } from '../standing.js'
+import { createSession } from './fixtures/rc4-session.mjs'
 
 const ROOT = join(import.meta.dirname, '..', '..')
 const sha = s => createHash('sha256').update(s).digest('hex')
@@ -257,23 +258,23 @@ test('M8-H 未过期帧与「不带呈现层」的旧帧逐字一致（零回归
 
 test('M8-H Fork 继承父帧后按 revision 退休，不残留父帧呈现层', () => {
   const req = createRequire(process.env.D1B_RUNTIME_REQUIRE ?? import.meta.url)
-  const { Session, SessionId } = req('@deepseek-ai/dsh-session')
+
   const fold = s => s.snapshotEvents().reduce(contextProjection.apply, contextProjection.init())
-  const parent = Session.create(SessionId('m8h-parent'), [])
+  const parent = createSession('m8h-parent', [])
   const admit = (s, m) => {
     const plan = reconcileContext(s, fold(s), m, { turn: 1, step: 1 })
     if (plan.message) s.append('user/message', plan.message, { surfaceOp: 'append' })
     return plan
   }
   admit(parent, prepareContext('m8h-parent', partsFor({ turns: 1 }), { turn: 1, step: 1 }))
-  const child = Session.create(SessionId('m8h-child'), parent.snapshotEvents())
+  const child = createSession('m8h-child', parent.snapshotEvents())
   const plan = admit(child, prepareContext('m8h-child', partsFor({ turns: 7 }), { turn: 2, step: 1 }))
   assert.equal(plan.retired.length, 1, '父帧必须被退休')
   assert.ok(JSON.stringify(child.deriveMessages()).includes('连续基线'), '子帧应含过期呈现层')
   assert.equal(fold(child).active.length, 1)
   assert.equal(fold(child).active[0].sessionId, 'm8h-child')
   // 冷恢复：由事件重建的消息与恢复前一致
-  const restored = Session.create(SessionId('m8h-child'), child.snapshotEvents())
+  const restored = createSession('m8h-child', child.snapshotEvents())
   assert.deepEqual(restored.deriveMessages(), child.deriveMessages())
   assert.deepEqual(fold(restored), fold(child))
 })

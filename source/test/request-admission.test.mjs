@@ -16,7 +16,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { createSession } from './fixtures/rc4-session.mjs'
 import {
   createAssistantMessage, createDeveloperMessage, createSystemMessage, createToolResultMessage, createUserMessage,
 } from '@deepseek-ai/dsh-llm'
@@ -46,7 +46,7 @@ async function setup(options = {}) {
   const created = await env.service.createStory({ title: 'M5-A admission' })
   const storyId = created.story.id
   await seedBinding(env.service, SESSION, storyId)
-  const native = Session.create(SessionId(SESSION))
+  const native = createSession(SESSION)
   env.sessions[SESSION] = native
   return { ...env, storyId, native }
 }

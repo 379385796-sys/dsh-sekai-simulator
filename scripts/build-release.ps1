@@ -88,7 +88,7 @@ if (-not $hostVersion) {
     if (Test-Path $hostPkg) { $hostVersion = (Get-Content $hostPkg -Raw -Encoding UTF8 | ConvertFrom-Json).version }
   }
 }
-if (-not $hostVersion) { $hostVersion = "0.2.2-rc.5" }
+if (-not $hostVersion) { $hostVersion = "0.3.0-rc.4" }
 
 $finalTgz = Join-Path $OutDir $tgz.Name
 Copy-Item $tgz.FullName $finalTgz -Force

@@ -216,7 +216,7 @@ test('M2：Stage 2 开启但 contextLifecycle 关闭时，完整卡与身体卡�
   const ctx = new Context()
   ctx.roleplayLab = service
   try {
-    ctx.systemPrompt = new SystemPrompt(ctx, {})
+    ctx.systemPrompt = new SystemPrompt(ctx, SystemPrompt.Config({}))
     const { apply: applyAgent } = await import('../agent.js')
     applyAgent(ctx)
     const assembly = await ctx.systemPrompt.assemble({ agent: { id: 's-stage2-m2', session: null } })

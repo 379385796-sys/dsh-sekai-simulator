@@ -22,7 +22,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { createSession } from './fixtures/rc4-session.mjs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { RoleplayLabService } from '../index.js'
 import {
@@ -72,7 +72,7 @@ async function fixture({ bind = true } = {}) {
   const created = await env.service.createStory({ title: `M5-C ${++storySeq}` })
   const storyId = created.story.id
   if (bind) await seedBinding(env.service, SESSION, storyId)
-  const session = Session.create(SessionId(SESSION))
+  const session = createSession(SESSION)
   env.sessions.set(SESSION, session)
   const agent = { session, ctx: { get: name => (name === 'roleplayLab' ? env.service : undefined) } }
   return { ...env, storyId, session, agent }
@@ -184,12 +184,12 @@ test('R4 未登记 Fork 的跨 Session 帧：拒绝而不是猜测清理', async
 test('R5 已登记 Fork 父帧：安全退休，父会话不受影响', async () => {
   const env = await fixture()
   const parentStory = (await env.service.createStory({ title: 'M5-C 父故事' })).story.id
-  const parentSession = Session.create(SessionId(PARENT))
+  const parentSession = createSession(PARENT)
   env.sessions.set(PARENT, parentSession)
   const parentMessage = writeFrame(env.service, parentSession, partsFor(parentStory))
   // 子会话继承父日志，并绑定到自己的故事。
   const childStory = (await env.service.createStory({ title: 'M5-C 子故事' })).story.id
-  const child = Session.create(SessionId(SESSION), parentSession.snapshotEvents())
+  const child = createSession(SESSION, parentSession.snapshotEvents())
   env.sessions.set(SESSION, child)
   await seedBinding(env.service, SESSION, childStory)
   env.service.getNativeForkBinding = () => ({
@@ -252,7 +252,7 @@ test('R8 投影与 surface 不一致：拒绝', async () => {
   const created = await env.service.createStory({ title: 'M5-C 冲突' })
   const storyId = created.story.id
   await seedBinding(env.service, SESSION, storyId)
-  const session = Session.create(SessionId(SESSION))
+  const session = createSession(SESSION)
   env.sessions.set(SESSION, session)
   const parts = partsFor(storyId)
   // 直接写入一帧；投影读者故意返回空，制造冲突。
@@ -385,11 +385,11 @@ test('R14 同一会话多份自有帧：投影冲突，整体拒绝', async () =
 test('R15 Fork 子会话允许「一份父帧 + 一份子帧」：只退休父帧', async () => {
   const env = await fixture()
   const parentStory = (await env.service.createStory({ title: 'M5-C 父故事 2' })).story.id
-  const parentSession = Session.create(SessionId(PARENT))
+  const parentSession = createSession(PARENT)
   env.sessions.set(PARENT, parentSession)
   const parentMessage = writeFrame(env.service, parentSession, partsFor(parentStory))
   const childStory = (await env.service.createStory({ title: 'M5-C 子故事 2' })).story.id
-  const child = Session.create(SessionId(SESSION), parentSession.snapshotEvents())
+  const child = createSession(SESSION, parentSession.snapshotEvents())
   env.sessions.set(SESSION, child)
   await seedBinding(env.service, SESSION, childStory)
   env.service.getNativeForkBinding = () => ({

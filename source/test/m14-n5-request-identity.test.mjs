@@ -28,7 +28,7 @@ const id = 'm14-n5-bound'
 async function setup ({ mode = 'formal', Runtime = LlmRuntime } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'sekai-m14-n5-'))
   const ctx = new Context()
-  const systemPrompt = new SystemPrompt(ctx, {})
+  const systemPrompt = new SystemPrompt(ctx, SystemPrompt.Config({}))
   const llm = new Runtime(ctx)
   const calls = []
   llm.adapterStream = async function * (options) {

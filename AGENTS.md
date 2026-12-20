@@ -1,9 +1,9 @@
-# SEKAI Simulator v1.0.2 — 维护者接续
+# SEKAI Simulator v1.0.3 — 维护者接续
 
-**当前版本：** v1.0.2 Stable（公开仓库 `379385796-sys/dsh-sekai-simulator`，tag `v1.0.2`，GitHub Release v1.0.2）。`v1.0.1` 的 Tag、Release 与资产保持冻结，不得移动或替换。
-**实测宿主：** DeepSeek Harness Desktop 0.2.2-rc.5 / Windows。不得假设 0.2.3 / 0.3.0 兼容。
+**当前状态：** v1.0.3 **待发布候选**（公开仓库 `379385796-sys/dsh-sekai-simulator`；正式发布后创建 tag `v1.0.3` 与 GitHub Release v1.0.3）。正式发布前不得在文档或提交中称 v1.0.3 已发布/Stable。`v1.0.2`、`v1.0.1` 的 Tag、Release 与资产保持冻结，不得移动或替换。
+**验证宿主：** DeepSeek Harness Desktop 0.3.0-rc.4 / Windows（`engines.dsh` 精确 `0.3.0-rc.4`）。v1.0.3 候选只在 rc.4 下验证；v1.0.2 及更早的完整真实模型验收宿主为 0.2.2-rc.5。不得假设其他 0.3.0 预发布、未来 0.3.0 正式版或 macOS/Linux 兼容。
 **生产规则包：** `author-production-r3-2026-12-15@2026-12-15.r3`。
-**发布边界：** 不发布 DSH Market、不升级宿主、不开启 v1.0.3；内部验收报告、审计原稿、测试证据与旧候选包保留在开发环境，等待 Stage 7 统一处理，不随安装包分发、不提交公开仓库。
+**发布边界：** 不直接发布或改写 DSH Market、不升级宿主；市场收录与条目更新通过 `awesome-dsh-plugin` 的 PR 提交，以外部审核结果为准（本轮不发 Market PR）。内部验收报告、审计原稿、测试证据与旧候选包保留在开发环境，等待 Stage 7 统一处理，不随安装包分发、不提交公开仓库。v1.0.3 仅做 rc.4 最小兼容维护，不新增机制、不改推演规则，Formal/Pure 不可变与统一引擎边界不变。
 
 ## 1. 先读什么
 
@@ -35,7 +35,7 @@ $env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
 node --test --test-reporter=tap "source/test/*.test.mjs"
 ```
 
-- 安静环境运行；全量基线（v1.0.2）：**1143 项 / 24 套件 / 公开工作树 1141 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 与 `R2-FX2` 缺作者本地规则夹具）；本轮未在本地含作者夹具树复跑。`R2-FX2` 只证明本地作者规则夹具与公开替代物的逐字节等价，缺失时显式 skip，不伪造。唯一固定跳过为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失，保留 skip，不伪造）。
+- 安静环境运行；历史全量基线（v1.0.2，rc.5 依赖）：**1143 项 / 24 套件 / 公开工作树 1141 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 与 `R2-FX2` 缺作者本地规则夹具）。v1.0.3 候选在 DSH 0.3.0-rc.4 对应依赖下实际收集 **1146 项 / 24 套件，1144 通过 / 0 失败 / 2 跳过**；两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；详见 CHANGELOG v1.0.3 节。
 - 历史缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json` 及相关 wire 不可恢复；替代夹具为合成等价物，不计为通过。
 - 构建正式包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（等价于 pnpm pack + `check-package --tarball` + 实算 lock/SHA256SUMS + `verify-release`）。
 - 任何候选构建后必须重新实算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。
@@ -43,6 +43,6 @@ node --test --test-reporter=tap "source/test/*.test.mjs"
 ## 4. 发布与文档边界
 
 - 包内根文档：`README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。
-- 发布资产：`release/local-dsh-sekai-simulator-1.0.2.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.0.2.json`；包内不写自身哈希。`v1.0.1` 资产保持冻结，不再覆盖。
+- 发布资产：`release/local-dsh-sekai-simulator-1.0.3.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.0.3.json`；包内不写自身哈希。`v1.0.2`、`v1.0.1` 的 Tag、Release 与资产保持冻结，不再覆盖。
 - 公开仓库安全：只提交运行源码、公开测试、公开文档、截图、发布脚本与正式包；不提交内部报告/审计原稿/证据/真实故事记录/凭据/沙箱数据/旧候选包；不 force push、不改写历史；历史隐私风险单独报告。
 - 本地未跟踪的内部工作目录（如 `_stage6_work/`、`_r2_work/`、`_stage3_memory_audit/`、`corpus/`、`fixture/`、`probes/`）保留到 Stage 7 处理，不擅自删除，也不要 `git add -A`。

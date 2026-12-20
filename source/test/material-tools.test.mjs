@@ -6,12 +6,35 @@ import test from 'node:test'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import { RoleplayLabService } from '../index.js'
+import { apply as applyAgent } from '../agent.js'
 import { adoptMaterialCharacter, persistMaterialAdoption, installMaterialTools, materialProjection, readReceipts, authorMaterialIntent } from '../material-tools.js'
 import { materialCardId, materialDigest, normalizeOpening } from '../opening-materials.js'
 import { appendEvent } from '../store.js'
 import { RESIDENCY } from '../stage2/residency.js'
 import { seedBinding } from './fixtures/seed-binding.mjs'
+
+const scopedAgents = new Map()
+
+async function executableFor(service, name, agent) {
+  const canonical = scopedAgents.get(agent?.id) ?? agent
+  if (!service.ctx.tools.getAll(canonical).some(tool => tool.name === name)) return undefined
+  return {
+    execute: async (args, options = {}) => {
+      const batch = await service.ctx.tools.execute({
+        calls: [{ type: 'tool-call', id: `test-${name}`, name, arguments: JSON.stringify(args) }],
+        signal: options.signal ?? AbortSignal.timeout(2000),
+        agent: canonical,
+      })
+      const result = batch.results[0]?.result
+      if (!result) throw new Error(`no result for ${name}`)
+      if (result.isError) throw new Error(`tool ${name} failed: ${JSON.stringify(result.error)}`)
+      return result.value
+    },
+  }
+}
 
 async function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'sekai-material-tools-')); t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -20,15 +43,16 @@ async function setup(t) {
   const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   new SystemPrompt(service.ctx, {})
   new ToolsService(service.ctx)
+  service.ctx.tools.setRoot(new NativeToolRegistry('test-root'))
   await service.start(); service.deployDefaultRules()
   const { story } = await service.createStory({ title: 'dynamic', mode: 'pure', stage2: { enabled: false }, opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] } })
   await seedBinding(service, 'session-dynamic', story.id)
   service.materialLibrary.authorize(source)
-  const registration = installMaterialTools(service.ctx, service, { nativeSession: { id: 'session-dynamic', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }] }, turn: 1, step: 1 })
-  const executable = async (name, agent) => {
-    const set = await service.ctx.tools.resolve({ agent, signal: AbortSignal.timeout(2000) })
-    return service.ctx.tools.executable(name, agent, set)
-  }
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  scopedAgents.set(agent.id, agent)
+  const scoped = createScope(service.ctx, agent)
+  const registration = installMaterialTools(scoped.ctx, service, { nativeSession: { id: 'session-dynamic', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }] }, turn: 1, step: 1 })
+  const executable = async (name, caller) => executableFor(service, name, caller)
   assert.equal(registration.available, true)
   return { service, story, root, executable }
 }
@@ -207,16 +231,17 @@ test('BETA2-T6 prefix-named cards associate and read output is lossless JSON', a
   const service = new RoleplayLabService(new Context(), { dataDir, ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
   new SystemPrompt(service.ctx, {})
   new ToolsService(service.ctx)
+  service.ctx.tools.setRoot(new NativeToolRegistry('test-root'))
   await service.start(); service.deployDefaultRules()
   const { story } = await service.createStory({ title: 'prefix', mode: 'pure', opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] } })
   await seedBinding(service, 'session-prefix', story.id)
   service.materialLibrary.authorize(source)
-  installMaterialTools(service.ctx, service, { nativeSession: { id: 'session-prefix', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }] }, turn: 1, step: 1 })
   const agent = { id: 'session-prefix', session: { id: 'session-prefix' } }
-  const set = await service.ctx.tools.resolve({ agent, signal: AbortSignal.timeout(2000) })
-  const search = await service.ctx.tools.executable('sekai_material_search', agent, set).execute({ query: '沈岚' }, { agent, signal: AbortSignal.timeout(1000) })
+  scopedAgents.set(agent.id, agent)
+  installMaterialTools(createScope(service.ctx, agent).ctx, service, { nativeSession: { id: 'session-prefix', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }] }, turn: 1, step: 1 })
+  const search = await (await executableFor(service, 'sekai_material_search', agent)).execute({ query: '沈岚' }, { agent, signal: AbortSignal.timeout(1000) })
   const card = search.documents.find(doc => doc.kind === 'character')
-  const read = await service.ctx.tools.executable('sekai_material_read', agent, set).execute({ documentId: card.id, expectedSha256: card.sha256 }, { agent, signal: AbortSignal.timeout(2000) })
+  const read = await (await executableFor(service, 'sekai_material_read', agent)).execute({ documentId: card.id, expectedSha256: card.sha256 }, { agent, signal: AbortSignal.timeout(2000) })
   assert.match(read.text, /左腕旧烫伤/)
   assert.deepEqual(JSON.parse(JSON.stringify(read)), read, 'tool output has no undefined keys the host would reject')
   assert.equal(read.retention.status, 'retained')
@@ -450,4 +475,111 @@ test('Stage 3 integration: re-adopting a character preserves state, residency, k
   const ledger = service.storyLedgerForSend(storyId).events
   assert.deepEqual(ledger.find(entry => entry.id === turnEvent.id).actors, [oldId, kumikoId])
   assert.ok(ledger.some(entry => entry.id === authorEvent.id))
+})
+
+test('rc.4: pre-step refresh replaces an earlier no-turn registration so receipts record the current turn and step', async t => {
+  const { service } = await setup(t)
+  const agent = scopedAgents.get('session-dynamic')
+  const nativeSession = { id: 'session-dynamic', snapshotEvents: () => [{ seq: 2, type: 'turn/start', data: { turn: 1 } }, { seq: 8, type: 'turn/start', data: { turn: 5 } }, { seq: 9, type: 'assistant/message' }] }
+  agent.session.snapshotEvents = nativeSession.snapshotEvents
+
+  const initial = installMaterialTools(createScope(service.ctx, agent).ctx, service, { nativeSession: { id: 'session-dynamic', snapshotEvents: () => [] } })
+  assert.equal(initial.available, true)
+  assert.equal(initial.deduped, false, 'the no-turn install replaces the setup registration')
+
+  const refreshed = installMaterialTools(createScope(service.ctx, agent).ctx, service, { nativeSession, turn: 5, step: 2 })
+  assert.equal(refreshed.available, true)
+  assert.equal(refreshed.deduped, false)
+  assert.equal(refreshed.disposers.length, 2)
+
+  const repeated = installMaterialTools(createScope(service.ctx, agent).ctx, service, { nativeSession, turn: 5, step: 2 })
+  assert.equal(repeated.deduped, true)
+  assert.equal(repeated.disposers.length, 2)
+
+  const search = await (await executableFor(service, 'sekai_material_search', agent)).execute({ query: '丽奈' })
+  const read = await (await executableFor(service, 'sekai_material_read', agent)).execute({ documentId: search.documents[0].id, expectedSha256: search.documents[0].sha256 })
+  assert.ok(read)
+  const receipt = readReceipts(service.dataDir, service.getBinding('session-dynamic').storyId).at(-1)
+  assert.equal(receipt.evidence.turn, 5, JSON.stringify(receipt.evidence))
+  assert.equal(receipt.evidence.step, 2)
+  assert.equal(receipt.evidence.turnStartSeq, 8)
+})
+
+test('rc.4: default-on stage2 consider gate stays per-agent and drops when disabled', async t => {
+  const { service } = await setup(t)
+  const offAgent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  assert.equal(service.storyMeta(service.getBinding('session-dynamic').storyId).stage2.enabled, false)
+  assert.equal(service.ctx.tools.getAll(offAgent).some(tool => tool.name === 'character_consider'), false, 'explicit stage2=false omits consider')
+
+  const { story } = await service.createStory({
+    title: 'default-stage2', mode: 'formal',
+    opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] },
+  })
+  assert.equal(service.storyMeta(story.id).stage2.enabled, true, 'omitting stage2 keeps the default-on gate')
+  await seedBinding(service, 'session-stage2', story.id)
+  const agent = { id: 'session-stage2', session: { id: 'session-stage2' } }
+  const scoped = createScope(service.ctx, agent)
+  const noTurn = installMaterialTools(scoped.ctx, service, { nativeSession: { id: 'session-stage2' } })
+  assert.equal(noTurn.available, true)
+  assert.equal(noTurn.disposers.length, 3, 'default-on stage2 registers search/read/consider')
+  assert.equal(service.ctx.tools.getAll(agent).filter(tool => tool.name === 'character_consider').length, 1)
+  assert.equal(service.ctx.tools.getAll(offAgent).some(tool => tool.name === 'character_consider'), false, 'consider does not leak to another agent')
+
+  const refreshed = installMaterialTools(scoped.ctx, service, { nativeSession: agent.session, turn: 1, step: 1 })
+  assert.equal(refreshed.deduped, false)
+  assert.equal(refreshed.disposers.length, 3)
+  assert.equal(service.ctx.tools.getAll(agent).filter(tool => tool.name === 'character_consider').length, 1, 'turn refresh replaces consider instead of duplicating it')
+
+  const meta = service.storyMeta(story.id)
+  service.writeStoryMeta(story.id, { stage2: { ...meta.stage2, enabled: false } })
+  const disabled = installMaterialTools(scoped.ctx, service, { nativeSession: agent.session, turn: 1, step: 2 })
+  assert.equal(disabled.deduped, false)
+  assert.equal(disabled.disposers.length, 2, 'disabling stage2 removes only consider on the next pre-step')
+  assert.equal(service.ctx.tools.getAll(agent).some(tool => tool.name === 'character_consider'), false)
+  assert.ok(service.ctx.tools.getAll(agent).some(tool => tool.name === 'sekai_material_search'))
+  assert.ok(service.ctx.tools.getAll(agent).some(tool => tool.name === 'sekai_material_read'))
+})
+
+test('rc.4: claimed first-turn install lands before ToolStep.capture on a fresh unbound session', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'sekai-rc4-claimed-')); t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dataDir = join(root, 'data'); mkdirSync(dataDir)
+  const ctx = new Context()
+  const service = new RoleplayLabService(ctx, { dataDir, ruleIntegrity: 'production-r3' }, () => ({ active: [] }))
+  new SystemPrompt(ctx, {})
+  new ToolsService(ctx)
+  ctx.tools.setRoot(new NativeToolRegistry('test-root'))
+  await service.start(); service.deployDefaultRules()
+  service.journeyWorkspaceForSession = async () => ({ workspace: { id: 'ws-claimed', sessionIds: ['session-claimed'] } })
+  service.ensureStorySession = async (storyId, { sessionId }) => {
+    await seedBinding(service, sessionId, storyId)
+    return service.getBinding(sessionId)
+  }
+  service.pinStoryTitle = () => {}
+  applyAgent(ctx)
+
+  const sessionId = 'session-claimed'
+  const nativeSession = {
+    id: sessionId, agentPreset: 'roleplay-lab', header: { id: sessionId, agentPreset: 'roleplay-lab' },
+    isSeeded: false, inheritedEventCount: 0, snapshotEvents: () => [],
+  }
+  const agent = { id: sessionId, session: nativeSession }
+  agent.ctx = createScope(ctx, agent).ctx
+  assert.equal(service.getBinding(sessionId), null, 'fresh session starts unbound')
+  assert.equal(service.nativeJourneyPending(sessionId), false)
+
+  ctx.emit('agent/inbox/claimed', {
+    agent, turn: { id: 'turn-1' },
+    message: { id: 'm-author', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '故事从雨夜的车站开始。' }] },
+  })
+
+  assert.equal(service.nativeJourneyPending(sessionId), true, 'startNativeJourney marked its pending start synchronously')
+  const captured = ToolStep.capture(ctx.tools, agent).declarations.map(tool => tool.name)
+  for (const name of ['sekai_material_search', 'sekai_material_read', 'character_consider']) {
+    assert.ok(captured.includes(name), `rc.4 first-step capture includes ${name}; got ${captured.join(',')}`)
+  }
+  for (let i = 0; i < 100 && !service.getBinding(sessionId); i++) await new Promise(resolve => setTimeout(resolve, 5))
+  const binding = service.getBinding(sessionId)
+  assert.ok(binding?.storyId, 'claimed handler created and bound the story')
+  assert.equal(service.nativeJourneyPending(sessionId), false, 'pending marker is cleared after the start settles')
+  assert.match(service.storyMeta(binding.storyId).title, /故事从雨夜的车站开始/)
 })

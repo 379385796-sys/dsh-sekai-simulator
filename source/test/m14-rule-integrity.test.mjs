@@ -22,7 +22,7 @@ const id = 'm14-bound-story'
 
 async function setup({ policy = 'production', pack = sources, mode, dataDir = mkdtempSync(join(tmpdir(), 'sekai-m14-')), storyId } = {}) {
   const ctx = new Context()
-  const systemPrompt = new SystemPrompt(ctx, {})
+  const systemPrompt = new SystemPrompt(ctx, SystemPrompt.Config({}))
   const llm = new LlmRuntime(ctx)
   const calls = []
   // Use the real LlmRuntime waterfall. The terminal adapter stub never uses a network.

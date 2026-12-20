@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-sekai-simulator",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "description": "SEKAI Simulator：面向 DeepSeek Harness 的人物与故事推演引擎（AI-powered Fanfiction, Roleplay & Story Simulation Engine）。",
@@ -43,46 +43,29 @@
     "client": {
       "platform": "web",
       "inject": [
-        "dsh-client-ui-session",
-        "dsh-client-ui-workspace",
-        "dsh-client-ui-layout",
-        "dsh-client-ui-conversation",
-        "dsh-client-ui-chat",
-        "dsh-client-ui-settings",
-        "dsh-client-ui-sidebar-right",
-        "dsh-client-ui-tool",
-        "dsh-client-locale",
-        "dsh-client-ui-primitives"
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-primitives"
       ]
     }
   },
   "engines": {
-    "dsh": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
-    "node": ">=24.9.0"
+    "dsh": "0.3.0-rc.4",
+    "node": "^24.22.3 || >=26.13.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-scope": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5"
-  },
-  "peerDependenciesMeta": {
-    "@deepseek-ai/cordis": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-llm": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-home-paths": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-scope": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tools": {
-      "optional": true
-    }
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-scope": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
   },
   "dependencies": {
     "zod": "4.4.3"

@@ -198,7 +198,7 @@ export function ensureAgentAdmission(ctx, agent) {
   // registered on an inherited ancestor scope (e.g. dsh-mnemon's plugin scope)
   // are visible to this agent's own tool resolution but absent from that view.
   // Pass the agent so the denied-name scan matches what `tools.resolve` sees.
-  try { visible = agent.ctx.tools.definitions(agent).map((tool) => tool.name) } catch { visible = [] }
+  try { visible = agent.ctx.tools.getAll(agent).map((tool) => tool.name) } catch { visible = [] }
   const denied = deniedToolNames(policy, visible)
   for (const name of denied) {
     if (state.deniedTools.has(name)) continue
@@ -304,14 +304,6 @@ export function apply(ctx) {
     nativeStartErrors.delete(agent)
     nativeStarts.delete(agent)
     try {
-      // 原生首条消息可能在插件挂载前就已完成 agent/created；工具条件在
-      // tools.resolve 时才求值，而 claimed 恰在 resolve 之前同步触发。这里
-      // 补注册，避免首轮工具表缺少资料工具。重复调用按 agent 去重。
-      installMaterialTools(agent.ctx, ctx.roleplayLab, { nativeSession: agent.session })
-    } catch (error) {
-      ctx.logger?.warn?.('roleplay-lab: 首轮资料工具注册失败: %s', error?.message ?? error)
-    }
-    try {
       // 官方 Fork 的子会话继承了父会话历史，不是可供「原生首条」开局的空白新会话；
       // 跳过开局创建，交由 pre-step / llm 发送边界按未认领分支给出可见拒绝与认领入口。
       // （startNativeJourneyTask 内还会再次按宿主 isSeeded/inheritedEventCount 兜底。）
@@ -327,6 +319,14 @@ export function apply(ctx) {
     } catch (error) {
       nativeStartErrors.set(agent, error)
       ctx.logger?.warn?.('roleplay-lab: 原生首条消息自动开局失败: %s', error?.message ?? error)
+    }
+    try {
+      // rc.4 snapshots tools for the step after this claimed handler returns.
+      // `startNativeJourney` marks its pending start synchronously, so install
+      // after it to make the first-turn material tools visible to that capture.
+      installMaterialTools(agent.ctx, ctx.roleplayLab, { nativeSession: agent.session })
+    } catch (error) {
+      ctx.logger?.warn?.('roleplay-lab: 首轮资料工具注册失败: %s', error?.message ?? error)
     }
   })
   const partsOf = (context) => {

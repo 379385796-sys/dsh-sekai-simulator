@@ -19,7 +19,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { createSession as createNativeSession } from './fixtures/rc4-session.mjs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { RoleplayLabService } from '../index.js'
 import {
@@ -77,7 +77,7 @@ async function fixture({ bind = true, createSession = true, contextStateOf } = {
   const created = await env.service.createStory({ title: `M5-D ${++storySeq}` })
   const storyId = created.story.id
   if (bind) await seedBinding(env.service, SESSION, storyId)
-  const session = createSession ? Session.create(SessionId(SESSION)) : null
+  const session = createSession ? createNativeSession(SESSION) : null
   if (session) env.sessions.set(SESSION, session)
   const agent = session
     ? { session, ctx: { get: name => (name === 'roleplayLab' ? env.service : undefined) } }
