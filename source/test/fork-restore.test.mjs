@@ -6,7 +6,7 @@ import test from 'node:test'
 import { createHash } from 'node:crypto'
 import { restoreEvidence, restoreOfficialFork, ledgerPrefixAt } from '../fork-restore.js'
 import { NativeForkRegistry } from '../native-fork.js'
-import { installOfficialForkAutomation } from '../official-fork-automation.js'
+import { adoptOfficialAutomatically, installOfficialForkAutomation } from '../official-fork-automation.js'
 import { writeSnapshotManifest } from '../snapshot-identity.js'
 
 const host = [
@@ -195,6 +195,21 @@ test('BETA2-F8 host session event automatically restores unique official fork wi
   assert.deepEqual(restored.cardIds, ['parent-before'])
 })
 
+test('Phase 06 F14 automatic adoption never restores the stale discovery snapshot after verification sees a changed parent', async t => {
+  const h = officialHarness(t)
+  let parentReads = 0
+  const changedParent = { ...h.parent, events: h.parent.events.map(event => event.seq === 4 ? { ...event, data: { message: { content: [{ type: 'text', text: 'CHANGED BEFORE VERIFY' }] } } } : event) }
+  h.service.ctx = { get: name => name === 'sessionQuery' ? { readSession: async id => {
+    if (id === 'parent') { parentReads += 1; return parentReads === 1 ? h.parent : changedParent }
+    return h.child
+  } } : undefined }
+  await assert.rejects(() => adoptOfficialAutomatically(h.service, 'child'), /精确前缀/)
+  assert.equal(parentReads, 2)
+  assert.equal(h.bindings.has('child'), false)
+  assert.equal(h.registry.get('child'), null)
+  assert.equal(existsSync(h.service.storyDir('story-fork-child')), false)
+})
+
 test('BETA2-F9 persistence failure leaves retryable unbound directory and no claimed record', async t => {
   const h = officialHarness(t)
   const input = { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child }
@@ -224,6 +239,28 @@ test('BETA2-F10 snapshot dynamic identities are retained while later dynamic ide
   assert.equal(receipts.some(receipt => receipt.documentId === 'body-after'), false)
   assert.equal(receipts.some(receipt => receipt.documentId === 'body-before'), true)
   assert.deepEqual(JSON.parse(readFileSync(join(childDir, 'dynamic-cards.json'), 'utf8')).cards.map(card => card.id), ['card-a'])
+})
+
+test('Phase 06 F13 computed empty dynamic-card scope excludes every unadopted snapshot identity', async t => {
+  const h = officialHarness(t)
+  const snapshot = join(h.parentDir, 'snapshots', 'rev-001')
+  writeFileSync(join(snapshot, 'story.json'), JSON.stringify({
+    id: 'story-parent', mode: 'formal', cardIds: ['card-b'], cardId: 'card-b',
+    viewpointCardId: 'card-b', playerCardId: 'card-b', stateVersion: 2, sceneVersion: 3,
+    assets: { bodyCards: { 'card-b': { documentId: 'body-b' } } },
+  }))
+  writeFileSync(join(snapshot, 'material-receipts.json'), JSON.stringify({ receipts: [] }))
+  writeSnapshotManifest(snapshot, { name: 'rev-001', ledgerSeq: 0 })
+  writeFileSync(join(h.parentDir, 'dynamic-cards.json'), JSON.stringify({ cards: [{ id: 'card-b', sha256: 'b', raw: 'B AFTER CUTOFF' }] }))
+  const result = await restoreOfficialFork(h.service, { parentSessionId: 'parent', childSessionId: 'child', atSeq: 4, parent: h.parent, child: h.child })
+  assert.equal(result.status, 'restored', JSON.stringify(result))
+  const story = JSON.parse(readFileSync(join(h.service.storyDir(result.storyId), 'story.json'), 'utf8'))
+  assert.deepEqual(story.cardIds, [])
+  assert.equal(story.cardId, null)
+  assert.equal(story.viewpointCardId, null)
+  assert.equal(story.playerCardId, null)
+  assert.deepEqual(story.assets.bodyCards, {})
+  assert.equal(readFileSync(join(h.service.storyDir(result.storyId), 'story.json'), 'utf8').includes('B AFTER CUTOFF'), false)
 })
 
 test('BETA2-F5 ledger prefix excludes later author edits and retractions', () => {

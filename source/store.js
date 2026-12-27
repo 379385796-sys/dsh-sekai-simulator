@@ -776,14 +776,54 @@ export function invertStateDiffHunks(currentText, hunks, { beforeStateHash = '' 
       next = next.replace(appliedSpan, revertedSpan)
       continue
     }
-    // 仅替换/删除类（beforeText 非空）允许按 revertedSpan 判定“已撤销”；纯插入的 beforeText 为空，
-    // 退化串只是上下文锚点本身，绝不能把“作者改写了插入行”误判为已撤销（由整文 beforeStateHash 处理）。
+    // 撤销后的目标状态仍可用上下文唯一锚定：替换/删除按完整 revertedSpan；
+    // 纯插入的 beforeText 为空，revertedSpan 退化为上下文锚点本身，只有在锚点
+    // 唯一且没有残留插入文本时才可判定“已撤销”。作者改写插入行会使锚点不成立，
+    // 多个相同锚点会因不唯一而拒绝，绝不猜测删除位置。
     if (appliedCount === 0 && hunk.beforeText !== '' && countOccurrences(next, revertedSpan) === 1) {
       continue
+    }
+    if (appliedCount === 0 && hunk.beforeText === '' && hunk.afterText !== '') {
+      // 纯插入撤销后不能只看上下文锚点存在：作者可能把插入行改写成了别的内容，
+      // 锚点仍在。因此还必须确认原文边界位置精确恢复：文末插入须恰好回到文末，
+      // 文首插入须恰好回到文首；中间插入由 contextBefore+contextAfter 的唯一邻接证明。
+      let alreadyReverted = false
+      if (revertedSpan === '') alreadyReverted = next === ''
+      else if (countOccurrences(next, revertedSpan) === 1) {
+        if (hunk.contextAfter === '') alreadyReverted = next.endsWith(revertedSpan)
+        else if (hunk.contextBefore === '') alreadyReverted = next.startsWith(revertedSpan)
+        else alreadyReverted = true
+      }
+      if (alreadyReverted) continue
     }
     return { ok: false, reason: `变更块与当前 state.md 来源冲突（匹配 ${appliedCount} 处），未强行删除或覆盖作者内容。`, matches: appliedCount }
   }
   return { ok: true, text: next }
+}
+
+/**
+ * replace 的幂等应用。with 包含 find（例如 `HP: 10` → `HP: 10/20`）时，
+ * 不能简单按子串再替换一次；先跳过已经完整的 with 片段，只替换其外的 find。
+ * 这样 `applyStateChanges(applyStateChanges(text, c), c)` 不会变成 `/20/20`，
+ * 同时仍能一次替换同一原文中的多个 find（包括与已应用片段并存的旧值）。
+ */
+function replaceAllIdempotent(text, find, withText) {
+  if (find === '' || !withText.includes(find)) return text.split(find).join(withText)
+  let result = ''
+  let index = 0
+  while (index < text.length) {
+    if (text.startsWith(withText, index)) {
+      result += withText
+      index += withText.length
+    } else if (text.startsWith(find, index)) {
+      result += withText
+      index += find.length
+    } else {
+      result += text[index]
+      index += 1
+    }
+  }
+  return result
 }
 
 export function applyStateChanges(stateText, changes) {
@@ -797,8 +837,10 @@ export function applyStateChanges(stateText, changes) {
       continue
     }
     if (change.op === 'replace') {
-      if (text.includes(change.find)) {
-        text = text.split(change.find).join(String(change.with ?? ''))
+      const find = String(change.find ?? '')
+      const withText = String(change.with ?? '')
+      if (text.includes(find)) {
+        text = replaceAllIdempotent(text, find, withText)
         continue
       }
       if (containsBlock(text, change.with)) continue

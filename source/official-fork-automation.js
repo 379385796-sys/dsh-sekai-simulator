@@ -51,11 +51,25 @@ export async function adoptOfficialAutomatically(service, childSessionId) {
   const input = { ...candidate, parent, child }
   const inspected = inspectOfficialFork(service, input)
   if (inspected.status !== 'ready') return inspected
-  return service.nativeForks.adoptOfficial({ ...candidate, preparedAt: child.session.createdAt ?? Date.now(), verify: async () => {
+  const adoptInput = { ...candidate, preparedAt: child.session.createdAt ?? Date.now() }
+  let verified = null
+  adoptInput.verify = async () => {
     const currentChild = await sessionRecord(service.ctx, candidate.childSessionId)
     const currentParent = await sessionRecord(service.ctx, candidate.parentSessionId)
     if (!currentChild || !currentParent) throw new Error('官方分支来源已不可核验。')
-  } }, () => restoreOfficialFork(service, input))
+    // Automatic adoption mutates host state without an author prompt. It may only
+    // proceed on the same fresh snapshot that is actually restored, never on the
+    // discovery-time copy.
+    const checked = inspectOfficialFork(service, { ...candidate, parent: currentParent, child: currentChild })
+    if (checked.status !== 'ready') throw new Error('官方分支恢复证据在自动认领前已变化。')
+    adoptInput.parentStoryId = checked.parentStoryId
+    adoptInput.inheritedEventCount = currentChild.inheritedEventCount ?? currentChild.live?.inheritedEventCount
+    verified = { parent: currentParent, child: currentChild }
+  }
+  return service.nativeForks.adoptOfficial(adoptInput, () => {
+    if (!verified) throw new Error('官方分支尚未完成最新宿主快照核验。')
+    return restoreOfficialFork(service, { ...candidate, parent: verified.parent, child: verified.child })
+  })
 }
 
 export function installOfficialForkAutomation(ctx, service) {

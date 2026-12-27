@@ -249,6 +249,20 @@ describe('状态变更应用', () => {
     const twice = applyStateChanges(once, changes)
     assert.equal(twice, once)
   })
+
+  it('replace 的 with 包含 find 时仍幂等，不重复叠加后缀', () => {
+    const changes = [{ target: 'state', op: 'replace', find: 'HP: 10', with: 'HP: 10/20' }]
+    const once = applyStateChanges('HP: 10\nMP: 5\n', changes)
+    assert.equal(once, 'HP: 10/20\nMP: 5\n')
+    assert.equal(applyStateChanges(once, changes), once)
+    assert.equal(applyStateChanges(applyStateChanges(once, changes), changes), once)
+  })
+
+  it('replace 跳过已应用片段，同时替换并存的多个旧值与后写的新值', () => {
+    const change = { target: 'state', op: 'replace', find: 'HP: 10', with: 'HP: 10/20' }
+    assert.equal(applyStateChanges('HP: 10\nHP: 10\n', [change]), 'HP: 10/20\nHP: 10/20\n')
+    assert.equal(applyStateChanges('HP: 10\nHP: 10/20\n', [change]), 'HP: 10/20\nHP: 10/20\n')
+  })
 })
 
 describe('原子写入', () => {

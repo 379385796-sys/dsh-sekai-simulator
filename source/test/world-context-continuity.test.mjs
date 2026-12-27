@@ -103,6 +103,82 @@ test('prompt assembly injects frame-labelled narrative evidence but never grants
   assert.equal(readFileSync(join(dir, 'scene.json'), 'utf8').includes('09:20'), true)
 })
 
+test('M6C: narrative history and scene-seed excerpts never bypass secret viewpoint redaction', async (t) => {
+  const { service } = await makeService(t)
+  const cards = [{ id: 'alice', name: '爱丽丝' }, { id: 'bob', name: '鲍勃' }]
+  const secret = '保险箱密码是4721'
+  const { story } = await service.createStory({
+    title: '叙事秘密视角隔离', mode: 'formal', cardIds: ['alice', 'bob'], viewpointCardId: 'bob',
+    playerCardId: null, stage2: { enabled: true },
+    opening: { continuation: '', rawPrompt: '开始', sections: {}, files: [], settings: {}, attachments: [] },
+  })
+  const storyId = story.id
+  const dir = service.storyDir(storyId)
+  await service.updateScene(storyId, {
+    time: '夜里 23:10', location: '上锁的书房', presence: { status: 'listed', names: ['爱丽丝', '鲍勃'] },
+  })
+  // 作者设定：爱丽丝知道密码，鲍勃被明确排除；故事当前以鲍勃为叙事视角。
+  appendEvent(dir, {
+    id: 'e-author-secret', seq: 1, storyId, kind: 'author', authority: 'author', derivation: 'author-edit',
+    status: 'committed', summary: '作者设定秘密', facts: [{ proposition: secret }],
+    knowledgeEffects: [{ who: 'alice', proposition: secret, source: 'witnessed' }],
+    secretFrom: ['bob'], evidence: {},
+  })
+  const prose = `书房里只亮着一盏台灯。爱丽丝低声念出${secret}，随后把纸条折好。`
+  appendEvent(dir, buildTurnEvent({
+    storyId, sessionId: 's-secret-view', turnSeq: 1, messageSeq: 23, assistantText: prose, authorText: '',
+  }))
+
+  // 原文仍作为历史保存，并带上与结构化记忆同源的限知元数据；只是不允许注入鲍勃视角。
+  const cached = service.memoryDocsFor(storyId)
+  const secretDoc = cached.narrativeDocs.find(doc => String(doc.text).includes(secret))
+  assert.ok(secretDoc, '秘密原文不应被从历史索引删除')
+  assert.ok(Array.isArray(secretDoc.secretFrom) && secretDoc.secretFrom.includes('bob'))
+  const parts = service.promptPartsForStory(storyId, {
+    sessionId: 's-secret-view', query: '保险箱 密码 4721 爱丽丝',
+  })
+  assert.equal(parts.narrativeFacts.includes('4721'), false)
+  assert.equal(parts.narrativeFacts.includes('把纸条折好'), false)
+  assert.equal(parts.meta.narrativeFactHits, 0)
+  const seed = service.sceneSeedToolPayload({ storyId, query: '保险箱 密码 4721 爱丽丝' })
+  assert.equal(JSON.stringify(seed).includes('4721'), false)
+  assert.equal(service.knowledgeView(storyId).facts.find(fact => fact.proposition === secret)?.secretFrom.includes('bob'), true)
+})
+
+test('narrative evidence cache invalidates when host text evidence becomes available or changes', async (t) => {
+  const { service } = await makeService(t)
+  const { storyId, dir } = await makeStory(service)
+  appendEvent(dir, buildTurnEvent({
+    storyId, sessionId: 's-evidence', turnSeq: 1, messageSeq: 11,
+    assistantText: `${WORLD_SENTENCE}${NPC_SENTENCE}`, authorText: '',
+  }))
+  const unavailable = service.memoryDocsFor(storyId)
+  const originalCtx = service.ctx
+  const originalSessionForStory = service.sessionForStory
+  const nativeEvents = [{ seq: 1, type: 'user/message', data: { id: 'native-message-1' } }]
+  const session = { id: 'host-session-evidence', header: { id: 'host-session-evidence' }, snapshotEvents: () => nativeEvents }
+  try {
+    service.ctx = {
+      get(name) {
+        if (name === 'agents') return { get: id => id === 'host-session-evidence' ? { session } : undefined }
+        if (name === 'sessions') return { get: id => id === 'host-session-evidence' ? session : undefined }
+        return originalCtx.get?.(name)
+      },
+    }
+    service.sessionForStory = () => 'host-session-evidence'
+    const available = service.memoryDocsFor(storyId)
+    assert.notEqual(available.key, unavailable.key)
+    assert.notEqual(available, unavailable, 'must rebuild rather than reuse the host-evidence-missing index')
+    nativeEvents.push({ seq: 2, type: 'assistant/message', data: { id: 'native-message-2' } })
+    const changed = service.memoryDocsFor(storyId)
+    assert.notEqual(changed.key, available.key)
+    assert.notEqual(changed, available)
+  } finally {
+    service.ctx = originalCtx
+    service.sessionForStory = originalSessionForStory
+  }
+})
+
 test('context frame field order, revision identity and lifecycle=false fallback are coherent', async (t) => {
   const { service } = await makeService(t)
   const { storyId } = await makeStory(service)

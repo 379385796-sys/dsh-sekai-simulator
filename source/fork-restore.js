@@ -226,7 +226,11 @@ async function restoreOfficialForkLocked(service, input = {}) {
     if (snapshot) {
       const snapshotStory = json(join(snapshot, 'story.json'))
       if (!snapshotStory) throw new Error('历史快照元数据不可读。')
-      const allowed = new Set([...(snapshotStory.cardIds ?? []).filter(id => !inspected.scopedCardIds?.size || inspected.scopedCardIds.has(id)), ...prefixCards.map(card => card.id)])
+      // scopedCardIds === null means no snapshot-scope filter was computed.
+      // An empty Set is a computed "allow none" verdict and must not fall back to all ids.
+      const scopedIds = inspected.scopedCardIds
+      const snapshotAllowed = (snapshotStory.cardIds ?? []).filter(id => scopedIds === null || scopedIds.has(id))
+      const allowed = new Set([...snapshotAllowed, ...prefixCards.map(card => card.id)])
       story.cardIds = [...allowed]
       story.cardId = allowed.has(snapshotStory.cardId) ? snapshotStory.cardId : story.cardIds[0] ?? null
       story.viewpointCardId = allowed.has(snapshotStory.viewpointCardId) ? snapshotStory.viewpointCardId : null

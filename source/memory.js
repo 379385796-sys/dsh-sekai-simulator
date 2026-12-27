@@ -1234,7 +1234,7 @@ function namesForNarrative(card, playerCardId) {
  * 保留原文、事件来源（eventId/seq/turnId）、时序（storyTime/location）与来源属性
  * （prose 证据、含引语标记），绝不把传闻/意愿/误认升级为客观事实。
  */
-export function buildNarrativeFactDocs({ events = [], cast = [], authorAliases = [], playerCardId = null, nativeEvents = [] } = {}) {
+export function buildNarrativeFactDocs({ events = [], cast = [], authorAliases = [], playerCardId = null, nativeEvents = [], knowledge = null } = {}) {
   const docs = []
   const diagnostics = []
   const castNames = cast.flatMap(card => {
@@ -1289,6 +1289,9 @@ export function buildNarrativeFactDocs({ events = [], cast = [], authorAliases =
       })
     })
   }
+  // 与结构化记忆共用同一份秘密/撤回/未决绑定判定；叙事原文同样只是注入帧，
+  // 不删除历史证据，但不得绕过 M6-C 的视角可见性。纯函数调用方不传 knowledge 时保持旧行为。
+  attachSecretVisibility(docs, knowledge, { cast })
   return { docs, diagnostics }
 }
 
@@ -1301,8 +1304,19 @@ export function selectNarrativeFacts(index, query, {
   limit = NARRATIVE_FACT_LIMIT,
   excludeTexts = [],
   excludeEventIds = [],
+  // 与 selectMemory 共用 audience 契约；未传时保持纯词法检索的旧调用行为。
+  visibility = null,
 } = {}) {
-  const empty = () => ({ hits: [], usedChars: 0, budgetChars, excluded: [] })
+  const visibilityContext = visibility?.audience ? visibility : null
+  const visibilitySummary = visibilityContext ? {
+    version: visibilityContext.version ?? MEMORY_VISIBILITY_VERSION,
+    determinate: Boolean(visibilityContext.audience.determinate),
+    reason: visibilityContext.audience.reason ?? null,
+    viewpointCardId: visibilityContext.audience.viewpointCardId ?? null,
+    presentCardIds: [...(visibilityContext.audience.presentCardIds ?? [])],
+    scoped: 0, redacted: 0, undetermined: 0,
+  } : null
+  const empty = () => ({ hits: [], usedChars: 0, budgetChars, excluded: [], ...(visibilitySummary ? { visibility: visibilitySummary } : {}) })
   if (!index || typeof query !== 'string' || query.trim() === '') return empty()
   const ranked = index.rank(query).filter(hit => hit.doc?.recallClass === 'narrative-fact')
   if (ranked.length === 0) return empty()
@@ -1315,6 +1329,29 @@ export function selectNarrativeFacts(index, query, {
   for (const hit of ranked) {
     if (hit.score < threshold) break
     const doc = hit.doc
+    if (doc.lifecycle?.status === 'source-retracted') {
+      excluded.push({ id: doc.id, evidenceId: doc.evidenceId, reason: 'source-retracted-current-authority' })
+      continue
+    }
+    // 叙事证据是额外召回，不承担展示受限知识或主观信念的职责。对本帧不是
+    // 明确 `show` 的文档一律不注入：scope 即使视角知情也可由结构化记忆帧
+    // 带限知契约提供，避免原始全文绕过逐绑定裁剪。
+    if (visibilityContext) {
+      const verdict = classifyMemoryVisibility(doc, visibilityContext.audience, visibilityContext.cast ?? [])
+      if (verdict.verdict !== 'show') {
+        if (verdict.verdict === 'redact') visibilitySummary.redacted += 1
+        else if (verdict.verdict === 'scope') visibilitySummary.scoped += 1
+        else visibilitySummary.undetermined += 1
+        excluded.push({
+          id: doc.id, evidenceId: doc.evidenceId,
+          reason: verdict.verdict === 'redact'
+            ? 'secret-redacted-for-viewpoint'
+            : (verdict.verdict === 'undetermined' ? 'visibility-undetermined' : 'restricted-knowledge-not-injected'),
+          detail: verdict.reason,
+        })
+        continue
+      }
+    }
     if (excludedSet.has(String(doc.evidenceId))) {
       excluded.push({ id: doc.id, evidenceId: doc.evidenceId, reason: 'recent-visible-event' })
       continue
@@ -1331,7 +1368,7 @@ export function selectNarrativeFacts(index, query, {
     hits.push(doc)
     usedChars += text.length
   }
-  return { hits, usedChars, budgetChars, excluded }
+  return { hits, usedChars, budgetChars, excluded, ...(visibilitySummary ? { visibility: visibilitySummary } : {}) }
 }
 
 export function formatNarrativeFactFrame(result) {

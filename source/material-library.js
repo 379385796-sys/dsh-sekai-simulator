@@ -90,12 +90,22 @@ export class MaterialLibrary {
     renameSync(temp, this.file)
   }
 
-  /** 轻量失效检查：只比较目录元数据（路径/大小/mtime），有变化才重新索引。 */
-  refreshIfStale(maxAgeMs = 5000) {
+  /**
+   * 轻量失效检查：只比较目录元数据（路径/大小/mtime），有变化才重新索引。
+   * force 供工具在复用检索结果前复核授权资料：重新读取正文并比对 sha256，
+   * 覆盖“同大小且把 mtime 恢复原值”的更新，不改变其他调用方的节流。
+   */
+  refreshIfStale(maxAgeMs = 5000, { force = false } = {}) {
     this.assertHealthy()
     const now = Date.now()
-    if (now - this.lastRefreshAt < Math.max(1000, maxAgeMs)) return false
+    if (!force && now - this.lastRefreshAt < Math.max(1000, maxAgeMs)) return false
     this.lastRefreshAt = now
+    if (force) {
+      const roots = this.data.roots.filter(item => item.enabled)
+      const before = JSON.stringify(this.data.documents)
+      for (const root of roots) this.index(root.id)
+      return JSON.stringify(this.data.documents) !== before
+    }
     let changed = false
     for (const root of this.data.roots.filter(item => item.enabled)) {
       try {
@@ -110,7 +120,7 @@ export class MaterialLibrary {
             if (stat.isSymbolicLink()) continue
             if (entry.isDirectory()) walk(full, depth + 1)
             else if (entry.isFile() && TEXT_EXT.has(extname(entry.name).toLowerCase()) && stat.size <= MAX_BYTES) {
-              seen.add(`${relative(realRoot, realpathSync(full)).replaceAll('\\', '/')}|${stat.size}|${Math.floor(stat.mtimeMs)}`)
+              seen.add(`${relative(realRoot, realpathSync(full)).replaceAll('\\', '/')}|${stat.size}|${stat.mtimeMs}`)
             }
           }
         }
@@ -177,7 +187,7 @@ export class MaterialLibrary {
             if (bytes.includes(0)) continue
             const text = bytes.toString('utf8')
             if (text.includes('\uFFFD')) continue
-            docs.push({ id: `doc-${sha256(root.id + ':' + rel).slice(0, 20)}`, rootId: root.id, relativePath: rel, name: basename(rel), kind: kindOf(rel), stem: stem(rel), aliases: [], size: stat.size, mtimeMs: Math.floor(stat.mtimeMs), sha256: sha256(bytes) })
+            docs.push({ id: `doc-${sha256(root.id + ':' + rel).slice(0, 20)}`, rootId: root.id, relativePath: rel, name: basename(rel), kind: kindOf(rel), stem: stem(rel), aliases: [], size: stat.size, mtimeMs: stat.mtimeMs, sha256: sha256(bytes) })
           }
         }
       }
@@ -199,6 +209,33 @@ export class MaterialLibrary {
       const text = norm([doc.relativePath, doc.name, doc.stem, ...doc.aliases].join(' '))
       return terms.every(term => text.includes(term))
     }).slice(0, Math.max(1, Math.min(30, limit))).map(doc => this.publicDoc(doc))
+  }
+
+  /**
+   * 仅失效于用户已授权资料集合的确定性快照标识。用于会话内复用检索结果：
+   * 新增/修改/撤销目录或文件都会改变标识，未生效的旧结果不会跨版本复用。
+   */
+  revision() {
+    this.assertHealthy()
+    const roots = this.data.roots.filter(root => root.enabled)
+      .map(({ id, path }) => ({ id, path })).sort((a, b) => a.id.localeCompare(b.id))
+    const enabled = new Set(roots.map(root => root.id))
+    const documents = this.data.documents.filter(doc => enabled.has(doc.rootId))
+      .map(({ id, rootId, relativePath, name, kind, stem: label, aliases, size, mtimeMs, sha256: digest }) => ({ id, rootId, relativePath, name, kind, stem: label, aliases, size, mtimeMs, sha256: digest }))
+      .sort((a, b) => a.id.localeCompare(b.id))
+    return sha256(JSON.stringify({ schema: SCHEMA, roots, documents }))
+  }
+
+  /** 检索未命中时的有界目录元数据；只含文件名/类别计数，不含文件正文或剧情事实。 */
+  catalog({ kind = null, limit = 20 } = {}) {
+    this.assertHealthy()
+    const enabled = new Map(this.data.roots.filter(root => root.enabled).map(root => [root.id, root]))
+    const docs = this.data.documents.filter(doc => enabled.has(doc.rootId))
+    const counts = {}
+    for (const doc of docs) counts[doc.kind] = (counts[doc.kind] ?? 0) + 1
+    const eligible = kind ? docs.filter(doc => doc.kind === kind) : docs
+    const names = [...new Set(eligible.map(doc => doc.name))].sort((a, b) => a.localeCompare(b)).slice(0, Math.max(0, Math.min(40, limit)))
+    return { authorizedDocuments: docs.length, eligibleDocuments: eligible.length, byKind: counts, names, namesTruncated: names.length < new Set(eligible.map(doc => doc.name)).size }
   }
 
   publicDoc(doc) {

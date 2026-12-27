@@ -23,8 +23,13 @@ const receiptFile = (dir, storyId) => join(dir, 'stories', storyId, 'material-re
 const installedToolScopes = new WeakMap()
 const installedToolAgents = new WeakMap()
 const installedToolContexts = new WeakMap()
+const MATERIAL_SEARCH_KINDS = new Set(['character', 'body', 'supplement', 'world', 'time'])
+const MATERIAL_SEARCH_CACHE_LIMIT = 64
 const STORY_WRITE_BLOCK_CODES = new Set(['E_STORY_ARCHIVED', 'E_STORY_PURGING'])
 const storyWriteBlocked = error => STORY_WRITE_BLOCK_CODES.has(error?.code)
+
+const materialQueryText = value => String(value ?? '').normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase()
+const materialQueryTerms = value => [...new Set(materialQueryText(value).split(' ').filter(Boolean))].sort()
 
 export const MATERIAL_STORE_UNREADABLE = 'E_MATERIAL_STORE_UNREADABLE'
 
@@ -332,17 +337,109 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     const sessionId = String(agent?.session?.id ?? agent?.id ?? '')
     return Boolean(service.getBinding(sessionId)?.storyId || service.nativeJourneyPending?.(sessionId))
   }
+  // Per installed agent scope. Exact/equivalent searches reuse the last result
+  // only while the authorized library snapshot is unchanged. A bounded cache
+  // also remembers empty results so a stricter superset query cannot loop.
+  const materialSearchStates = new Map()
+  const searchGuidance = 'No authorized document matched this completed search. This is not an error, a missing rule, or missing state. Do not retry this query or synonyms, shorter/broader terms, category names, or kind variants; use the bounded catalog only as index metadata. A different, specific document name may still be searched. An ordinary NPC without a card can act and be narrated normally from established rules, story and context; do not invent reference facts.'
+  const matchedGuidance = 'This search returned authorized document metadata, not the document text. If the author asked you to read or check the material, call sekai_material_read with a returned documentId before narrating; do not search the same name again. Otherwise continue normally without inventing reference facts.'
+  const reusedGuidance = 'This exact or equivalent search was already completed against the current authorized library snapshot. These are its current results; do not search again for the same name. If the author asked you to read or check the material, call sekai_material_read with a returned documentId before narrating. Otherwise continue normally without inventing reference facts.'
+  const materialSearchResult = ({ query, kind, status, documents, catalog = null, reused = false, reusedFrom = null, guidance = null }) => lossless({
+    query,
+    kind,
+    status,
+    documents,
+    authority: 'external-reference-not-author-fact',
+    ...(reused ? { reused } : {}),
+    ...(reusedFrom ? { reusedFrom } : {}),
+    ...(catalog ? {
+      catalog: {
+        authorizedDocuments: catalog.authorizedDocuments,
+        eligibleDocuments: catalog.eligibleDocuments,
+        byKind: catalog.byKind,
+        names: catalog.names,
+        namesTruncated: catalog.namesTruncated,
+      },
+    } : {}),
+    ...(guidance ? { guidance } : {}),
+  })
   registerWithWhen(defineTool({
     name: 'sekai_material_search',
-    description: 'Search only the user-authorized SEKAI material library for character cards, body cards, canon, places, events or supplements. Returns metadata and document IDs, not facts.',
+    description: 'Search once with a specific name in the user-authorized SEKAI material library (character/body/supplement/world/time documents). Returns document metadata/IDs, not facts. A no_match result is complete and explicitly identifies an empty or unmatched authorized library; do not retry equivalents, broader/category terms, or kind variants. An ordinary NPC does not need a card. Search again only for a different specific name or after the author changes the material library.',
     parameters: {
       query: { type: 'string', required: true, description: 'Character, place, canon, event or document name.' },
-      kind: { type: 'string', description: 'Optional index category; not a whitelist.' },
+      kind: { type: 'string', description: 'Optional category: character, body, supplement, world or time. Omit to search all categories.' },
     },
     output,
     async execute(args, exec) {
-      scoped(exec)
-      return lossless({ documents: service.materialLibrary.search(args), authority: 'external-reference-not-author-fact' })
+      const { sessionId, storyId } = scoped(exec)
+      const library = service.materialLibrary
+      const query = materialQueryText(args?.query)
+      const terms = materialQueryTerms(query)
+      const rawKind = typeof args?.kind === 'string' ? args.kind.normalize('NFKC').trim().toLowerCase() : ''
+      const kind = rawKind || null
+      if (terms.length === 0) {
+        return materialSearchResult({
+          query, kind, status: 'query_required', documents: [],
+          guidance: 'Provide a specific, non-empty document or character name. Whitespace alone cannot be searched.',
+        })
+      }
+      if (kind !== null && !MATERIAL_SEARCH_KINDS.has(kind)) {
+        return lossless({
+          query, kind, status: 'unknown_kind', documents: [], authority: 'external-reference-not-author-fact',
+          allowedKinds: [...MATERIAL_SEARCH_KINDS],
+          guidance: 'Use one of the allowed kind values, or omit kind to search all categories, then search the specific name.',
+        })
+      }
+      // Refresh synchronously before both the snapshot key and any cache hit:
+      // additions, edits and revocations take effect even inside the normal
+      // index throttle window, so a changed library can never reuse old data.
+      library.refreshIfStale(0, { force: true })
+      const revision = library.revision()
+      const sessionKey = `${storyId}\0${sessionId}`
+      let state = materialSearchStates.get(sessionKey)
+      if (!state || state.revision !== revision) {
+        state = { revision, entries: new Map() }
+        materialSearchStates.set(sessionKey, state)
+      }
+      const canonicalArgs = { query: terms.join(' '), kind, limit: 30 }
+      const canonicalKey = JSON.stringify({ terms, kind })
+      const cached = state.entries.get(canonicalKey)
+      if (cached) {
+        state.entries.delete(canonicalKey)
+        state.entries.set(canonicalKey, cached)
+        const hit = cached.documents.length > 0
+        return materialSearchResult({
+          query, kind, status: cached.documents.length ? 'matched' : 'no_match',
+          documents: cached.documents, catalog: cached.catalog, reused: true,
+          guidance: hit ? reusedGuidance : searchGuidance,
+        })
+      }
+      // Conjunction search is monotone: if a prior empty result covered the
+      // same or all kinds, any stricter query containing all prior terms is
+      // also provably empty. This is query entailment, not a call-count cap.
+      const covered = [...state.entries.values()].find(entry => entry.documents.length === 0
+        && (entry.kind === null || entry.kind === kind)
+        && entry.terms.every(term => terms.includes(term)))
+      if (covered) {
+        const catalog = library.catalog({ kind, limit: 20 })
+        const entry = { terms, kind, documents: [], catalog }
+        if (state.entries.size >= MATERIAL_SEARCH_CACHE_LIMIT) state.entries.delete(state.entries.keys().next().value)
+        state.entries.set(canonicalKey, entry)
+        return materialSearchResult({
+          query, kind, status: 'no_match', documents: [], catalog, reused: true, reusedFrom: covered.terms.join(' '),
+          guidance: searchGuidance,
+        })
+      }
+      const documents = library.search(canonicalArgs)
+      const catalog = documents.length ? null : library.catalog({ kind, limit: 20 })
+      const entry = { terms, kind, documents, catalog }
+      if (state.entries.size >= MATERIAL_SEARCH_CACHE_LIMIT) state.entries.delete(state.entries.keys().next().value)
+      state.entries.set(canonicalKey, entry)
+      return materialSearchResult({
+        query, kind, status: documents.length ? 'matched' : 'no_match', documents, catalog,
+        guidance: documents.length ? matchedGuidance : searchGuidance,
+      })
     },
   }), { when })
   registerWithWhen(defineTool({

@@ -4906,12 +4906,13 @@ export class RoleplayLabService extends Service {
     const cast = this.castNames(story)
     const sessionId = this.sessionForStory(storyId)
     let authorInputTrust = new Map()
+    let nativeEvidence = null
     try {
-      const native = readHostSessionEvidence(this.ctx, sessionId)
+      nativeEvidence = readHostSessionEvidence(this.ctx, sessionId)
       const nativeSession = this.evidenceSessions?.get(String(sessionId))?.deref()
       authorInputTrust = authorInputTrustFor({
         events: ledger.events,
-        nativeEvents: native.events,
+        nativeEvents: nativeEvidence.events,
         sessionId,
         visibleSeqs: nativeSession?.surface?.nodes ? [...nativeSession.surface.nodes] : null,
       })
@@ -4919,7 +4920,10 @@ export class RoleplayLabService extends Service {
       // 无宿主证据时保持空信任集：行动仍是正文记录，不升级为作者行动。
     }
     const playerCardId = story.playerCardId ?? null
-    const key = sha256(JSON.stringify({ events: ledger.events, knowledge: { ...knowledge, rebuiltFrom: undefined }, cast, authorControl: story.authorControl, playerCardId, trustedAuthorInputs: [...authorInputTrust.keys()].sort(), derivation: KNOWLEDGE_DERIVATION_VERSION, selection: MEMORY_SELECTION_VERSION, narrativeSelection: NARRATIVE_FACT_SELECTION_VERSION }))
+    // 叙事全文核验同样依赖宿主原文；仅把 trustedAuthorInputs 放入键会在
+    // 宿主证据从不可用恢复后继续复用缺失叙事文档的旧索引。快照指纹变化即失效。
+    const nativeEvidenceFingerprint = nativeEvidence?.fingerprint ?? null
+    const key = sha256(JSON.stringify({ events: ledger.events, knowledge: { ...knowledge, rebuiltFrom: undefined }, cast, authorControl: story.authorControl, playerCardId, trustedAuthorInputs: [...authorInputTrust.keys()].sort(), nativeEvidenceFingerprint, derivation: KNOWLEDGE_DERIVATION_VERSION, selection: MEMORY_SELECTION_VERSION, narrativeSelection: NARRATIVE_FACT_SELECTION_VERSION }))
     const cached = this.memoryCache.get(storyId)
     if (cached && cached.key === key) {
       this.memoryCache.delete(storyId)
@@ -4931,9 +4935,9 @@ export class RoleplayLabService extends Service {
       : []
     const active = assembly?.active ?? activeEvents(ledger.events)
     const built = buildMemoryIndex({ events: active, knowledge, cast, authorAliases, playerCardId, authorInputTrust })
-    let nativeEvents = []
-    try { nativeEvents = readHostSessionEvidence(this.ctx, this.sessionForStory(storyId)).events ?? [] } catch { /* 无宿主证据时只依赖账本全文核验 */ }
-    const narrative = buildNarrativeFactDocs({ events: active, cast, authorAliases, playerCardId, nativeEvents })
+    const nativeEvents = nativeEvidence?.events ?? []
+    // 历史叙事原文必须与结构化记忆使用同一份可见性元数据（秘密、撤回、未决绑定）。
+    const narrative = buildNarrativeFactDocs({ events: active, cast, authorAliases, playerCardId, nativeEvents, knowledge })
     const entry = { key, docs: built.docs, quarantined: built.quarantined, index: new MemoryIndex(built.docs), narrativeDocs: narrative.docs, narrativeIndex: new MemoryIndex(narrative.docs), narrativeDiagnostics: narrative.diagnostics, cast }
     this.memoryCache.delete(storyId)
     this.memoryCache.set(storyId, entry)
@@ -4947,8 +4951,14 @@ export class RoleplayLabService extends Service {
    * 相关历史叙事证据视图：只返回来源化原文摘录，不写权威字段，不进人物认知视图。
    */
   narrativeFactView(storyId, { query = '', excludeTexts = [], excludeEventIds = [] } = {}, assembly = null) {
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    // 与 memoryView 同一套 audience 解析；scene 损坏/缺失时 resolveMemoryAudience
+    // 会给出不可判定，selectNarrativeFacts 随即 fail-closed，不把原文当公共历史。
+    const scene = readJson(join(this.storyDir(storyId), 'scene.json'), null)
     const cached = this.memoryDocsFor(storyId, assembly)
-    const result = selectNarrativeFacts(cached.narrativeIndex, query, { excludeTexts, excludeEventIds })
+    const visibility = memoryVisibilityContext({ story, scene, cast: cached.cast ?? [] })
+    const result = selectNarrativeFacts(cached.narrativeIndex, query, { excludeTexts, excludeEventIds, visibility })
     return { ...result, frame: formatNarrativeFactFrame(result) }
   }
 
@@ -8209,16 +8219,29 @@ async function route(req, res, service) {
     if (!childEvents.slice(0, (child.inheritedEventCount ?? child.live?.inheritedEventCount)).some(event => event.seq === atSeq)) throw new Error('宿主分支切点不在子会话继承历史中。')
     const inspected = inspectOfficialFork(service, { ...body, parent, child, atSeq })
     if (inspected.existing) { sendJson(res, 200, inspected); return }
-    const result = await service.nativeForks.adoptOfficial({
+    const adoptInput = {
       parentSessionId: body.parentSessionId, childSessionId: body.childSessionId,
       parentStoryId: inspected.parentStoryId ?? inspected.parentStory?.id,
       inheritedEventCount: child.inheritedEventCount ?? child.live?.inheritedEventCount,
       atSeq, preparedAt: child.session.createdAt ?? Date.now(),
-      verify: async () => {
-        const checked = inspectOfficialFork(service, { ...body, parent: await sessionRecord(service.ctx, body.parentSessionId), child: await sessionRecord(service.ctx, body.childSessionId), atSeq })
-        if (!['ready', 'confirmation-required'].includes(checked.status)) throw new Error('官方分支来源或恢复证据已变化。')
-      },
-    }, () => restoreOfficialFork(service, { ...body, parent, child, atSeq }))
+    }
+    let verified = null
+    adoptInput.verify = async () => {
+      const currentParent = await sessionRecord(service.ctx, body.parentSessionId)
+      const currentChild = await sessionRecord(service.ctx, body.childSessionId)
+      if (!currentParent || !currentChild) throw new Error('官方分支来源无法再次核验。')
+      const checked = inspectOfficialFork(service, { ...body, parent: currentParent, child: currentChild, atSeq })
+      if (!['ready', 'confirmation-required'].includes(checked.status)) throw new Error('官方分支来源或恢复证据已变化。')
+      // Bind verification and restoration to this same fresh host snapshot.
+      // Never restore the discovery-time objects after validating newer ones.
+      adoptInput.parentStoryId = checked.parentStoryId ?? checked.parentStory?.id
+      adoptInput.inheritedEventCount = currentChild.inheritedEventCount ?? currentChild.live?.inheritedEventCount
+      verified = { parent: currentParent, child: currentChild }
+    }
+    const result = await service.nativeForks.adoptOfficial(adoptInput, () => {
+      if (!verified) throw new Error('官方分支尚未完成最新宿主快照核验。')
+      return restoreOfficialFork(service, { ...body, parent: verified.parent, child: verified.child, atSeq })
+    })
     sendJson(res, 200, result)
     return
   }

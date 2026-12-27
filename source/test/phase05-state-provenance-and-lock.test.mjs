@@ -73,6 +73,33 @@ test('P5-PURE: stateDiffHunks / invertStateDiffHunks round-trip exact for append
   assert.equal(undone3.ok, false)
 })
 
+test('P5-PURE: pure insertion already reverted is idempotent, but ambiguous or edited anchors still conflict', () => {
+  const before = '- A\n- C\n'
+  const after = '- A\n- B\n- C\n'
+  const hunks = stateDiffHunks(before, after)
+  assert.ok(hunks.some(hunk => hunk.beforeText === '' && hunk.afterText === '- B\n'))
+  const undone = invertStateDiffHunks(after, hunks)
+  assert.equal(undone.text, before)
+  // Crash after state cleanup but before provenance mark: retry must succeed, not deadlock.
+  assert.deepEqual(invertStateDiffHunks(before, hunks), { ok: true, text: before })
+  // If the exact anchor is no longer unique, cleaning cannot be attributed safely.
+  assert.equal(invertStateDiffHunks(`${before}- A\n- C\n`, hunks).ok, false)
+  // If the inserted content was rewritten by the author, do not guess.
+  assert.equal(invertStateDiffHunks('- A\n- B改\n- C\n', hunks).ok, false)
+  // Empty original state is the one anchorless pure-insertion case: only an actually empty retry is safe.
+  const firstInsert = stateDiffHunks('', '- B\n')
+  assert.equal(invertStateDiffHunks('', firstInsert).text, '')
+  assert.equal(invertStateDiffHunks('- 作者另写\n', firstInsert).ok, false)
+  // At EOF/BOF the surviving anchor also survives if the author rewrites the inserted line;
+  // already-reverted detection must additionally require the exact boundary to be restored.
+  const eofHunks = stateDiffHunks('- A\n', '- A\n- B\n')
+  assert.equal(invertStateDiffHunks('- A\n', eofHunks).ok, true)
+  assert.equal(invertStateDiffHunks('- A\n- 作者改写\n', eofHunks).ok, false)
+  const bofHunks = stateDiffHunks('- A\n', '- B\n- A\n')
+  assert.equal(invertStateDiffHunks('- A\n', bofHunks).ok, true)
+  assert.equal(invertStateDiffHunks('- 作者改写\n- A\n', bofHunks).ok, false)
+})
+
 test('P5-01: idempotent append already present in state.md records zero provenance and retract never deletes author text', async t => {
   const service = await makeService(t)
   const initial = '# 状态\n- 约定：周六排练\n'
@@ -215,6 +242,35 @@ test('P5-02: real crash after writeState (before ledger) retries idempotently an
   const undone = await service.retractFact(storyId, fact.id)
   assert.equal(undone.stateCleanup.status, 'cleaned')
   assert.equal(service.getStory(storyId).state.raw, initial, 'no duplicated or leftover newline residue')
+})
+
+test('P5-02: retry after writeState crash does not re-apply a replace whose with contains find', async t => {
+  const service = await makeService(t)
+  const initial = '# 状态\n- HP: 10\n- MP: 5\n'
+  const storyId = await makeStory(service, initial)
+  const p = service.createProposal(storyId, { summary: '上限更新', changes: [
+    { target: 'state', op: 'replace', find: '- HP: 10', with: '- HP: 10/20' },
+  ] })
+  const originalWriteState = service.writeState.bind(service)
+  let injected = false
+  service.writeState = async (sid, text) => {
+    const res = await originalWriteState(sid, text)
+    if (!injected) { injected = true; throw new Error('SIMULATED_POWER_LOSS_AFTER_REPLACE_WRITE') }
+    return res
+  }
+  await assert.rejects(service.resolveProposal(storyId, p.id, { decision: 'accept' }), /状态写入未完成/)
+  service.writeState = originalWriteState
+  assert.equal(service.getStory(storyId).state.raw, '# 状态\n- HP: 10/20\n- MP: 5\n')
+  assert.equal(service.ledgerView(storyId, { limit: 30 }).events.some(e => e.sourceProposal === p.id), false)
+
+  const retried = await service.resolveProposal(storyId, p.id, { decision: 'accept' })
+  assert.equal(retried.decision, 'accept')
+  assert.equal(service.getStory(storyId).state.raw, '# 状态\n- HP: 10/20\n- MP: 5\n', 'retry must not produce HP: 10/20/20')
+  const fact = service.ledgerView(storyId, { limit: 30 }).events.find(e => e.sourceProposal === p.id)
+  assert.equal(provenanceEntries(service, storyId, fact.id).length, 1)
+  const undone = await service.retractFact(storyId, fact.id)
+  assert.equal(undone.stateCleanup.status, 'cleaned')
+  assert.equal(service.getStory(storyId).state.raw, initial)
 })
 
 test('P5-02: real crash after appendEvent before provenance enters already branch and backfills exact provenance', async t => {

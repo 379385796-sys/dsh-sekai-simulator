@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -651,4 +651,162 @@ test('rc.4: claimed first-turn install lands before ToolStep.capture on a fresh 
   assert.deepEqual(searchResult.value.documents, [], 'the captured first-step tool executed on the bound story instead of UNKNOWN_TOOL')
   assert.equal(service.nativeJourneyPending(sessionId), false, 'pending marker is cleared after the start settles')
   assert.match(service.storyMeta(binding.storyId).title, /故事从雨夜的车站开始/)
+})
+
+test('Phase 06 NPC search: hit and equivalent query reuse the result without another index search', async t => {
+  const { service, executable } = await setup(t)
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const searchTool = await executable('sekai_material_search', agent)
+  const library = service.materialLibrary
+  const originalSearch = library.search.bind(library)
+  let searches = 0
+  library.search = args => { searches += 1; return originalSearch(args) }
+
+  const first = await searchTool.execute({ query: '角色卡　丽奈' }, { agent, signal: AbortSignal.timeout(1000) })
+  assert.equal(first.status, 'matched')
+  assert.equal(first.documents.length, 1)
+  assert.equal(first.documents[0].authority, 'external-reference-not-author-fact')
+  assert.equal(first.reused, undefined)
+  assert.match(first.guidance, /sekai_material_read with a returned documentId/)
+  assert.match(first.guidance, /do not search the same name again/)
+  assert.equal(searches, 1)
+
+  const equivalent = await searchTool.execute({ query: ' 丽奈  角色卡 ' }, { agent, signal: AbortSignal.timeout(1000) })
+  assert.equal(equivalent.status, 'matched')
+  assert.equal(equivalent.reused, true)
+  assert.equal(equivalent.documents.length, 1)
+  assert.equal(equivalent.documents[0].sha256, first.documents[0].sha256)
+  assert.match(equivalent.guidance, /do not search again for the same name/)
+  assert.match(equivalent.guidance, /sekai_material_read with a returned documentId/)
+  assert.equal(searches, 1, 'term order, width and whitespace variants did not execute another search')
+
+  const bodyOnly = await searchTool.execute({ query: '丽奈', kind: 'body' }, { agent, signal: AbortSignal.timeout(1000) })
+  assert.equal(bodyOnly.status, 'no_match')
+  assert.equal(bodyOnly.documents.length, 0)
+  assert.equal(searches, 2, 'a different filter still performs its normal search')
+})
+
+test('Phase 06 NPC search: no-match is explicit, bounded, and covers implied stricter retries', async t => {
+  const { service, executable } = await setup(t)
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const searchTool = await executable('sekai_material_search', agent)
+  const library = service.materialLibrary
+  const originalSearch = library.search.bind(library)
+  let searches = 0
+  library.search = args => { searches += 1; return originalSearch(args) }
+
+  const miss = await searchTool.execute({ query: '沈青' }, { agent, signal: AbortSignal.timeout(1000) })
+  assert.equal(miss.status, 'no_match')
+  assert.equal(miss.query, '沈青')
+  assert.equal(miss.kind, null)
+  assert.deepEqual(miss.documents, [])
+  assert.equal(miss.authority, 'external-reference-not-author-fact')
+  assert.equal(miss.catalog.authorizedDocuments, 1)
+  assert.equal(miss.catalog.eligibleDocuments, 1)
+  assert.deepEqual(miss.catalog.byKind, { character: 1 })
+  assert.deepEqual(miss.catalog.names, ['丽奈_角色卡.md'])
+  assert.equal(miss.catalog.namesTruncated, false)
+  assert.match(miss.guidance, /ordinary NPC without a card can act and be narrated normally/)
+  assert.match(miss.guidance, /Do not retry/)
+  assert.equal('text' in miss.catalog, false, 'catalog contains names and counts only, never document bodies')
+  assert.equal(searches, 1)
+
+  const stricter = await searchTool.execute({ query: '沈青 角色卡' }, { agent, signal: AbortSignal.timeout(1000) })
+  assert.equal(stricter.status, 'no_match')
+  assert.equal(stricter.reused, true)
+  assert.equal(stricter.reusedFrom, '沈青')
+  assert.equal(stricter.catalog.eligibleDocuments, 1)
+  assert.equal(searches, 1, 'a conjunction containing the empty query is provably empty; cache answered it')
+
+  const kindFiltered = await searchTool.execute({ query: '沈青', kind: 'character' }, { agent, signal: AbortSignal.timeout(1000) })
+  assert.equal(kindFiltered.status, 'no_match')
+  assert.equal(kindFiltered.reused, true)
+  assert.equal(kindFiltered.reusedFrom, '沈青')
+  assert.equal(searches, 1, 'restricting an all-kind empty query to one kind cannot create a match')
+
+  const allowedBroader = await searchTool.execute({ query: '沈' }, { agent, signal: AbortSignal.timeout(1000) })
+  assert.equal(allowedBroader.status, 'no_match')
+  assert.equal(allowedBroader.reused, undefined)
+  assert.equal(searches, 2, 'a genuinely broader query still searches normally')
+})
+
+test('Phase 06 NPC search: narrowed kind search still searches other kinds and invalid input does not poison the cache', async t => {
+  const { service, executable } = await setup(t)
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const search = await executable('sekai_material_search', agent)
+  const emptyQuery = await search.execute({ query: '　 ', kind: 'character' }, { agent })
+  assert.equal(emptyQuery.status, 'query_required')
+  assert.deepEqual(emptyQuery.documents, [])
+  assert.equal(emptyQuery.reused, undefined)
+  const wrongKind = await search.execute({ query: '丽奈', kind: '角色卡' }, { agent })
+  assert.equal(wrongKind.status, 'unknown_kind')
+  assert.deepEqual(wrongKind.allowedKinds, ['character', 'body', 'supplement', 'world', 'time'])
+  assert.equal(wrongKind.reused, undefined)
+  const specificMiss = await search.execute({ query: '丽奈', kind: 'body' }, { agent })
+  assert.equal(specificMiss.status, 'no_match')
+  assert.equal(specificMiss.reused, undefined)
+  const allKinds = await search.execute({ query: '丽奈' }, { agent })
+  assert.equal(allKinds.status, 'matched')
+  assert.equal(allKinds.documents.length, 1)
+  assert.equal(allKinds.reused, undefined, 'an empty body-kind result must not suppress a wider all-kind search')
+})
+
+test('Phase 06 NPC search: additions, same-size content edits and revocation invalidate cached results immediately', async t => {
+  const { service, executable, root } = await setup(t)
+  const agent = { id: 'session-dynamic', session: { id: 'session-dynamic' } }
+  const search = await executable('sekai_material_search', agent)
+  const library = service.materialLibrary
+  const originalSearch = library.search.bind(library)
+  let searches = 0
+  library.search = args => { searches += 1; return originalSearch(args) }
+  const source = join(root, 'source')
+
+  const beforeAdd = await search.execute({ query: '美绪' }, { agent })
+  assert.equal(beforeAdd.status, 'no_match')
+  assert.equal(beforeAdd.catalog.authorizedDocuments, 1)
+  const added = join(source, '美绪_角色卡.md')
+  writeFileSync(added, '# 美绪\n\n她很谨慎。\n')
+  const afterAdd = await search.execute({ query: '美绪' }, { agent })
+  assert.equal(afterAdd.status, 'matched', 'same-session miss cache is invalidated when a file is added inside the throttle window')
+  assert.equal(afterAdd.reused, undefined)
+  assert.equal(afterAdd.documents.length, 1)
+  const firstSha = afterAdd.documents[0].sha256
+  assert.equal(searches, 2)
+
+  // Same byte length and same floored millisecond, different sub-millisecond mtime and content.
+  utimesSync(added, 1700000000.0002, 1700000000.0002)
+  const oldVersion = await search.execute({ query: '美绪' }, { agent })
+  assert.equal(oldVersion.status, 'matched')
+  assert.equal(oldVersion.reused, undefined, 'a metadata-only change is a new library snapshot, even with identical bytes')
+  const oldSha = oldVersion.documents[0].sha256
+  assert.equal(oldSha, firstSha)
+  writeFileSync(added, '# 美绪\n\n她更克制。\n')
+  utimesSync(added, 1700000000.0008, 1700000000.0008)
+  const edited = await search.execute({ query: '美绪' }, { agent })
+  assert.equal(edited.status, 'matched')
+  assert.equal(edited.reused, undefined)
+  assert.notEqual(edited.documents[0].sha256, oldSha, 'sub-millisecond mtime edits cannot reuse the old document version')
+  assert.equal(searches, 4)
+
+  // An in-place update that keeps both the byte length and the old mtime must still
+  // refresh by content hash before deciding whether cached search results are current.
+  const frozenStat = statSync(added)
+  const editedSha = edited.documents[0].sha256
+  const rewritten = readFileSync(added, 'utf8').replace('更克制', '更安静')
+  assert.equal(Buffer.byteLength(rewritten), Buffer.byteLength(readFileSync(added)))
+  writeFileSync(added, rewritten)
+  utimesSync(added, frozenStat.atime, frozenStat.mtime)
+  const preservedMetadata = await search.execute({ query: '美绪' }, { agent })
+  assert.equal(preservedMetadata.reused, undefined)
+  assert.notEqual(preservedMetadata.documents[0].sha256, editedSha, 'content, not only stat metadata, is the source of truth')
+  assert.equal(searches, 5)
+
+  const rootId = library.data.roots.find(item => item.enabled).id
+  library.revoke(rootId)
+  const revoked = await search.execute({ query: '美绪' }, { agent })
+  assert.equal(revoked.status, 'no_match')
+  assert.deepEqual(revoked.documents, [])
+  assert.equal(revoked.reused, undefined)
+  assert.equal(revoked.catalog.authorizedDocuments, 0)
+  assert.equal(searches, 6, 'revocation invalidates the cache, runs a fresh search, and gives an explicit empty-library result')
 })
