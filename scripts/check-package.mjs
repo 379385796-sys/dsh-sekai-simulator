@@ -48,7 +48,7 @@ if (!pkg.peerDependencies?.['@deepseek-ai/dsh-llm']) fail('缺少 @deepseek-ai/d
 if (!pkg.peerDependencies?.['@deepseek-ai/dsh-home-paths']) fail('缺少 @deepseek-ai/dsh-home-paths peerDependency（运行时实际 import）');
 else ok('peerDependencies 含 cordis / dsh-llm / dsh-home-paths');
 if (pkg.dependencies?.zod !== '4.4.3') fail(`zod 依赖应固定 4.4.3，实际 ${pkg.dependencies?.zod}`);
-for (const required of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES/zod-LICENSE', 'production-rules/manifest.json']) {
+for (const required of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES/zod-LICENSE', 'production-rules/manifest.json', 'production-world/manifest.json']) {
   if (!existsSync(join(root, required))) fail(`发布/回退必需文件缺失：${required}`);
   else ok(`存在 ${required}`);
 }
@@ -195,6 +195,37 @@ else {
   for (const name of readdirSync(join(root, 'production-rules'))) if (!declared.has(name)) fail(`production-rules 含未声明文件：${name}`);
 }
 
+// 6a) 独立 World v0.5-R2 附录包（不修改 R3 production-rules）
+const worldDir = join(root, 'production-world');
+const worldManifestPath = join(worldDir, 'manifest.json');
+if (!existsSync(worldManifestPath)) fail('production-world/manifest.json 缺失');
+else {
+  const bytes = readFileSync(worldManifestPath);
+  const manifest = JSON.parse(bytes.toString('utf8'));
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  ok(`世界附录清单 ${manifest.id}@${manifest.version}，schema ${manifest.schema}，manifest sha256 ${sha.slice(0, 12)}…`);
+  if (manifest.schema !== 'sekai-world-addendum/1') fail('世界附录清单 schema 应为 sekai-world-addendum/1');
+  if (manifest.sourceFrozenFile?.sha256 !== '6870e6ece8fa2954b321f638769373658bc39d68cc6614b832ce109a2113552f') fail('世界附录冻结源 SHA 与 R2 校正版不一致');
+  const expectedWorldFiles = ['manifest.json', 'world.runtime.txt', 'bridge.runtime.txt', 'input-permission.runtime.txt'].sort();
+  const names = readdirSync(worldDir).sort();
+  if (JSON.stringify(names) !== JSON.stringify(expectedWorldFiles)) fail(`production-world 文件集应为 ${expectedWorldFiles.join(', ')}，实际 ${names.join(', ')}`);
+  const sectionBlocks = [];
+  for (const row of [...(manifest.files ?? [])].sort((a, b) => a.order - b.order)) {
+    const abs = join(worldDir, row.path);
+    if (!existsSync(abs)) { fail(`世界附录文件缺失：${row.path}`); continue; }
+    const raw = readFileSync(abs);
+    const actual = createHash('sha256').update(raw).digest('hex');
+    if (actual !== row.sha256) fail(`世界附录文件哈希不一致：${row.path}`);
+    const text = raw.toString('utf8');
+    if (text.charCodeAt(0) === 0xFEFF || text.includes('\r')) fail(`世界附录文件应为无 BOM LF：${row.path}`);
+    if (raw.length !== Buffer.byteLength(text, 'utf8')) fail(`世界附录文件编码异常：${row.path}`);
+    if (row.chars !== text.replace(/\n+$/, '').length) fail(`世界附录字符数不一致：${row.path}`);
+    if (row.section) sectionBlocks.push(`【文件：${row.id}｜版本 ${manifest.version}｜sha256:${actual}｜字符数:${row.chars}】\n${text.replace(/\n+$/, '')}`);
+  }
+  const sectionText = sectionBlocks.join('\n\n---\n\n');
+  if (createHash('sha256').update(sectionText, 'utf8').digest('hex') !== manifest.sectionTextSha256) fail('世界附录 sectionTextSha256 不一致');
+}
+
 // 6b) 正式发行文档与白名单声明
 for (const required of ['README.md', 'CHANGELOG.md', 'docs/INSTALL.zh-CN.md']) {
   if (!existsSync(join(root, required))) fail(`正式发行文档缺失：${required}`);
@@ -257,7 +288,10 @@ if (tarballFlag > 0) {
       'package/source/locale/en.json',
       'package/production-rules/manifest.json',
       'package/production-rules/formal.runtime.txt', 'package/production-rules/pure.runtime.txt',
-      'package/production-rules/scene-seed.runtime.txt', 'package/LICENSE',
+      'package/production-rules/scene-seed.runtime.txt',
+      'package/production-world/manifest.json', 'package/production-world/world.runtime.txt',
+      'package/production-world/bridge.runtime.txt', 'package/production-world/input-permission.runtime.txt',
+      'package/LICENSE',
       'package/THIRD_PARTY_NOTICES.md', 'package/THIRD_PARTY_LICENSES/zod-LICENSE',
       'package/README.md', 'package/CHANGELOG.md', 'package/docs/INSTALL.zh-CN.md',
     ];
@@ -276,6 +310,7 @@ if (tarballFlag > 0) {
         return /^source\/.+\.(?:js|mjs|json|txt|webp|yml)$/.test(rest);
       }
       if (rest.startsWith('production-rules/')) return /^production-rules\/[^/]+$/.test(rest);
+      if (rest.startsWith('production-world/')) return /^production-world\/[^/]+$/.test(rest);
       if (rest.startsWith('THIRD_PARTY_LICENSES/')) return /^THIRD_PARTY_LICENSES\/[^/]+$/.test(rest);
       return false;
     };

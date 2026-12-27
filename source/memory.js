@@ -29,6 +29,7 @@ import {
 } from './memory-visibility.js'
 import { stableFactId } from './evidence-link.js'
 import { resolveEventText } from './semantic/resolve.js'
+import { locateQuotes } from './dialogue.js'
 
 const CJK = /[\u4e00-\u9fff]+/gu
 const LATIN = /[a-z0-9]{2,}/gu
@@ -1208,4 +1209,141 @@ export function formatMemoryFrame(result) {
     else lines.push(`- [正文记录] ${text}${scoped}`)
   }
   return lines.length > 1 ? lines.join('\n') : ''
+}
+
+// ── 相关历史叙事证据（v1.1.0 统一核心推演） ──────────────────────────────────
+// 检索命中只表示「本故事此前交付正文里出现过这段原文」，不认证其为客观事实，
+// 不进入 knowledge.facts / cognition，也不替代作者确认的结构化权威字段。
+/** 默认预算：与记忆 900/4 独立，避免历史叙事证据挤掉既有记忆召回。 */
+export const NARRATIVE_FACT_BUDGET_CHARS = 800
+export const NARRATIVE_FACT_LIMIT = 4
+export const NARRATIVE_FACT_SELECTION_VERSION = 'narrative-evidence/1'
+
+function namesForNarrative(card, playerCardId) {
+  const name = String(card?.name ?? '')
+  const aliases = name === '' ? [] : (() => {
+    const out = [name]
+    for (let start = 1; start < name.length - 2; start += 1) out.push(name.slice(start))
+    return out
+  })()
+  return card?.id === playerCardId ? aliases : []
+}
+
+/**
+ * 从已入账且仍有效的 `turn` 原文证据构建「相关历史叙事证据」索引。
+ * 保留原文、事件来源（eventId/seq/turnId）、时序（storyTime/location）与来源属性
+ * （prose 证据、含引语标记），绝不把传闻/意愿/误认升级为客观事实。
+ */
+export function buildNarrativeFactDocs({ events = [], cast = [], authorAliases = [], playerCardId = null, nativeEvents = [] } = {}) {
+  const docs = []
+  const diagnostics = []
+  const castNames = cast.flatMap(card => {
+    const name = String(card?.name ?? '')
+    if (name === '') return []
+    const aliases = [name]
+    for (let start = 1; start < name.length - 2; start += 1) aliases.push(name.slice(start))
+    return aliases
+  })
+  const playerNames = playerCardId ? namesForNarrative(cast.find(card => card.id === playerCardId), playerCardId) : []
+  const playerKnown = playerNames.length > 0
+  for (const event of events) {
+    if (event?.kind !== 'turn' || event.authority !== 'prose' || event.status !== 'committed') continue
+    const resolved = resolveEventText(event, { nativeEvents })
+    if (!resolved.verified || resolved.tier === 'excerpt-only') {
+      diagnostics.push({ eventId: event.id, code: 'narrative-full-text-unavailable', reason: resolved.reason })
+      continue
+    }
+    const sentences = []
+    const state = { subject: null, lastNpc: castNames.length === 1 ? castNames[0] : undefined, lastSentence: '' }
+    for (const sentence of splitSentences(resolved.text)) {
+      const kind = classifySentence(sentence, authorAliases, castNames, state, { playerNames, playerKnown })
+      state.lastSentence = stripQuoted(sentence).trim()
+      // 排除疑似作者口吻越界句与玩家/作者角色已给动作句；其余叙述句（含 NPC 主体、
+      // 行动者未确认、无主体环境句）按原文留作叙事证据，不改写、不抽取命题。
+      if (kind === 'author' || kind === 'player') continue
+      sentences.push(sentence)
+    }
+    if (sentences.length === 0) continue
+    const evidenceText = sentences.join('')
+    const hasQuotedSpeech = locateQuotes(evidenceText).quotes.length > 0
+    const chunks = splitTextChunks(evidenceText)
+    chunks.forEach((chunk, index) => {
+      docs.push({
+        id: index === 0 ? `${event.id}:wf` : `${event.id}:wf:part:${index + 1}`,
+        kind: 'narrative-fact',
+        recallClass: 'narrative-fact',
+        subjectKind: 'narrative-prose',
+        certainty: 'historical-narrative-evidence-not-certified-fact',
+        authority: 'prose',
+        semanticAuthority: 'historical-narrative-evidence-not-certified-fact',
+        source: 'prose',
+        evidenceId: event.id,
+        seq: Number(event.seq) || 0,
+        turnId: event.turnId ?? null,
+        storyTime: event.storyTime ?? '',
+        location: event.location ?? '',
+        sourceTier: resolved.tier,
+        textHash: resolved.textHash,
+        hasQuotedSpeech,
+        text: chunk,
+      })
+    })
+  }
+  return { docs, diagnostics }
+}
+
+/**
+ * 按当前处境词（作者输入 + 当前地点/激活地名）做 BM25 检索，返回有来源、
+ * 有时序、有预算上限的历史叙事证据原文；不写入任何权威状态或人物知识。
+ */
+export function selectNarrativeFacts(index, query, {
+  budgetChars = NARRATIVE_FACT_BUDGET_CHARS,
+  limit = NARRATIVE_FACT_LIMIT,
+  excludeTexts = [],
+  excludeEventIds = [],
+} = {}) {
+  const empty = () => ({ hits: [], usedChars: 0, budgetChars, excluded: [] })
+  if (!index || typeof query !== 'string' || query.trim() === '') return empty()
+  const ranked = index.rank(query).filter(hit => hit.doc?.recallClass === 'narrative-fact')
+  if (ranked.length === 0) return empty()
+  const excludedSet = new Set(excludeEventIds.map(String))
+  const excludeTextList = excludeTexts.filter(text => typeof text === 'string' && text.trim().length >= 12)
+  const threshold = Math.max(0.01, ranked[0].score * 0.2)
+  const hits = []
+  const excluded = []
+  let usedChars = 0
+  for (const hit of ranked) {
+    if (hit.score < threshold) break
+    const doc = hit.doc
+    if (excludedSet.has(String(doc.evidenceId))) {
+      excluded.push({ id: doc.id, evidenceId: doc.evidenceId, reason: 'recent-visible-event' })
+      continue
+    }
+    const text = String(doc.text ?? '')
+    if (excludeTextList.some(line => text.includes(line))) {
+      excluded.push({ id: doc.id, evidenceId: doc.evidenceId, reason: 'duplicate-current-context' })
+      continue
+    }
+    if (hits.length >= limit || usedChars + text.length > budgetChars) {
+      excluded.push({ id: doc.id, evidenceId: doc.evidenceId, reason: 'budget-overflow' })
+      continue
+    }
+    hits.push(doc)
+    usedChars += text.length
+  }
+  return { hits, usedChars, budgetChars, excluded }
+}
+
+export function formatNarrativeFactFrame(result) {
+  if (!result || !Array.isArray(result.hits) || result.hits.length === 0) return ''
+  const lines = [
+    '【相关历史叙事证据（原文摘录；非认证客观事实）】',
+    '（按当前处境词法检索自本故事已交付正文；保留原文、事件来源与时序；其中可能含人物言语、意愿、传闻、误认或已被覆盖的历史状态，须按事实层次与作者最新明示区分，不自动升级为客观事实或人物知识。）',
+  ]
+  for (const hit of result.hits) {
+    const tags = [hit.evidenceId, hit.hasQuotedSpeech ? '含引语' : '', hit.storyTime ? `时间 ${hit.storyTime}` : '', hit.location ? `地点 ${hit.location}` : '']
+      .filter(Boolean).join('｜')
+    lines.push(`- [${tags}] ${String(hit.text ?? '').trim()}`)
+  }
+  return lines.join('\n')
 }

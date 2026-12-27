@@ -77,7 +77,11 @@ if ($checkCode -ne 0) { throw "package structure check failed" }
 # Rule manifest hash
 $ruleManifest = Join-Path $repo "production-rules\manifest.json"
 $ruleSha = (Get-FileHash $ruleManifest -Algorithm SHA256).Hash.ToLower()
-$pkgSha = (Get-FileHash (Join-Path $repo "package.json") -Algorithm SHA256).Hash.ToLower()
+# packageJsonSha256 targets the packaged package/package.json bytes inside the tgz (pnpm pack normalizes trailing newline).
+# sourcePackageJsonSha256 records the repo source package.json bytes separately; verify-release checks each target.
+$pkgSha = (& $node "scripts/tarball-entry-sha256.mjs" $tgz.FullName "package/package.json").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $pkgSha) { throw "failed to hash packaged package/package.json" }
+$sourcePkgSha = (Get-FileHash (Join-Path $repo "package.json") -Algorithm SHA256).Hash.ToLower()
 
 # Host version (optional probe)
 $hostVersion = $env:DSH_HOST_VERSION
@@ -94,6 +98,12 @@ $finalTgz = Join-Path $OutDir $tgz.Name
 Copy-Item $tgz.FullName $finalTgz -Force
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 $ruleManifestObj = Get-Content $ruleManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+$worldManifest = Join-Path $repo "production-world\manifest.json"
+$worldManifestObj = Get-Content $worldManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+$worldManifestSha = (Get-FileHash $worldManifest -Algorithm SHA256).Hash.ToLower()
+$worldFiles = @($worldManifestObj.files | ForEach-Object {
+  [ordered]@{ id = $_.id; path = $_.path; sha256 = $_.sha256 }
+})
 
 $sums = "{0}  {1}" -f $sha, $tgz.Name
 [IO.File]::WriteAllText((Join-Path $OutDir "SHA256SUMS.txt"), $sums + "`n", (New-Object Text.UTF8Encoding($false)))
@@ -101,15 +111,24 @@ $sums = "{0}  {1}" -f $sha, $tgz.Name
 $lock = [ordered]@{
   name = $pkg.name
   version = $version
-  build = "stage6"
+  build = "phase05-v1.1.0"
   rulePackId = $ruleManifestObj.id
   rulePackVersion = $ruleManifestObj.version
   rulePackFiles = @($ruleManifestObj.files | ForEach-Object { $_.path })
   packageJsonSha256 = $pkgSha
+  sourcePackageJsonSha256 = $sourcePkgSha
   tarball = $tgz.Name
   tarballBytes = $tgzBytes
   tarballSha256 = $sha
   ruleManifestSha256 = $ruleSha
+  worldAddendum = [ordered]@{
+    id = $worldManifestObj.id
+    version = $worldManifestObj.version
+    manifestSha256 = $worldManifestSha
+    sectionTextSha256 = $worldManifestObj.sectionTextSha256
+    sourceFrozenSha256 = $worldManifestObj.sourceFrozenFile.sha256
+    files = $worldFiles
+  }
   host = [ordered]@{ desktop = $hostVersion }
   builtAt = (Get-Date).ToString("yyyy-MM-ddTHH:mm:sszzz")
 }

@@ -10,6 +10,8 @@
 
 # SEKAI Simulator
 
+> **v1.1.0 开发分支（Phase 03–04，尚未发布）：** 新增统一世界核心推演层（独立冻结 World v0.5-R2 附录包、出站规则核验修复、相关历史叙事证据检索、只读场景种子工具与状态撤回保护），不新增独立世界子 Agent 或世界 UI 入口。正式生产版本仍以 v1.0.3 为准，详见 [CHANGELOG.md](CHANGELOG.md) v1.1.0 节。
+
 ### 让人物成为自己，让故事拥有无限可能。
 
 **AI-powered Fanfiction, Roleplay & Story Simulation Engine**
@@ -349,7 +351,7 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 ### 插件准入与多插件协作
 
 - **解决什么问题**：故事会话中可能同时启用记忆、提示注入、上下文压缩或工具插件；外部注入的内容需要可解释地进入或退出本轮请求，而不能污染普通会话。
-- **当前如何工作**：`<dataDir>/plugin-admission.json` 控制哪些第三方插件的消息与工具可以对 `roleplay-lab` 会话生效。默认白名单为 `billion-context`、`dsh-prompt-inject`、`dsh-ai-exporter`；显式 `deny` 优先于 `allow`；空白名单 `allow: []` 会剔除全部可稳定归因的第三方包（包括 `dsh-mnemon` 与 `dsh-prompt-inject`）。`dsh-prompt-inject` 的已知段落 `user:prompt-inject` 会归属到该包，在 deny 或空白名单时被剔除。SEKAI 自身上下文帧（`roleplay-lab/context`、`roleplay-lab/context-retired`）始终放行；`@local/` 命名空间不会整体豁免，只有 SEKAI 自身确切包名例外；`kind: "plugin:<pkg>"` 按其中 `<pkg>` 判定。配置损坏时按最窄集合失败关闭并给出诊断。准入在 agent 钩子最外层处理，`next()` 返回后先过滤本轮注入消息再交给宿主落盘；工具注册变化时按该 Agent 可见的工具视图收窄，晚注册的非白名单工具不会留在请求里。普通非 SEKAI 会话（如标准会话）完全不进入准入、资料工具、开局与绑定路径，Mnemon 等插件的注入与工具保持原样。
+- **当前如何工作**：`<dataDir>/plugin-admission.json` 控制哪些第三方插件的消息与工具可以对 `roleplay-lab` 会话生效。默认白名单为 `billion-context`、`dsh-prompt-inject`；显式 `deny` 优先于 `allow`；空白名单 `allow: []` 会剔除全部可稳定归因的第三方包（包括 `dsh-mnemon` 与 `dsh-prompt-inject`）。`dsh-prompt-inject` 的已知段落 `user:prompt-inject` 会归属到该包，在 deny 或空白名单时被剔除。SEKAI 自身上下文帧（`roleplay-lab/context`、`roleplay-lab/context-retired`）始终放行；`@local/` 命名空间不会整体豁免，只有 SEKAI 自身确切包名例外；`kind: "plugin:<pkg>"` 按其中 `<pkg>` 判定。配置损坏时按最窄集合失败关闭并给出诊断。准入在 agent 钩子最外层处理，`next()` 返回后先过滤本轮注入消息再交给宿主落盘；工具注册变化时按该 Agent 可见的工具视图收窄，晚注册的非白名单工具不会留在请求里。普通非 SEKAI 会话（如标准会话）完全不进入准入、资料工具、开局与绑定路径，Mnemon 等插件的注入与工具保持原样。
 - **用户如何使用**：默认配置即可使用；若确需允许某插件注入，在 `plugin-admission.json` 的 `allow` 中显式加入其稳定包名并自行评估内容。不要为了让 SEKAI 正常工作而全局关闭 Mnemon。无法按包名归因的全局 hook、全局 fetch 与模型流拦截不在本机制可拦截范围内，本插件不宣称进程级隔离。
 
 ### Billion Context 协作
@@ -529,9 +531,9 @@ Write-Host "SHA-256 OK"
 
 配置文件位于 `<dataDir>/plugin-admission.json`（默认 `dataDir` 为 `$DSH_HOME/roleplay-lab`）。可用字段包括 `allow`、`deny`、`promptPrefixes`、`toolPrefixes`：
 
-- **默认白名单**：`billion-context`、`dsh-prompt-inject`、`dsh-ai-exporter`。不写 `allow` 时使用默认白名单。
+- **默认白名单**：`billion-context`、`dsh-prompt-inject`。不写 `allow` 时使用默认白名单。
 - **显式 deny 优先**：某包即使出现在 `allow` 中，被 `deny` 命中也会被剔除。
-- **空白名单**：显式 `allow: []` 会剔除全部可稳定归因的第三方包（包括 `dsh-mnemon`、`dsh-prompt-inject`）；`billion-context` 与 `dsh-ai-exporter` 因缺少稳定归因段，仍需禁用/卸载或用显式前缀匹配才能排除，不能只凭空白名单。
+- **空白名单**：显式 `allow: []` 会剔除全部可稳定归因的第三方包（包括 `dsh-mnemon`、`dsh-prompt-inject`）；`billion-context` 因缺少稳定归因段，仍需禁用/卸载或用显式前缀匹配才能排除，不能只凭空白名单。
 - **来源前缀**：`promptPrefixes` / `toolPrefixes` 用于按消息或工具名前缀做额外匹配；`dsh-prompt-inject` 的 `user:prompt-inject` 已知段落会归因到该包，在 deny 或空白名单时被剔除。
 - **自身上下文与命名空间**：SEKAI 自身的 `roleplay-lab/context`、`roleplay-lab/context-retired` 始终放行；`@local/` 不会整体豁免，仅 SEKAI 自身确切包名例外；`kind: "plugin:<pkg>"` 按 `<pkg>` 判定。
 - **损坏配置与晚到注入**：配置损坏时按最窄集合失败关闭并给出诊断。准入在 agent 钩子最外层处理，并在 `next()` 返回后过滤本轮注入消息再落盘，因此默认策略下 Mnemon 等插件追加的消息不会写入本轮请求，也不会触发不可变请求错误；工具注册变化时按该 Agent 实际可见工具视图收窄，晚注册的非白名单工具不会留在请求里；冻结后的出站校验只做受控拒绝，不静默放行。
@@ -558,7 +560,7 @@ Write-Host "SHA-256 OK"
 
 ### 其他插件或记忆内容的贡献
 
-默认策略允许白名单内的插件；其中可稳定归因的内容才能被 allow/deny 精确过滤（BC 与 `dsh-ai-exporter` 的注入缺少稳定归因段，默认授权但无法仅凭 allow/deny 精准剔除）。如需允许其他插件，在 `plugin-admission.json` 中显式加入其包名并评估风险；要排除请禁用/卸载或使用显式前缀匹配。无法归因的全局 hook 与模型流拦截不在拦截范围内。当前原生会话界面不提供 SEKAI 自有的 Team / 多 Agent 协作开关；旧工作台中的相关入口已随旧工作台一并移除，宿主原生能力以 DSH 自身界面为准。
+默认策略允许白名单内的插件；其中可稳定归因的内容才能被 allow/deny 精确过滤（BC 的注入缺少稳定归因段，默认授权但无法仅凭 allow/deny 精准剔除）。如需允许其他插件，在 `plugin-admission.json` 中显式加入其包名并评估风险；要排除请禁用/卸载或使用显式前缀匹配。无法归因的全局 hook 与模型流拦截不在拦截范围内。当前原生会话界面不提供 SEKAI 自有的 Team / 多 Agent 协作开关；旧工作台中的相关入口已随旧工作台一并移除，宿主原生能力以 DSH 自身界面为准。
 
 ### 长故事上下文增长
 

@@ -41,7 +41,8 @@ import {
   rebuildKnowledge,
   retractEvent,
   validateChange,
-  writeJsonAtomic as writeJsonFile,
+  stateDiffHunks, invertStateDiffHunks,
+  writeJsonAtomic as writeJsonFile, writeTextAtomic,
 } from './store.js'
 import { buildSettlementPrompt, extractJsonObject, parseSettlementReply } from './settlement.js'
 import { OPENING_FILE, OPENING_TEXT_LIMIT, journeyUserMessage, materialCardId, normalizeOpening } from './opening-materials.js'
@@ -52,7 +53,7 @@ import { installMaterialTools as installMaterialToolsInAgent, adoptMaterialChara
 import { forkInheritDigest, writeSnapshotManifest } from './snapshot-identity.js'
 
 import { AssetStore, assetHeader, loadAsset, loadImageAsset, verifyAsset } from './assets.js'
-import { MEMORY_BUDGET_CHARS, MEMORY_LIMIT, MEMORY_SELECTION_VERSION, MemoryIndex, buildMemoryIndex, formatMemoryFrame, selectMemory } from './memory.js'
+import { MEMORY_BUDGET_CHARS, MEMORY_LIMIT, MEMORY_SELECTION_VERSION, MemoryIndex, buildMemoryIndex, buildNarrativeFactDocs, formatMemoryFrame, formatNarrativeFactFrame, NARRATIVE_FACT_SELECTION_VERSION, selectMemory, selectNarrativeFacts } from './memory.js'
 import { buildCognitionView } from './cognition.js'
 import { OFFSCENE_STANDING_BUDGET_CHARS, STANDING_BUDGET_CHARS, buildOffsceneGoalView, buildStandingView } from './standing.js'
 import { buildStoryRoster } from './story-roster.js'
@@ -111,7 +112,7 @@ import { readHostSessionEvidence, isHostEvidenceVerified, snapshotFingerprint } 
 import { resolveAuthorInput } from './author-input-binding.js'
 import { resolveForkHistoryView } from './fork-history-view.js'
 import {
-  compatibleRulePack, installRuleIntegrityBoundary, loadRulePack, requireValidRules, ruleIntegrityPolicy, rulePolicyInfo, ruleRefusal,
+  compatibleRulePack, installRuleIntegrityBoundary, loadRulePack, loadWorldAddendum, WORLD_ADDENDUM_POLICY, requireValidRules, ruleIntegrityPolicy, rulePolicyInfo, ruleRefusal,
   ruleRequestRefusal, RULE_INTEGRITY_CODE,
 } from './rule-integrity.js'
 import { admitRequest as admitRequestAtBoundary, ADMISSION_REFUSAL, REQUEST_ADMISSION_SCHEMA } from './request-admission.js'
@@ -166,6 +167,7 @@ function storyModeLockedError(storyId, currentMode, requestedMode) {
 }
 const SEED_RULES_DIR = join(PLUGIN_ROOT, 'rules')
 const PRODUCTION_RULES_DIR = join(PLUGIN_ROOT, '..', 'production-rules')
+const PRODUCTION_WORLD_DIR = join(PLUGIN_ROOT, '..', 'production-world')
 
 // 低频语义记忆整理属于 SEKAI 基础运行机制：宿主已配置模型时自动在后台运行。
 // 不提供面向用户的开关；历史故事中的 semantic.enabled=false、旧环境变量
@@ -1664,7 +1666,12 @@ export class RoleplayLabService extends Service {
     const { pack, policy } = this.readRulePack()
     this.rulePack = pack
     this.effectiveRulePolicy = policy
+    this.worldAddendum = loadWorldAddendum(PRODUCTION_WORLD_DIR, WORLD_ADDENDUM_POLICY)
   }
+
+  worldAddendumText() { return this.worldAddendum?.issue ? '' : (this.worldAddendum?.text ?? '') }
+
+  inputPermissionText() { return this.worldAddendum?.issue ? '' : (this.worldAddendum?.inputPermissionText ?? '') }
 
   ruleReadiness() {
     const { pack, policy } = this.readRulePack()
@@ -1708,6 +1715,7 @@ export class RoleplayLabService extends Service {
       issue: pack.issue ?? null,
       modeIssues: pack.modeIssues ?? {},
       seedIssue: pack.seedIssue ?? null,
+      worldAddendum: { id: this.worldAddendum?.id ?? 'missing', version: this.worldAddendum?.version ?? '—', manifestSha256: this.worldAddendum?.manifestSha256 ?? null, sectionTextSha256: this.worldAddendum?.sectionTextSha256 ?? null, valid: Boolean(this.worldAddendum && !this.worldAddendum.issue), issue: this.worldAddendum?.issue ?? null },
       pack: { id: pack.id, version: pack.version, expectedId: pack.expectedId, manifestSha256: pack.manifestSha256, expectedManifestSha256: pack.expectedManifestSha256 },
     }
   }
@@ -2106,7 +2114,7 @@ export class RoleplayLabService extends Service {
     const dir = this.storyDir(storyId)
     const story = this.requireActiveStory(storyId)
     const snapshot = await this.snapshotStory(storyId)
-    await writeFile(join(dir, 'state.md'), text, 'utf8')
+    writeTextAtomic(join(dir, 'state.md'), text)
     this.writeStoryMeta(storyId, { stateVersion: (story.stateVersion ?? 1) + 1 })
     return { ...this.getStory(storyId), snapshot }
   }
@@ -4251,12 +4259,78 @@ export class RoleplayLabService extends Service {
     return { entry, deduped, warning, watchDiagnostics }
   }
 
-  /** 撤回一条事实（只追加，不改历史）。 */
-  retractFact(storyId, eventId, input = {}) {
-    this.requireActiveStory(storyId)
-    const { entry } = retractEvent(this.storyDir(storyId), String(eventId ?? ''), { reason: String(input.reason ?? '') })
-    this.rebuildStoryKnowledge(storyId)
-    return { entry }
+  stateProvenancePath(storyId) {
+    return join(this.storyDir(storyId), 'state-provenance.json')
+  }
+
+  /** 状态写入来源（不在 CARRY/DIGEST_FILES 内，不影响 forkInheritDigest）；损坏时 fail-closed。 */
+  readStateProvenance(storyId) {
+    let raw
+    try { raw = readText(this.stateProvenancePath(storyId)) }
+    catch (error) {
+      if (error?.code === 'ENOENT') return { schema: 'sekai-state-provenance/1', storyId, entries: [] }
+      throw error
+    }
+    let data
+    try { data = JSON.parse(raw) }
+    catch { throw new Error('状态来源记录损坏，已拒绝撤回状态清理；请先核对 state.md。') }
+    if (!data || data.schema !== 'sekai-state-provenance/1' || !Array.isArray(data.entries)) {
+      throw new Error('状态来源记录格式无效，已拒绝撤回状态清理。')
+    }
+    return data
+  }
+
+  recordStateProvenance(storyId, entry) {
+    const data = this.readStateProvenance(storyId)
+    if (!data.entries.some(item => item.eventId === entry.eventId && item.proposalId === entry.proposalId)) {
+      data.entries.push(entry)
+      writeJsonFile(this.stateProvenancePath(storyId), data)
+    }
+  }
+
+  /** 撤回一条事实（账本只追加且重复撤回幂等复用）；按精确 diff hunk 来源撤销并全有或全无保护作者后续编辑。 */
+  async retractFact(storyId, eventId, input = {}) {
+    return this.withStoryWrite(storyId, async () => {
+      this.requireActiveStory(storyId)
+      const dir = this.storyDir(storyId)
+      const targetId = String(eventId ?? '')
+      const ledgerBefore = assertLedgerReadable(readLedger(dir), '撤回读取')
+      const existingRetract = ledgerBefore.events.find(item => item.kind === 'retract' && item.supersedes === targetId)
+      const { entry } = existingRetract ? { entry: existingRetract } : retractEvent(dir, targetId, { reason: String(input.reason ?? '') })
+      this.rebuildStoryKnowledge(storyId)
+      const provenance = this.readStateProvenance(storyId)
+      const related = provenance.entries.filter(item => item.eventId === targetId)
+      const active = related.filter(item => !item.revertedByRetractId)
+      if (active.length === 0) {
+        const wasReverted = related.some(item => item.revertedByRetractId)
+        return {
+          entry,
+          stateCleanup: {
+            status: wasReverted ? 'already-reverted' : 'untracked',
+            note: wasReverted ? '该事件的状态写入已撤回，未重复改写 state.md。' : '未找到该事件的有效状态变更来源，未自动改写 state.md；如需清理请作者核对。',
+          },
+        }
+      }
+      if (active.some(item => !Array.isArray(item.hunks))) {
+        return { entry, stateCleanup: { status: 'conflict', reason: '存在缺少精确 hunks 来源记录的旧条目，为保护作者数据未自动改写 state.md。' } }
+      }
+      const current = this.getStory(storyId).state.raw
+      let next = current
+      for (const record of [...active].reverse()) {
+        const undone = invertStateDiffHunks(next, record.hunks, { beforeStateHash: record.beforeStateHash ?? '' })
+        if (!undone.ok) {
+          return { entry, stateCleanup: { status: 'conflict', reason: undone.reason, ...(Number.isFinite(undone.matches) ? { matches: undone.matches } : {}) } }
+        }
+        next = undone.text
+      }
+      if (next !== current && next.trim() === '') {
+        return { entry, stateCleanup: { status: 'conflict', reason: '撤回后将清空 state.md，未自动写入；请作者手工确认。' } }
+      }
+      if (next !== current) await this.writeState(storyId, next)
+      for (const record of active) record.revertedByRetractId = entry.id
+      writeJsonFile(this.stateProvenancePath(storyId), provenance)
+      return { entry, stateCleanup: { status: next !== current ? 'cleaned' : 'no-state-change', revertedCount: active.length } }
+    })
   }
 
   ledgerView(storyId, { limit = 40 } = {}) {
@@ -4324,10 +4398,26 @@ export class RoleplayLabService extends Service {
     changes.forEach(validateChange)
     // applyStateChanges 是幂等的：崩溃重试不会重复追加同一行。
     const nextState = applyStateChanges(bundle.state.raw, changes)
+    // 来源 hunk 必须在首次改写 state.md 之前算定并写入 pendingProposalAcceptance；
+    // 否则“state 已写、账本未写”中断后，对已是 post-state 的 state.md 重跑 diff 会得到空变更。
+    let stateHunks
+    let beforeStateHash = sha256(bundle.state.raw)
+    if (pending?.proposalId === proposalId && Array.isArray(pending.stateHunks)) {
+      stateHunks = pending.stateHunks
+      beforeStateHash = pending.beforeStateHash || beforeStateHash
+    } else if (nextState !== bundle.state.raw) {
+      stateHunks = stateDiffHunks(bundle.state.raw, nextState)
+    } else {
+      // 无 pending hunk 可继承且当前状态已无增量（如外部无 pending 的幂等命中）：不记录臆测来源。
+      stateHunks = []
+    }
     let story = bundle.story
+    let confirmedEntry = already ?? null
     if (!already) {
-      if (nextState !== bundle.state.raw) {
-        if (pending?.proposalId !== proposalId) this.writeStoryMeta(storyId, { pendingProposalAcceptance: { proposalId, changes } })
+      if (nextState !== bundle.state.raw || pending?.proposalId !== proposalId) {
+        if (pending?.proposalId !== proposalId || !Array.isArray(pending.stateHunks)) {
+          this.writeStoryMeta(storyId, { pendingProposalAcceptance: { proposalId, changes, stateHunks, beforeStateHash } })
+        }
         try {
           const updated = await this.writeState(storyId, nextState)
           story = updated.story
@@ -4338,7 +4428,7 @@ export class RoleplayLabService extends Service {
       }
       try {
         const confirmDigest = forkInheritDigest(dir, this.storyMeta(storyId) ?? story)
-        appendEvent(dir, {
+        const { entry: confirmed } = appendEvent(dir, {
           ...buildConfirmedEvent(proposal, {
             changes,
             stateVersion: story.stateVersion ?? 1,
@@ -4349,6 +4439,7 @@ export class RoleplayLabService extends Service {
           }),
           storyId,
         })
+        confirmedEntry = confirmed
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         throw new Error(
@@ -4356,6 +4447,17 @@ export class RoleplayLabService extends Service {
         )
       }
       this.touchStoryMeta(storyId, { ledgerSeq: assertLedgerReadable(readLedger(dir), '候选裁决').lastSeq })
+    }
+    if (stateHunks.length > 0 && confirmedEntry) {
+      // 幂等补写：既处理首次采纳，也处理「账本已写、provenance 尚未落盘」的中断重试（already 分支复用已算定的 stateHunks）。
+      this.recordStateProvenance(storyId, {
+        eventId: confirmedEntry.id,
+        proposalId,
+        hunks: stateHunks.map(hunk => ({ ...hunk })),
+        beforeStateHash,
+        recordedAtStateVersion: story.stateVersion ?? 1,
+        ledgerSeq: assertLedgerReadable(readLedger(dir), '候选裁决').lastSeq,
+      })
     }
     decideProposal(dir, proposalId, { decision, note: String(input.note ?? ''), editedChanges: changes })
     if (this.storyMeta(storyId)?.pendingProposalAcceptance?.proposalId === proposalId) {
@@ -4817,7 +4919,7 @@ export class RoleplayLabService extends Service {
       // 无宿主证据时保持空信任集：行动仍是正文记录，不升级为作者行动。
     }
     const playerCardId = story.playerCardId ?? null
-    const key = sha256(JSON.stringify({ events: ledger.events, knowledge: { ...knowledge, rebuiltFrom: undefined }, cast, authorControl: story.authorControl, playerCardId, trustedAuthorInputs: [...authorInputTrust.keys()].sort(), derivation: KNOWLEDGE_DERIVATION_VERSION, selection: MEMORY_SELECTION_VERSION }))
+    const key = sha256(JSON.stringify({ events: ledger.events, knowledge: { ...knowledge, rebuiltFrom: undefined }, cast, authorControl: story.authorControl, playerCardId, trustedAuthorInputs: [...authorInputTrust.keys()].sort(), derivation: KNOWLEDGE_DERIVATION_VERSION, selection: MEMORY_SELECTION_VERSION, narrativeSelection: NARRATIVE_FACT_SELECTION_VERSION }))
     const cached = this.memoryCache.get(storyId)
     if (cached && cached.key === key) {
       this.memoryCache.delete(storyId)
@@ -4827,14 +4929,85 @@ export class RoleplayLabService extends Service {
     const authorAliases = story && story.authorControl && Array.isArray(story.authorControl.aliases)
       ? story.authorControl.aliases.map(String).filter(alias => alias.trim() !== '')
       : []
-    const built = buildMemoryIndex({ events: assembly?.active ?? activeEvents(ledger.events), knowledge, cast, authorAliases, playerCardId, authorInputTrust })
-    const entry = { key, docs: built.docs, quarantined: built.quarantined, index: new MemoryIndex(built.docs), cast }
+    const active = assembly?.active ?? activeEvents(ledger.events)
+    const built = buildMemoryIndex({ events: active, knowledge, cast, authorAliases, playerCardId, authorInputTrust })
+    let nativeEvents = []
+    try { nativeEvents = readHostSessionEvidence(this.ctx, this.sessionForStory(storyId)).events ?? [] } catch { /* 无宿主证据时只依赖账本全文核验 */ }
+    const narrative = buildNarrativeFactDocs({ events: active, cast, authorAliases, playerCardId, nativeEvents })
+    const entry = { key, docs: built.docs, quarantined: built.quarantined, index: new MemoryIndex(built.docs), narrativeDocs: narrative.docs, narrativeIndex: new MemoryIndex(narrative.docs), narrativeDiagnostics: narrative.diagnostics, cast }
     this.memoryCache.delete(storyId)
     this.memoryCache.set(storyId, entry)
     if (this.memoryCache.size > MEMORY_CACHE_MAX_STORIES) {
       this.memoryCache.delete(this.memoryCache.keys().next().value)
     }
     return entry
+  }
+
+  /**
+   * 相关历史叙事证据视图：只返回来源化原文摘录，不写权威字段，不进人物认知视图。
+   */
+  narrativeFactView(storyId, { query = '', excludeTexts = [], excludeEventIds = [] } = {}, assembly = null) {
+    const cached = this.memoryDocsFor(storyId, assembly)
+    const result = selectNarrativeFacts(cached.narrativeIndex, query, { excludeTexts, excludeEventIds })
+    return { ...result, frame: formatNarrativeFactFrame(result) }
+  }
+
+  /** 只读场景种子工具数据源：R3 Seed 卡 + 作者场景/世界基线 + 相关历史叙事证据，绝不写盘。 */
+  sceneSeedToolPayload({ storyId, query = '' } = {}) {
+    this.requireActiveStory(storyId)
+    this.requireStoryRules(storyId, true)
+    const story = this.storyMeta(storyId)
+    const bundle = this.getStory(storyId)
+    const dir = this.storyDir(storyId)
+    const scene = bundle?.scene ?? { ...DEFAULT_SCENE }
+    const worldLoaded = this.worldOf(story.id)
+    const sceneDesign = this.sceneDesignForStory(story, scene, worldLoaded)
+    const ledger = assertLedgerReadable(readLedger(dir), '场景种子工具')
+    const worldParts = buildWorldContext({ loaded: worldLoaded, scene, authorText: String(query ?? ''), events: ledger.events, design: sceneDesign })
+    const narrativeQuery = [query, scene.location, worldParts.meta.activePlaceName]
+      .filter(value => typeof value === 'string' && value.trim() !== '').join(' ').trim()
+    const excludeTexts = [
+      ...(bundle?.state?.raw ?? '').split(/\r?\n/u).map(text => text.trim()).filter(text => text.length >= 12),
+      ...worldParts.text.split(/\r?\n/u).map(text => text.trim()).filter(text => text.length >= 12),
+    ]
+    // 传入既有只读 knowledge 视图，避免只读工具触发 knowledge.json 重建写盘。
+    const narrativeFacts = this.narrativeFactView(storyId, { query: narrativeQuery, excludeTexts },
+      { ledger, active: activeEvents(ledger.events), knowledge: readKnowledge(dir) ?? {} })
+    // 首轮 Seed 卡已在 systemPrompt section 180 中给出时，工具不再重复返回规则全文，
+    // 避免模型为“读规则”而多调一次工具并在上下文里塞两份相同规则；中段换景 Seed 不在 system 时再带规则。
+    const seedFreshness = sceneFreshness({
+      events: ledger.events, sceneVersion: story.sceneVersion ?? 1, staleAfter: SCENE_STALE_TURNS, scene,
+      established: story.nativeForkOf ? true : null,
+    })
+    const seedInSystem = sceneNeedsSeed(sceneStateHasContent(scene), sceneDesign.meta.valid, seedFreshness.narrativeEstablished)
+    const seedRules = seedInSystem ? '' : (this.rulePack?.seedText ?? '')
+    const briefs = (worldParts.meta.briefs ?? []).slice(0, 3)
+      .map(item => typeof item === 'string' ? item : (item?.text ?? '')).filter(Boolean)
+    const payload = {
+      schema: 'sekai-scene-seed-input/1',
+      seedRules,
+      seedRulesStatus: seedInSystem ? 'already-in-system-prompt' : 'included',
+      seedSha256: sha256(this.rulePack?.seedText ?? ''),
+      authorSceneBaseline: {
+        scene: { time: scene.time ?? '', location: scene.location ?? '', light: scene.light ?? '', sound: scene.sound ?? '', present: Array.isArray(scene.present) ? scene.present : [] },
+        sceneVersion: story.sceneVersion ?? 1,
+        confirmed: sceneConfirmed(scene),
+      },
+      worldAnchor: {
+        status: worldParts.meta.status,
+        version: worldParts.meta.version,
+        time: { date: worldParts.meta.time?.date ?? null, clock: worldParts.meta.time?.clock ?? null, phase: worldParts.meta.time?.phase ?? null, label: worldParts.meta.time?.label ?? null },
+        activePlaceName: worldParts.meta.activePlaceName ?? null,
+        briefs,
+      },
+      narrativeWorldFacts: { text: narrativeFacts.frame, evidenceIds: narrativeFacts.hits.map(hit => hit.evidenceId) },
+      authorityNote: '作者本拍输入与作者确认的场景/世界字段优先；本工具只读且未写入 scene.json；空间/光/声呈现与人物反应由当前模式规则继续统一推演。',
+    }
+    if (JSON.stringify(payload).length >= 8000) {
+      payload.narrativeWorldFacts = { text: '', evidenceIds: [], note: 'omitted-for-tool-budget' }
+    }
+    if (JSON.stringify(payload).length >= 8000) throw new Error('场景种子工具输入超出预算（>=8000 字符），已拒绝返回。')
+    return payload
   }
 
   memoryQueryFor(events) {
@@ -6474,7 +6647,10 @@ export class RoleplayLabService extends Service {
       return { code: RULE_INTEGRITY_CODE, reason: '无法在原生请求中核对首次开局原文，已拒绝发送。', publicDetail: { problem: 'journey-first-message' } }
     }
     const seedRequired = sceneNeedsSeed(sceneStateHasContent(scene), this.sceneDesignForStory(story, scene).meta.valid, established)
-    return ruleRequestRefusal(pack, mode, seedRequired, options.messages)
+    // The pinned world addendum is part of the production-r3 assembly contract;
+    // synthetic-test fixtures only assert their own pinned synthetic rules.
+    const worldAddendum = this.effectiveRulePolicy === 'production-r3' ? this.worldAddendum : null
+    return ruleRequestRefusal(pack, mode, seedRequired, options.messages, worldAddendum)
   }
 
   requireStoryRules(storyId, seedRequired = false) {
@@ -7016,8 +7192,32 @@ export class RoleplayLabService extends Service {
           }),
         ].join('\n')
       : ''
+    // 相关历史叙事证据：只从本故事 active 账本正文证据按当前处境词法召回，
+    // 保留原文/来源/时序/权威属性；不写结构化权威字段，不进人物认知视图。
+    const narrativeExcludeTexts = [
+      ...bundle.state.raw.split(/\r?\n/u).map(text => text.trim()).filter(text => text.length >= 12),
+      ...worldLines.map(item => item.text),
+    ]
+    const visibleSeqs = new Set(nativeSession?.surface?.nodes ?? [])
+    const recentVisibleTurnIds = nativeSession
+      ? activeEvents(evidenceLedger.events).filter(event =>
+        event.kind === 'turn' && visibleSeqs.has(Number(event.evidence?.messageSeq))).slice(-2).map(event => event.id)
+      : []
+    const narrativeQuery = [authorQuery, bundle.scene.location, worldParts.meta.activePlaceName]
+      .filter(value => typeof value === 'string' && value.trim() !== '').join(' ').trim()
+    const narrativeFacts = this.narrativeFactView(storyId, {
+      query: narrativeQuery, excludeTexts: narrativeExcludeTexts, excludeEventIds: recentVisibleTurnIds,
+    }, assembly)
+    const clockAnchorHint = {
+      anchors: [String(bundle.scene.time ?? '').match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/u)]
+        .filter(Boolean).map(match => ({ source: 'author-scene', clock: `${match[1].padStart(2, '0')}:${match[2]}` }))
+        .concat(worldParts.meta.time?.clock ? [{ source: 'author-world', clock: worldParts.meta.time.clock }] : []),
+      note: 'read-only diagnostic; never advances or rewinds story time',
+    }
     const parts = {
       rules,
+      worldAddendum: this.worldAddendumText(),
+      inputPermissionNote: this.inputPermissionText(),
       roster: rosterView.text,
       card: cardText,
       scenePresentation,
@@ -7041,6 +7241,7 @@ export class RoleplayLabService extends Service {
       } : {}),
       worldContext,
       materialContext: dynamicSupplements,
+      narrativeFacts: narrativeFacts.frame,
       sceneDesign: sceneDesign.text,
       sceneSeed: sceneSeedText,
       texture: texture.text,
@@ -7082,6 +7283,14 @@ export class RoleplayLabService extends Service {
         rulePackVersion: this.rulePack?.version ?? '—',
         ruleChars: charLength(rules),
         ruleHash: sha256(rules),
+        worldAddendumHash: this.worldAddendum?.sectionTextSha256 ?? null,
+        worldAddendumChars: charLength(this.worldAddendumText()),
+        worldAddendumIssue: this.worldAddendum?.issue ?? null,
+        narrativeFactHash: narrativeFacts.frame ? sha256(narrativeFacts.frame) : null,
+        narrativeFactChars: narrativeFacts.usedChars,
+        narrativeFactHits: narrativeFacts.hits.length,
+        narrativeFactExcluded: narrativeFacts.excluded.length,
+        clockAnchorHint,
         cardId: cards[0]?.id ?? null,
         cardIds: cards.map(card => card.id),
         cardNames: cards.map(card => card.name),
@@ -7237,6 +7446,7 @@ export class RoleplayLabService extends Service {
     return {
       ok: true,
       presetId: this.presetId,
+      worldAddendum: { id: this.worldAddendum?.id ?? 'missing', version: this.worldAddendum?.version ?? '—', manifestSha256: this.worldAddendum?.manifestSha256 ?? null, valid: Boolean(this.worldAddendum && !this.worldAddendum.issue), issue: this.worldAddendum?.issue ?? null },
       semanticRuntime: this.semanticRuntimeStatus(),
       dataDir: this.dataDir,
       cwd: typeof this.config.cwd === 'string' && this.config.cwd.trim() !== '' ? this.config.cwd : null,
@@ -7775,7 +7985,7 @@ async function route(req, res, service) {
   const retractMatch = /^\/stories\/([^/]+)\/ledger\/([^/]+)\/retract$/.exec(path)
   if (retractMatch && method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-    sendJson(res, 200, service.retractFact(
+    sendJson(res, 200, await service.retractFact(
       decodeURIComponent(retractMatch[1]),
       decodeURIComponent(retractMatch[2]),
       body,

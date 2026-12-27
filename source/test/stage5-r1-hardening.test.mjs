@@ -172,7 +172,7 @@ test('R1-009/011 stable package identity, explicit empty allow, and fail-closed 
   assert.equal(shouldDropMessageSource(empty, { plugin: 'billion-context' }), true)
   writeFileSync(join(root, 'plugin-admission.json'), '{ broken', 'utf8')
   const broken = readAdmissionPolicy(root)
-  assert.deepEqual(broken.allowedPackages, [], '损坏配置不得回退到更宽的默认三项')
+  assert.deepEqual(broken.allowedPackages, [], '损坏配置不得回退到更宽的默认两项')
   assert.ok(broken.errors.length > 0)
   writeFileSync(join(root, 'plugin-admission.json'), '{"allow":"billion-context"}', 'utf8')
   assert.deepEqual(readAdmissionPolicy(root).allowedPackages, [])

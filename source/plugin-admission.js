@@ -24,7 +24,6 @@ export const ADMISSION_FILE = 'plugin-admission.json'
 export const DEFAULT_ALLOWED_PACKAGES = Object.freeze([
   'billion-context',
   'dsh-prompt-inject',
-  'dsh-ai-exporter',
 ])
 
 /**
@@ -84,7 +83,7 @@ function readRawPolicy(dataDir) {
 }
 
 /**
- * 读取并归一化作者策略。未知键忽略。allow 省略时用默认三项；显式空数组表示
+ * 读取并归一化作者策略。未知键忽略。allow 省略时用默认两项；显式空数组表示
  * 不允许任何第三方包；类型错误按最窄的空集合处理并给出诊断。
  * 损坏配置永远不会放宽准入。
  */
@@ -95,7 +94,7 @@ export function readAdmissionPolicy(dataDir) {
   const allow = strings(raw.allow)
   const deny = strings(raw.deny)
   if (hasAllow && !Array.isArray(raw.allow)) errors.push(ADMISSION_FILE + ' 的 allow 必须是稳定包名数组；已按不允许任何第三方包处理。')
-  // 配置不可读/损坏时按显式空集合处理：默认三项只适用于"配置文件缺席"或省略 allow。
+  // 配置不可读/损坏时按显式空集合处理：默认两项只适用于"配置文件缺席"或省略 allow。
   const allowed = new Set(unusable ? [] : hasAllow ? allow : DEFAULT_ALLOWED_PACKAGES)
   for (const name of deny) allowed.delete(name)
   return Object.freeze({

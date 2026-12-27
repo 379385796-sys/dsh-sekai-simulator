@@ -44,7 +44,7 @@ test('D3: dsh-prompt-inject section is kept by default and removed by deny or em
   for (const raw of [
     { deny: ['dsh-prompt-inject'] },
     { allow: [] },
-    { allow: ['billion-context', 'dsh-ai-exporter'] },
+    { allow: ['billion-context'] },
   ]) {
     const out = filterPromptAssembly(policyWith(raw), assembly)
     assert.deepEqual(out.assembly.sections.map((s) => s.name), ['roleplay-lab:rules'], JSON.stringify(raw))
@@ -63,7 +63,7 @@ test('D5: plugin:<pkg> message sources are matched by package name', () => {
   const defaults = policy()
   assert.equal(shouldDropMessageSource(defaults, { kind: 'plugin:billion-context' }), false)
   assert.equal(shouldDropMessageSource(defaults, { kind: 'plugin:dsh-prompt-inject' }), false)
-  assert.equal(shouldDropMessageSource(defaults, { kind: 'plugin:dsh-ai-exporter' }), false)
+  assert.equal(shouldDropMessageSource(defaults, { kind: 'plugin:unknown-helper' }), true)
   assert.equal(shouldDropMessageSource(defaults, { kind: 'plugin:dsh-mnemon' }), true)
   assert.equal(shouldDropMessageSource(defaults, { kind: 'plugin:unknown-helper' }), true)
   assert.equal(shouldDropMessageSource(defaults, { plugin: 'billion-context', kind: 'plugin:billion-context' }), false)

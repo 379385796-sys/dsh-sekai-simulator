@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tarballEntrySha256 } from './tarball-entry-sha256.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -36,6 +37,37 @@ if (failures.length === 0) {
     const sums = readFileSync(sumsPath, 'utf8').trim()
     if (sums !== `${sha}  ${lock.tarball}`) fail(`SHA256SUMS 不一致：${sums}`)
     else ok(`tarball ${lock.tarball} ${bytes.length} 字节 sha256 ${sha}`)
+    // packageJsonSha256 校验对象 = TGZ 内 package/package.json 打包后字节；源码 package.json 单独以 sourcePackageJsonSha256 校验。
+    try {
+      const packagedSha = tarballEntrySha256(tgzPath, 'package/package.json')
+      if (!lock.packageJsonSha256) fail('lock 缺少 packageJsonSha256')
+      else if (lock.packageJsonSha256 !== packagedSha) fail(`lock.packageJsonSha256 与 tarball 内 package/package.json 不一致：${lock.packageJsonSha256} vs ${packagedSha}`)
+      else ok(`tarball 内 package/package.json sha256 ${packagedSha.slice(0, 12)}…`)
+    } catch (error) {
+      fail(`无法核验 tarball 内 package/package.json：${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (lock.sourcePackageJsonSha256) {
+      const sourceSha = createHash('sha256').update(readFileSync(join(repo, 'package.json'))).digest('hex')
+      if (lock.sourcePackageJsonSha256 !== sourceSha) fail('lock.sourcePackageJsonSha256 与仓库源 package.json 不一致')
+      else ok(`仓库源 package.json sha256 ${sourceSha.slice(0, 12)}…`)
+    }
+    const worldManifestPath = join(repo, 'production-world', 'manifest.json')
+    if (!existsSync(worldManifestPath)) fail('缺少 production-world/manifest.json')
+    else {
+      const worldBytes = readFileSync(worldManifestPath)
+      const worldSha = createHash('sha256').update(worldBytes).digest('hex')
+      const world = JSON.parse(worldBytes.toString('utf8'))
+      if (!lock.worldAddendum || lock.worldAddendum.manifestSha256 !== worldSha) fail('lock.worldAddendum.manifestSha256 不一致')
+      else ok(`世界附录 ${world.id}@${world.version} sha256 ${worldSha.slice(0, 12)}…`)
+      if (lock.worldAddendum?.sectionTextSha256 !== world.sectionTextSha256) fail('lock.worldAddendum.sectionTextSha256 不一致')
+      if (lock.worldAddendum?.sourceFrozenSha256 !== '6870e6ece8fa2954b321f638769373658bc39d68cc6614b832ce109a2113552f') fail('世界附录冻结源 SHA 不一致')
+      for (const row of world.files ?? []) {
+        const actual = createHash('sha256').update(readFileSync(join(repo, 'production-world', row.path))).digest('hex')
+        if (row.sha256 !== actual) fail(`世界附录文件哈希不一致：${row.path}`)
+        const lockFile = (lock.worldAddendum?.files ?? []).find(item => item.path === row.path)
+        if (!lockFile || lockFile.sha256 !== actual) fail(`lock.worldAddendum 文件哈希不一致：${row.path}`)
+      }
+    }
     const manifest = readFileSync(join(repo, 'production-rules', 'manifest.json'), 'utf8')
     const manifestSha = createHash('sha256').update(manifest).digest('hex')
     if (lock.ruleManifestSha256 !== manifestSha) fail('lock.ruleManifestSha256 与仓库规则 manifest 不一致')

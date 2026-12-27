@@ -17,13 +17,14 @@ export const CONTEXT_VERSION = 1
 // 当前处境优先，背景其次；它不能排在 scene 之前，否则会被读成此刻正在发生。
 // scene 本身是「用于通信来源校验的原始快照」，逐字不动；新增字段不改变
 // CONTEXT_VERSION：旧帧仍按同一版本校验并正常退休，帧身份由 textHash/revision 决定。
-const fields = ['scenePresentation', 'scene', 'sceneNote', 'stateNote', 'state', 'prologue', 'worldContext', 'materialContext', 'standing', 'cognition', 'memory']
+const fields = ['scenePresentation', 'scene', 'sceneNote', 'stateNote', 'state', 'prologue', 'worldContext', 'materialContext', 'narrativeFacts', 'standing', 'cognition', 'memory', 'inputPermissionNote']
 // Stage 2：人物资料进入可退休的当前请求帧，不驻留 system prefix。仅在故事显式
 // 开启 stage2 时使用；旧故事仍按上面的 11 字段逐字装配。
 export const STAGE2_FIELDS = [
   'scenePresentation', 'scene', 'sceneNote', 'stage2Presence', 'stage2AuthorControl', 'stage2Anchors', 'stage2Channels',
   'stage2FullCards', 'stage2MiniCards', 'stage2BodyCards', 'stateNote', 'state',
-  'prologue', 'worldContext', 'materialContext', 'standing', 'cognition', 'memory',
+  'prologue', 'worldContext', 'materialContext', 'narrativeFacts', 'standing', 'cognition', 'memory',
+  'inputPermissionNote',
 ]
 const entrySchema = z.object({ seq: z.number().int().nonnegative(), id: z.string(), hash: z.string(), storyId: z.string(), sessionId: z.string(), revision: z.string() })
 
@@ -93,7 +94,8 @@ export function prepareContext(sessionId, parts, position = {}) {
       conditionsActive: parts.meta.worldTime?.conditionsActive ?? null,
       activePlaceId: parts.meta.worldActivePlaceId ?? null,
     },
-    cards: parts.meta.cardHashes ?? [], rules: { version: parts.meta.rulePackVersion ?? null, hash: parts.meta.ruleHash ?? null },
+    cards: parts.meta.cardHashes ?? [], rules: { version: parts.meta.rulePackVersion ?? null, hash: parts.meta.ruleHash ?? null, worldAddendumHash: parts.meta.worldAddendumHash ?? null },
+    ...(parts.meta.narrativeFactHash ? { narrativeFacts: { hash: parts.meta.narrativeFactHash } } : {}),
     // 四态驻留状态进入帧身份：人物状态/锚点/小卡文本变化即使 scene/state 未变，也必须
     // 让旧帧退休，不能复用旧驻留资料。只纳入摘要，不把整份状态档案复制进证据包。
     ...(stage2 ? { residency: parts.stage2.residency ?? null } : {}),

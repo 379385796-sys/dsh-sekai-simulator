@@ -134,6 +134,30 @@ export function writeJsonAtomic(file, value) {
   )
 }
 
+/** 纯文本原子替换：与 writeJsonAtomic 同口径，供 state.md 等文本状态使用。 */
+export function writeTextAtomic(file, text) {
+  mkdirSync(dirname(file), { recursive: true })
+  const payload = String(text ?? '')
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
+  writeFileSync(tmp, payload, 'utf8')
+  let lastError = null
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      renameSync(tmp, file)
+      return { ok: true, attempts: attempt + 1 }
+    } catch (error) {
+      lastError = error
+      if (!RETRYABLE_WRITE_CODES.has(error && error.code)) break
+      sleepSync(10 * 2 ** attempt)
+    }
+  }
+  try { unlinkSync(tmp) } catch { /* 清理失败不影响结论 */ }
+  const busy = lastError && RETRYABLE_WRITE_CODES.has(lastError.code)
+  throw new Error(
+    `原子写入失败：${file}${busy ? '（目标文件被占用，原文件保持不变）' : ''}${lastError ? `：${lastError.message}` : ''}`,
+  )
+}
+
 /** 上一次写入被截断时，补一个换行，避免把新行接到坏行尾部。 */
 function ensureTrailingNewline(file) {
   if (!existsSync(file)) return
@@ -657,6 +681,111 @@ function containsBlock(text, block) {
  *
  * 只有既找不到 find 又找不到 with 时才报错（目标真的不存在），不静默跳过。
  */
+
+/**
+ * 计算两段状态文本之间的精确、互不重叠行级变更块（hunk）。
+ * 每个 hunk 的 (contextBefore + afterText + contextAfter) 是 afterText 全文的精确连续子串，
+ * 替换回 (contextBefore + beforeText + contextAfter) 即可无损还原该块，不影响块外作者编辑。
+ */
+function stateLineStarts(text) {
+  const starts = [0]
+  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) starts.push(i + 1)
+  if (starts.at(-1) !== text.length) starts.push(text.length)
+  return starts
+}
+
+export function stateDiffHunks(beforeText, afterText) {
+  const before = String(beforeText ?? '')
+  const after = String(afterText ?? '')
+  if (before === after) return []
+  const startsA = stateLineStarts(before)
+  const startsB = stateLineStarts(after)
+  const countA = startsA.length - 1
+  const countB = startsB.length - 1
+  const linesA = Array.from({ length: countA }, (_, i) => before.slice(startsA[i], startsA[i + 1]))
+  const linesB = Array.from({ length: countB }, (_, i) => after.slice(startsB[i], startsB[i + 1]))
+
+  // LCS 回溯得到单调递增的精确相同行锚点；超大输入退化为首尾公共区间单块（仍由上下文锚点保护）。
+  let anchors = []
+  if (countA * countB <= 2_000_000) {
+    const dp = Array.from({ length: countA + 1 }, () => new Uint32Array(countB + 1))
+    for (let i = countA - 1; i >= 0; i -= 1) {
+      for (let j = countB - 1; j >= 0; j -= 1) {
+        dp[i][j] = linesA[i] === linesB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+      }
+    }
+    let i = 0
+    let j = 0
+    while (i < countA && j < countB) {
+      if (linesA[i] === linesB[j]) { anchors.push([i, j]); i += 1; j += 1 }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) i += 1
+      else j += 1
+    }
+  }
+  const bounds = [[-1, -1], ...anchors, [countA, countB]]
+  const hunks = []
+  const capPrefix = s => s.slice(-120)
+  const capSuffix = s => s.slice(0, 120)
+  for (let k = 0; k + 1 < bounds.length; k += 1) {
+    const [pa, pb] = bounds[k]
+    const [ca, cb] = bounds[k + 1]
+    const beforePart = before.slice(startsA[pa + 1], startsA[ca])
+    const afterPart = after.slice(startsB[pb + 1], startsB[cb])
+    if (beforePart === afterPart) continue
+    const contextBefore = pa >= 0 ? capPrefix(before.slice(startsA[pa], startsA[pa + 1])) : ''
+    const contextAfter = ca < countA ? capSuffix(before.slice(startsA[ca], startsA[ca + 1])) : ''
+    hunks.push({ beforeText: beforePart, afterText: afterPart, contextBefore, contextAfter })
+  }
+  return hunks
+}
+
+function countOccurrences(text, needle) {
+  if (needle === '') return 0
+  let count = 0
+  let pos = 0
+  while (true) {
+    const idx = text.indexOf(needle, pos)
+    if (idx < 0) break
+    count += 1
+    pos = idx + needle.length
+  }
+  return count
+}
+
+/**
+ * 在给定文本上逆序撤销一组 provenance hunk（全有或全无，纯函数不改入参）。
+ * 同时容忍同一 hunk 已被撤销（中断重试幂等），但拒绝来源不唯一或已被作者改写的块。
+ */
+export function invertStateDiffHunks(currentText, hunks, { beforeStateHash = '' } = {}) {
+  if (!Array.isArray(hunks)) return { ok: false, reason: '来源记录缺少 hunks 数组，未改写 state.md。' }
+  if (beforeStateHash && createHash('sha256').update(String(currentText ?? ''), 'utf8').digest('hex') === beforeStateHash) {
+    return { ok: true, text: String(currentText ?? ''), alreadyReverted: true }
+  }
+  let next = String(currentText ?? '')
+  const list = Array.isArray(hunks) ? hunks : []
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const hunk = list[i]
+    if (!hunk || typeof hunk.beforeText !== 'string' || typeof hunk.afterText !== 'string'
+      || typeof hunk.contextBefore !== 'string' || typeof hunk.contextAfter !== 'string') {
+      return { ok: false, reason: `第 ${i + 1} 个来源变更块格式无效，未改写 state.md。` }
+    }
+    const appliedSpan = `${hunk.contextBefore}${hunk.afterText}${hunk.contextAfter}`
+    const revertedSpan = `${hunk.contextBefore}${hunk.beforeText}${hunk.contextAfter}`
+    const appliedCount = countOccurrences(next, appliedSpan)
+    if (appliedCount === 1) {
+      next = next.replace(appliedSpan, revertedSpan)
+      continue
+    }
+    // 仅替换/删除类（beforeText 非空）允许按 revertedSpan 判定“已撤销”；纯插入的 beforeText 为空，
+    // 退化串只是上下文锚点本身，绝不能把“作者改写了插入行”误判为已撤销（由整文 beforeStateHash 处理）。
+    if (appliedCount === 0 && hunk.beforeText !== '' && countOccurrences(next, revertedSpan) === 1) {
+      continue
+    }
+    return { ok: false, reason: `变更块与当前 state.md 来源冲突（匹配 ${appliedCount} 处），未强行删除或覆盖作者内容。`, matches: appliedCount }
+  }
+  return { ok: true, text: next }
+}
+
 export function applyStateChanges(stateText, changes) {
   let text = String(stateText ?? '')
   for (const change of asArray(changes)) {

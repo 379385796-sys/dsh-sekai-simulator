@@ -15,9 +15,9 @@ import {
 
 const policy = () => readAdmissionPolicy('')
 
-test('default policy admits the three stable packages and removes mnemon prompt pieces', () => {
+test('default policy admits the two stable packages and removes mnemon prompt pieces', () => {
   const p = policy()
-  assert.deepEqual(p.allowedPackages, ['billion-context', 'dsh-prompt-inject', 'dsh-ai-exporter'])
+  assert.deepEqual(p.allowedPackages, ['billion-context', 'dsh-prompt-inject'])
   const assembly = {
     sections: [
       { name: 'mnemon:snapshot-history' },
@@ -79,19 +79,20 @@ test('author allow/deny overrides remain versionless and explicit deny wins', ()
   const dir = mkdtempSync(join(tmpdir(), 'sekai-admission-'))
   try {
     writeFileSync(join(dir, 'plugin-admission.json'), JSON.stringify({
-      allow: ['billion-context', 'dsh-prompt-inject', 'dsh-ai-exporter', 'dsh-mnemon'],
-      deny: ['dsh-ai-exporter'],
+      allow: ['billion-context', 'dsh-prompt-inject', 'dsh-mnemon'],
+      deny: ['billion-context'],
       promptPrefixes: ['custom-memory:'],
       toolPrefixes: ['custom_memory_'],
     }))
     const p = readAdmissionPolicy(dir)
-    assert.deepEqual(p.allowedPackages, ['billion-context', 'dsh-prompt-inject', 'dsh-mnemon'])
+    assert.deepEqual(p.allowedPackages, ['dsh-prompt-inject', 'dsh-mnemon'])
     assert.equal(p.errors.length, 0)
     assert.equal(shouldDropPromptName(p, 'mnemon:routing'), false)
     assert.equal(shouldDropPromptName(p, 'custom-memory:inject'), true)
     assert.deepEqual(deniedToolNames(p, ['mnemon_recall', 'custom_memory_read', 'read']), ['custom_memory_read'])
+    assert.equal(shouldDropMessageSource(p, { plugin: 'dsh-prompt-inject' }), false)
     assert.equal(shouldDropMessageSource(p, { plugin: 'dsh-mnemon' }), false)
-    assert.equal(shouldDropMessageSource(p, { plugin: 'dsh-ai-exporter' }), true)
+    assert.equal(shouldDropMessageSource(p, { plugin: 'billion-context' }), true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

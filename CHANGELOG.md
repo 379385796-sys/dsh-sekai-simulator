@@ -10,12 +10,26 @@
 - 重要设计决策、机制边界、最终验收结果与已知限制。
 
 > 阅读顺序建议：先看「快速索引」与「重要设计决策与机制边界」，再按 Stage 查阅。
-> 当前状态：**v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护**（面向 DeepSeek Harness Desktop **0.3.0-rc.4 / Windows**；`engines.dsh` 精确声明 `0.3.0-rc.4`；tag `v1.0.3` 与 GitHub Release v1.0.3）。历史公开版本：v1.0.2、v1.0.1，其 Tag、Release 与资产保持冻结不变；更早为 v1.0.1-beta.2。完整真实模型验收宿主为 DeepSeek Harness Desktop **0.2.2-rc.5 / Windows**，相关历史证据与声明范围仅适用于对应历史版本；v1.0.3 未在 rc.4 下重跑真实模型/图片/BC 全链路，也未验证 macOS/Linux、其他 0.3.0 预发布或未来正式版。
+> 当前状态：**v1.1.0 开发候选（Phase 03–04，尚未发布）**；已正式发布的历史版本为 v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护（面向 DeepSeek Harness Desktop **0.3.0-rc.4 / Windows**；`engines.dsh` 精确声明 `0.3.0-rc.4`；tag `v1.0.3` 与 GitHub Release v1.0.3）。历史公开版本：v1.0.2、v1.0.1，其 Tag、Release 与资产保持冻结不变；更早为 v1.0.1-beta.2。完整真实模型验收宿主为 DeepSeek Harness Desktop **0.2.2-rc.5 / Windows**，相关历史证据与声明范围仅适用于对应历史版本；v1.0.3 未在 rc.4 下重跑真实模型/图片/BC 全链路，也未验证 macOS/Linux、其他 0.3.0 预发布或未来正式版。
 > 生产规则包：`author-production-r3-2026-12-15@2026-12-15.r3`。
 > 历史验证（v1.0.2）：**1143 项测试 / 24 套件**（公开工作树 1141 通过、0 失败、2 显式跳过——M8-H 历史 wire 证据缺失与 `R2-FX2` 缺作者本地规则夹具；当时未在本地含作者夹具树复跑）。v1.0.2 正式发行包为 76 文件白名单；v1.0.3 发行包同为 76 文件白名单，字节数/SHA-256 以 GitHub Release v1.0.3、`release/SHA256SUMS.txt` 与 `release/release-lock-1.0.3.json` 为准（包内不写自身哈希）。v1.0.1、v1.0.2 的 Tag、Release 与资产保持冻结。真实历史模型/图片/BC 证据来自 Stage 5 候选包（927,620 字节 / 77 文件）与各自中间候选包，v1.0.2、v1.0.3 发行包均未重跑全部真实模型/图片/BC 长链路，不能表述为同一包复验；详见「v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护」、「Stage 6 — v1.0.2 最终机制接入与正式发行」与「最终验收摘要」。
 > 安装、升级、回退与删除边界见 [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。
 >
 > **修订说明：** 2026-12-19：首次发布后在线文档勘误（未改资产）→ 默认语义修正与 v1.0.1 发行替换 → 运行模式不可变性修正（v1.0.1 发布的候选修正）→ **v1.0.2 最终机制接入与正式发行**（Stage 2 实际接入核对、自动语义整理无用户开关默认运行、并发锁收口、独立 v1.0.2 发行；v1.0.1 的 Tag、Release 与资产保持冻结）→ **v1.0.3 面向 DSH 0.3.0-rc.4 的最小兼容维护**（宿主声明与发行元数据对齐，并做 rc.4 工具注册/发现接口、首轮工具注册顺序、规则 section 比较与客户端 inject 包名的最小运行源码适配；推演规则、机制与数据不变）。各历史节中“默认关闭”“可逐故事关闭”“运行中切换模式”“候选待发行”等均为相应时点的历史记录；**当前行为以 v1.0.3 兼容维护节、产品文档与各机制边界为准**。
+
+## v1.1.0 — 统一世界核心推演层（Phase 05 修复后开发候选，尚未发布）
+
+> 本记录对应 v1.1.0 开发分支。正式 Tag、Release 与最终验收由后续 Phase 06 完成；**不宣称已发布或已完成最终验收**。v1.0.3 的 Tag、Release 与资产保持冻结不变；宿主声明仍为 DSH Desktop **0.3.0-rc.4 / Windows**，R3 生产规则包 `author-production-r3-2026-12-15@2026-12-15.r3` 四文件与 manifest 一字节未改。
+
+- **基线 Bug 修复（出站规则核验）**：`ruleRequestRefusal` 改为按 rc.4 `message.source.sections` 折叠有效段并逐字比对，修复真实多块 SystemPrompt 与增量 delta 下合法请求被 `request-rules-mismatch` 误拒的问题；保留合成单字符串夹具兼容分支，篡改规则仍 fail-closed。真实隔离 `dsh web` rc.4 实测：官方 v1.0.3 首轮即被 `request-rules-mismatch` 拒绝（0 模型输出），v1.1.0 候选正常完成推演。
+- **独立世界附录包**：新增包内 `production-world/`（冻结 R2 校正版 §1–§9 规范正文逐字节原样 + 作者确认的 F-2/Seed 桥接 + 通用方向中性输入权限核对文本），独立 manifest/哈希 pin；经 `roleplay-lab:world-addendum`（order 182）注入，出站核验一并校验。不写 `<dataDir>/rules`，不触发 `ruleReadiness.extraFiles`，不改变 `story.ruleHash` 与 Fork 快照摘要。场景种子段配置中文退出提示 `replacement`，使 rc.4 `in-history` 增量退休通知清晰可辨且不破坏前缀缓存。
+- **相关历史叙事证据检索**：`memory.js`/`index.js` 新增独立 `narrativeFacts` 检索，命中仅返回原文、事件来源、时序与权威标签的历史叙事证据，不认证为客观事实，不写 `knowledge.facts`/`cognition` 人物知识；优先当前地点与激活地名查询，预算 800 字符/4 条，按 `event.id` 排除最近可见轮次；时钟仅提供只读诊断 `meta.clockAnchorHint`。
+- **场景种子只读工具**：`sekai_scene_seed` 复用 rc.4 工具注册身份保持机制，按需返回作者确认场景/世界基线与相关历史叙事空间证据；当 Seed 卡已在 system prompt 时省略重复规则全文（`seedRulesStatus` 标识），中段需要时再返回完整 Seed 卡；严格只读，不写 `scene.json` 或任何故事文件，返回 JSON 小于 8,000 字符。
+- **状态撤回保护与中断恢复（Phase 05 P1-01/P1-02）**：`writeState` 改原子替换；非摘要边车 `state-provenance.json` 记录**精确行级 diff hunk 与上下文锚点**（仅记录实际发生的变更，幂等跳过的 append/replace 不写来源）及 `beforeStateHash`，随 `pendingProposalAcceptance` 在首次改写 `state.md` 前落盘；`already` 分支复用已入账的 `confirmedEntry` 补写 provenance，修复“state 已写、账本未写”和“账本已写、provenance 未写”两类真实中断重试。`retractFact` 在故事写锁内做全有或全无逆变换：纯插入 hunk 只有在整份 `state.md` 等于 `beforeStateHash` 时才视为已撤销；锚点重复或作者改写均 `conflict` 不强行改写；重复撤回幂等复用同一账本 `retract` 事件。HTTP retract 路由补 `await`。
+- **发布身份链（Phase 05）**：`release-lock` 的 `packageJsonSha256` 明确指向 **TGZ 内 `package/package.json` 打包后字节哈希**（`pnpm pack` 会规范化末尾换行，与仓库源文件不同），另列 `sourcePackageJsonSha256`；`verify-release.mjs` 直接读取 tgz 内文件字节校验。连续两次构建产物字节完全一致。
+- **插件准入清理**：退役 DSH AI Exporter 专用默认白名单项与文档/测试专用引用；保留通用包归属、前缀与显式 allow/deny 机制。
+- **保持不变**：`source/client.js` 不改（无世界 UI 入口、无世界报告）；不实现 `【】` 特殊符号机制，普通文本兼容保持不变；默认统一主模型推演，不引入运行时世界辅助 Agent；既有后台 H/B/U 语义整理与 Stage 2 未接入边界不变。
+- **开发者与 Phase 05 验证范围**：NTFS 隔离 Node 24.22.3 + rc.4 依赖，全量 **1173 tests / 24 suites / 1171 pass / 0 fail / 2 skip**；候选包 80 文件 `check-package` 与 `verify-release` PASS，连续两次构建字节一致。在隔离 `DSH_HOME` 真实 `dsh web` 上经本地回环流式记录代理调用真实 DeepSeek 模型（`deepseek-flash`，DeepSeek-V4.1-Flash），完成 Formal/Pure 多轮推演、Seed 首轮与退休增量、人物动机与自主性、作者事实更正、状态撤回、官方 Fork 确认恢复、进程冷重启恢复及模型工具循环测试。**仍非 Phase 06 最终验收**：未做浏览器端逐像素 UI 端到端、跨模型广泛验证与真实 Billion Context 代理进程联调（仅 wire 层模拟压缩对照），这些留交 Phase 05 报告与 Phase 06。
 
 ## v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护
 
@@ -687,7 +701,7 @@
 - 自身上下文帧（`roleplay-lab/context`、`roleplay-lab/context-retired`）始终放行；提示段、工具、插件消息按归属过滤；工具表按 agent 可见视图在晚注册时收窄。
 - pre-step 在 agent 钩子最外层执行；`next()` 后追加的 mnemon 消息再次过滤后落盘；mnemon lifecycle 保持默认开启。
 - 仅 `roleplay-lab` 会话进入门控；standard 等普通会话完全不进入准入/资料工具/开局/绑定，工具与 mnemon 保持原样。
-- `billion-context`、`dsh-ai-exporter` 默认授权但其注入无可稳定归因段名；需禁用/卸载或显式前缀策略；无 source/裸 kind 的全局 hook/fetch/流拦截不在可识别范围；**不宣称进程级隔离**。
+- `billion-context` 默认授权但其注入无可稳定归因段名；需禁用/卸载或显式前缀策略；无 source/裸 kind 的全局 hook/fetch/流拦截不在可识别范围；**不宣称进程级隔离**。
 
 ### 生命周期、Fork 与删除
 

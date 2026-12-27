@@ -482,6 +482,19 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     try { return service.storyMeta(binding.storyId)?.stage2?.enabled !== false } catch { return false }
   }
   registerWithWhen(defineTool({
+    name: 'sekai_scene_seed',
+    description: 'Read author-confirmed scene/world baselines and relevant historical narrative space evidence for a new scene, time jump or physical-condition change. Also returns the pinned Scene Seed rule text ONLY when it is not already in system prompt (seedRulesStatus=included); do not call merely to re-read rules already present in system prompt. Read-only; never writes scene.json or any story file.',
+    parameters: {
+      query: { type: 'string', description: 'Optional place/space query for retrieving relevant prior narrative evidence.' },
+      reason: { type: 'string', description: 'new-scene | time-jump | physical-change | space-insufficient | author-request (advisory label only).' },
+    },
+    output,
+    async execute(args, exec) {
+      const { storyId } = scoped(exec)
+      return lossless(service.sceneSeedToolPayload({ storyId, query: String(args.query ?? '') }))
+    },
+  }), { when })
+  registerWithWhen(defineTool({
     name: 'character_consider',
     description: 'Read-only foreground consideration for whether a SEKAI character might initiate an action or contact from their own perspective. Builds a transient CharacterView on demand (no persistent mini card, no background trigger), calls the host-configured model in isolation, and returns a candidate intent only. It never writes world facts, character state, or communication delivery. Use only when the current scene gives a concrete reason to consider an offstage or re-entering character; do not call every turn or for author-controlled characters.',
     parameters: {

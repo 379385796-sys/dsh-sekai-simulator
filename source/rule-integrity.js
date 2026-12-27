@@ -3,7 +3,7 @@ import { RULE_INTEGRITY_CODE } from './rule-pack.js'
 import { admissionDeniedStream } from './request-admission.js'
 
 export {
-  compatibleRulePack, loadRulePack, requireValidRules, ruleIntegrityPolicy, rulePolicyInfo, ruleRefusal, ruleRequestRefusal, RULE_INTEGRITY_CODE,
+  compatibleRulePack, loadRulePack, loadWorldAddendum, WORLD_ADDENDUM_POLICY, requireValidRules, ruleIntegrityPolicy, rulePolicyInfo, ruleRefusal, ruleRequestRefusal, RULE_INTEGRITY_CODE,
 } from './rule-pack.js'
 
 // Keep only the latest original exception per service for local debugger inspection.

@@ -32,6 +32,7 @@ const PROTOCOL = [
   '若规则段或状态段缺失，请停止生成并报告缺失，不要自行补造规则内容。',
   '作者用自然语言要求读取某人物资料时，这是资料操作指令：先调用 sekai_material_search/read 取得正文，再在同一轮继续叙事；读取要求不是剧情事实，也不要求作者重发剧情。',
   '作者控制角色（故事作者亲自扮演/操控的角色，含作者主视角）的行动、台词、决定、内心和主动联系只由作者本人给出。不得替其生成新的行动、意图、心理或联系；只能呈现作者已经写出的内容。',
+  '进入新场景、场景切换或物理条件发生实质变化时，可按需调用只读工具 sekai_scene_seed 取得场景种子规则卡与当前场景连续输入；场景未变不重复调用，亦不自动写入权威场景字段。',
 ].join('\n')
 
 function agentIdOf(context) {
@@ -137,6 +138,7 @@ function applyRoleplayAssemblyParts(assembly, parts, lifecycle) {
     ['roleplay-lab:protocol', PROTOCOL],
     ['roleplay-lab:rules', parts.rules ?? ''],
     ['roleplay-lab:scene-seed', parts.sceneSeed ?? ''],
+    ['roleplay-lab:world-addendum', parts.worldAddendum ?? ''],
     ['roleplay-lab:roster', parts.roster ?? ''],
     ['roleplay-lab:scene-design', parts.sceneDesign ?? ''],
     ['roleplay-lab:cards', parts.stage2?.enabled && lifecycle ? '' : (parts.card ?? '')],
@@ -151,9 +153,11 @@ function applyRoleplayAssemblyParts(assembly, parts, lifecycle) {
     ['roleplay-lab:scene-note', lifecycle ? '' : (parts.sceneNote ?? '')],
     ['roleplay-lab:material-context', lifecycle ? '' : (parts.materialContext ?? '')],
     ['roleplay-lab:world', lifecycle ? '' : (parts.worldContext ?? '')],
+    ['roleplay-lab:narrative-facts', lifecycle ? '' : (parts.narrativeFacts ?? '')],
     ['roleplay-lab:standing', lifecycle ? '' : (parts.standing ?? '')],
     ['roleplay-lab:cognition', lifecycle ? '' : (parts.cognition ?? '')],
     ['roleplay-lab:memory', lifecycle ? '' : (parts.memory ?? '')],
+    ['roleplay-lab:input-permission-note', lifecycle ? '' : (parts.inputPermissionNote ?? '')],
   ])
   return {
     ...assembly,
@@ -507,7 +511,17 @@ export function apply(ctx) {
     name: 'roleplay-lab:scene-seed',
     order: 180,
     interpolate: false,
+    replacement: '【场景种子规则退出提示】前文初始场景种子运行卡已完成开局空间确立，自本拍起不再作为当前生成规则适用；请勿再按该种子卡重复生成或推倒重建当前空间，后续场景与物理条件变化按当前正文、作者确认的场景/世界事实及世界附录自然衔接。',
     text: (context) => partsOf(context)?.sceneSeed ?? '',
+  })
+
+  // 冻结 World v0.5-R2 + 作者确认的 F-2/Seed 桥接：独立哈希钉死附录段，
+  // 位于 Seed 180 之后、roster 190 之前，不修改 R3 rules 块文本。
+  ctx.systemPrompt.section({
+    name: 'roleplay-lab:world-addendum',
+    order: 182,
+    interpolate: false,
+    text: (context) => partsOf(context)?.worldAddendum ?? '',
   })
 
   // 人物集合边界：核心角色（含离场）/物理在场/视角/知识可达范围。只读装配说明，
@@ -644,5 +658,20 @@ export function apply(ctx) {
     order: 330,
     interpolate: false,
     text: (context) => ctx.roleplayLab.contextLifecycleEnabled() ? '' : partsOf(context)?.memory ?? '',
+  })
+
+  // contextLifecycle 关闭时的互斥回退路径（主路径由 roleplay-lab/context 自有帧承载）。
+  ctx.systemPrompt.context({
+    name: 'roleplay-lab:narrative-facts',
+    order: 314,
+    interpolate: false,
+    text: (context) => ctx.roleplayLab.contextLifecycleEnabled() ? '' : partsOf(context)?.narrativeFacts ?? '',
+  })
+
+  ctx.systemPrompt.context({
+    name: 'roleplay-lab:input-permission-note',
+    order: 335,
+    interpolate: false,
+    text: (context) => ctx.roleplayLab.contextLifecycleEnabled() ? '' : partsOf(context)?.inputPermissionNote ?? '',
   })
 }

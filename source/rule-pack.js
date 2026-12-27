@@ -46,6 +46,17 @@ const POLICIES = {
   },
 }
 
+// Independently pinned World v0.5-R2 runtime addendum. R3 production-rules
+// manifest/files remain untouched; this pack is loaded from the installed
+// package's production-world/ directory, never from <dataDir>/rules.
+export const WORLD_ADDENDUM_POLICY = Object.freeze({
+  id: 'author-world-v05-r2-frozen',
+  version: '2026-12-27.world-r2.1',
+  manifestSha256: 'b4c04386ad25f9459f00130c93be4c10792331e3f92d8e0a21475311390b8a02',
+  sourceFrozenSha256: '6870e6ece8fa2954b321f638769373658bc39d68cc6614b832ce109a2113552f',
+  normativeBodySha256: 'a269a913b90284a070789c79b77e4990beba929d42f57450a2a443e1de8bca82',
+})
+
 export function ruleIntegrityPolicy(config) {
   if (config.ruleIntegrity !== undefined) return config.ruleIntegrity
   // Explicit opt-in for the Node regression suite. No test default in a live host.
@@ -216,9 +227,66 @@ export function requireValidRules(pack, mode, seedRequired) {
   if (failure) throw Object.assign(new Error(failure.reason), { code: failure.code, detail: failure.detail })
 }
 
-export function ruleRequestRefusal(pack, mode, seedRequired, messages) {
+/**
+ * Fold attributed system sections from a session's derived messages, mirroring
+ * @deepseek-ai/dsh-system-prompt's `systemSections` projection (lib/index.js:189-215).
+ * rc.4 persists ordered sections as independent trimmed text blocks inside
+ * `system/message` events and appends delta messages when only some sections
+ * change; `deriveMessages()` does not merge adjacent system messages. Concatenating
+ * blocks or checking only the last system message therefore rejects valid prompts.
+ */
+export function effectiveSystemSections(messages) {
+  const sections = new Map()
+  let attributed = false
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message?.role !== 'system' || message?.source?.kind !== 'system-prompt') continue
+    const entries = message.source.sections
+    if (!Array.isArray(entries)) continue
+    attributed = true
+    if (message.source.reset === true) sections.clear()
+    for (const entry of entries) {
+      if (!entry || typeof entry.name !== 'string') continue
+      if (entry.state === 'retired') {
+        sections.delete(entry.name)
+        continue
+      }
+      if (!Number.isInteger(entry.contentIndex)) continue
+      const text = Array.isArray(message.content) ? message.content[entry.contentIndex]?.text : undefined
+      if (typeof text === 'string') sections.set(entry.name, text)
+    }
+  }
+  return { sections, attributed }
+}
+
+export function ruleRequestRefusal(pack, mode, seedRequired, messages, worldAddendum = null) {
   const failure = ruleRefusal(pack, mode, seedRequired)
   if (failure) return failure
+  const { sections, attributed } = effectiveSystemSections(messages)
+  if (attributed) {
+    // Exact per-section identity on the effective rc.4 system surface: immune to
+    // section order, multi-block separation, incremental deltas, and rebuilds.
+    const modeText = sections.get('roleplay-lab:rules')
+    if (modeText !== pack.modes[mode].trim()) {
+      return refusal(pack, mode, {
+        file: pack.modeList.find(item => item.id === mode).include.join(', '),
+        problem: 'request-rules-mismatch',
+      })
+    }
+    if (seedRequired && sections.get('roleplay-lab:scene-seed') !== pack.seedText.trim()) {
+      return refusal(pack, mode, { file: 'scene-seed', problem: 'request-seed-mismatch' })
+    }
+    if (worldAddendum !== null) {
+      if (worldAddendum?.issue || sections.get('roleplay-lab:world-addendum') !== worldAddendum?.text?.trim()) {
+        return refusal(pack, mode, { file: 'production-world/manifest.json', problem: 'request-world-addendum-mismatch' })
+      }
+    }
+    return null
+  }
+  // Legacy/synthetic single-string system messages (unit fixtures without
+  // `source.sections`): keep the existing substring check for backward compatibility.
+  if (worldAddendum !== null) {
+    return refusal(pack, mode, { file: 'production-world/manifest.json', problem: 'request-world-addendum-mismatch' })
+  }
   const system = Array.isArray(messages) ? messages.findLast(message =>
     message?.role === 'system' && message.source?.kind === 'system-prompt' && message.content?.length > 0) : null
   const blocks = Array.isArray(system?.content) ? system.content : []
@@ -239,4 +307,68 @@ export function ruleRequestRefusal(pack, mode, seedRequired, messages) {
     return refusal(pack, mode, { file: 'scene-seed', problem: 'request-seed-mismatch' })
   }
   return null
+}
+
+/**
+ * Load the independently pinned World v0.5-R2 addendum from the installed
+ * package's production-world/ directory. Any corruption, hash mismatch or
+ * schema violation fails closed with an empty text and a detailed issue.
+ */
+export function loadWorldAddendum(dir, policy = WORLD_ADDENDUM_POLICY) {
+  const empty = {
+    id: 'missing', version: '—', manifestSha256: null,
+    text: '', inputPermissionText: '', sectionTextSha256: null, issue: null,
+  }
+  const fail = (file, problem) => ({ ...empty, issue: { file, problem } })
+  const manifestPath = 'manifest.json'
+  const { bytes, failure } = readBytes(dir, manifestPath)
+  if (failure) return fail(manifestPath, failure)
+  const manifestSha256 = sha256(bytes)
+  if (manifestSha256 !== policy.manifestSha256) return fail(manifestPath, 'manifest-hash-mismatch')
+  let manifest
+  try { manifest = JSON.parse(utf8.decode(bytes)) }
+  catch { return fail(manifestPath, 'invalid-manifest') }
+  if (manifest?.schema !== 'sekai-world-addendum/1' || manifest.id !== policy.id || manifest.version !== policy.version) {
+    return fail(manifestPath, 'wrong-pack')
+  }
+  if (manifest.rulePackR3Unchanged !== true || !Array.isArray(manifest.modes) ||
+      manifest.modes.length !== 2 || !manifest.modes.includes('formal') || !manifest.modes.includes('pure')) {
+    return fail(manifestPath, 'invalid-mode-files')
+  }
+  const rows = Array.isArray(manifest.files) ? [...manifest.files].sort((a, b) => a.order - b.order) : []
+  if (rows.length !== 3 || rows.map(row => row.id).join(',') !== 'world,bridge,inputPermission') {
+    return fail(manifestPath, 'invalid-addendum-files')
+  }
+  const contents = new Map()
+  for (const row of rows) {
+    const path = String(row.path ?? '')
+    const loaded = readBytes(dir, path)
+    if (loaded.failure) return fail(path, loaded.failure)
+    let raw
+    try { raw = utf8.decode(loaded.bytes) }
+    catch { return fail(path, 'invalid-utf8') }
+    const normalized = raw.replace(/\n+$/, '')
+    if (normalized.trim() === '') return fail(path, 'empty')
+    const actual = sha256(loaded.bytes)
+    if (!/^[0-9a-f]{64}$/u.test(String(row.sha256 ?? '')) || actual !== row.sha256) return fail(path, 'file-hash-mismatch')
+    if (normalized.length !== row.chars) return fail(path, 'file-chars-mismatch')
+    if (row.section !== (row.id !== 'inputPermission')) return fail(path, 'invalid-section-flag')
+    contents.set(row.id, { raw: normalized, sha256: actual, chars: normalized.length })
+  }
+  const section = file => {
+    const entry = contents.get(file.id)
+    return `【文件：${file.id}｜版本 ${policy.version}｜sha256:${entry.sha256}｜字符数:${entry.chars}】\n${entry.raw}`
+  }
+  const text = [section(rows[0]), section(rows[1])].join('\n\n---\n\n')
+  const sectionTextSha256 = sha256(text)
+  if (sectionTextSha256 !== manifest.sectionTextSha256) return fail(manifestPath, 'section-hash-mismatch')
+  return {
+    id: manifest.id,
+    version: manifest.version,
+    manifestSha256,
+    text,
+    inputPermissionText: contents.get('inputPermission').raw,
+    sectionTextSha256,
+    issue: null,
+  }
 }

@@ -64,7 +64,7 @@ test('P1 集成 A：撤回隔离、长正文中段检索与分支 heard 连续�
     storyId, sessionId: 's-int', turnSeq: 1, messageSeq: 1,
     assistantText: OLD_PROSE, authorText: '',
   }))
-  service.retractFact(storyId, fact.entry.id, { reason: 'P1 集成分支撤回' })
+  await service.retractFact(storyId, fact.entry.id, { reason: 'P1 集成分支撤回' })
   const afterRetract = service.memoryView(storyId, { query: '备用钥匙 花盆', includeRecent: true })
   assert.equal(afterRetract.frame.includes('花盆底下'), false, '撤回事实的旧正文不得作为当前记忆注入')
   assert.equal(afterRetract.hits.some(hit => hit.text.includes('花盆底下')), false)
@@ -168,7 +168,7 @@ test('P1 集成 B：损坏账本 fail-closed 且归档取消运行中的后台�
   appendFileSync(join(storyB.dir, 'ledger.jsonl'), '{"schema":1,"id":"e-000003","seq":3,"kind":"retract"', 'utf8')
   const rejectCode = code => error => { assert.equal(error.code, code); return true }
   assert.throws(() => service.appendAuthorEvent(storyB.storyId, { summary: '损坏后写入' }), rejectCode('E_LEDGER_CORRUPT'))
-  assert.throws(() => service.retractFact(storyB.storyId, 'e-000001', { reason: '损坏' }), rejectCode('E_LEDGER_CORRUPT'))
+  await assert.rejects(service.retractFact(storyB.storyId, 'e-000001', { reason: '损坏' }), rejectCode('E_LEDGER_CORRUPT'))
   assert.throws(() => service.memoryView(storyB.storyId, { query: '门' }), rejectCode('E_LEDGER_CORRUPT'))
   assert.throws(() => service.knowledgeView(storyB.storyId), rejectCode('E_LEDGER_CORRUPT'))
   const ledgerText = readFileSync(join(storyB.dir, 'ledger.jsonl'), 'utf8')
