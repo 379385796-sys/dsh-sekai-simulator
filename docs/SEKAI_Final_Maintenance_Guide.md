@@ -1,59 +1,74 @@
-# SEKAI 最终维护指南
+# SEKAI Simulator v1.1.0 维护指南
 
-## 一、接手的第一小时
+## 接手时先确认什么
 
-1. 读 [工程交接](SEKAI_Final_Engineering_Handoff.md)、[UI3 验收](SEKAI_M16_UI3_Final_Visual_Closure_Report.md) 和 [归档清单](SEKAI_Final_Archive_Manifest.md)。核对唯一源码是 `sekai-m16-ui3-final-20261119/source`，正式实例仍是 M16-P。
-2. 核对 UI3 的 117 文件清单、原版宿主双指纹和生产规则的完整性。已有 M16-P 发行树在原路径可以运行下面的只读命令。对 UI3 重新排序相对路径、逐文件取 SHA-256，与 `qa/UI3-source.sha256` 逐行比较，再对清单 UTF-8/LF 字节求哈希。
-3. 定位改动所属层。UI 走 `client.js`，Prompt 与会话适配走 `agent.js`，数据、绑定及回环 API 走 `index.js`，发送守卫走 `session-send-boundary.js`、`rule-integrity.js`、`request-admission.js`，调度走 `semantic/`。持久化路径和关键函数见交接表。
-4. 将下一次改动置于另行授权的隔离源码副本。每个测试实例使用独立 DSH Home、Profile、Electron userData、Workspace、依赖和端口。先使用合成角色和回环 Stub，设定独立工作目录和密钥占位。日常 DSH、正式 Runtime、真实故事及角色卡保持独立。
+- 产品：**SEKAI Simulator v1.1.0 — World Simulation**，面向 DeepSeek Harness Desktop `0.3.0-rc.4` / Windows 的二次创作、Roleplay 与长期人物—世界统一推演插件。`engines.dsh` 精确声明 `0.3.0-rc.4`，未声明 macOS/Linux 或其他宿主版本。
+- 先读 [README](../README.md)、[CHANGELOG](../CHANGELOG.md)、[安装指南](INSTALL.zh-CN.md) 与 [维护者约束](../AGENTS.md)。设计原因、已废弃方案和真实验收数字以 CHANGELOG 为准，不重新开启 Phase 06 的理论研究。
+- 运行数据在 `$DSH_HOME/roleplay-lab`；公开生产规则包为 `author-production-r3-2026-12-15@2026-12-15.r3`；世界规则是随包分发的 `production-world/` World R2 附录，不写入作者 `rules/`。两者分别做完整性核验，不混成一份自由编辑的文本。
+- 当前发行白名单只包含运行源码、正式规则与世附录、依赖声明、许可证与必要发行文档。内部报告、真实推演、实验脚本、缓存、凭据和旧候选不能提交到公开仓库或打进 TGZ。
 
-```powershell
-# 在已验 M16-P 发行根执行
-node tools/runtime.mjs verify
-node tools/runtime.mjs status
-```
+## 改动的第一原则
 
-## 二、最小回归及前提
+1. 推演模型始终使用统一核心：Formal / Pure 是两种由冻结规则驱动的配置，不是两套引擎；世界模拟属于核心因果，不孤立添加“世界事件生成器”。
+2. 人物仍只依据自身认知、经历与动机行动。作者设定权与人物认知边界、世界客观事实与人物主观认知必须分离；历史叙事证据也遵守同一可见性判定，不可判定就 fail-closed，不向模型泄漏秘密。
+3. 世界模拟只依据既有条件自然补全与演化，不为证明功能有效强制制造事件；作者不解除世界约束。
+4. 自动语义整理没有用户开关，后台静默运行，不自动写世界事实或驱动人物行动。宿主消息完成事件、usage、工具块投影、调度重试与恢复必须按真实 DSH 契约处理，不凭猜测改成另一套事件。
+5. 能用确定性代码保证的数据完整性、重复查询识别、缓存失效、来源和幂等，不交给主模型“自觉遵守”。也不加入专门语义分类模型、全局调用数上限或限制正常资料检索。
+6. 所有修改先读对应代码与测试；不要通过删除失败案例、增加 skip、伪造缺失夹具或放宽断言取得通过。
 
-发行工具声明 Windows 上 Node.js 24+；本地开发和原生验收的已知样本为 v26.12.1。Node 单测依赖 rc.5 宿主模块，UI3 产品包自身没有 `node_modules`。仍可按历史布局使用 UI3 的 QA resolver，它向 `sekai-m16-r2/source/index.js` 寻址并实际解析到 `sekai-m16-r2/node_modules`。归档重组后，用保全的 rc.5 测试依赖根定向调整**隔离副本**的 resolver。用 `createRequire(...).resolve` 逐项确认 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-system-prompt`、`zod` 与相对路径均可用。发行包的运行依赖树和原生宿主装载机制与 Node 测试依赖树分开。
+## 已知必须保持的回归边界
 
-部分 `source/test` 使用源码外部的 `production-rule-fixture` 和 `probes/lib/bound.mjs`。在隔离测试根保留已核验生产规则测试副本及探针，避免引用用户的正式规则数据。签名 fixture 与发布的 `offline/rules` 字节一致性应单独复核。QA 的 `host.mjs`、`native.mjs`、`visual.mjs`、`navigation.mjs` 及产物因历史相对路径不同，应先阅读和核对目标路径。CDP 仅绑定 loopback，正式实例不开放测试调试端口。完整保全的测试依赖包尚未在工作区外重放，本轮未运行测试。
-
-| 改动 | 最低复测 |
+| 范围 | 必须保持的行为 |
 | --- | --- |
-| 视觉或槽位 | `node --check source/client.js`；`m12-1a-native-chat`、`m12-2-sidebar`、`m12-1b-send-boundary`；皮肤开关、明暗和 800/1280/1920 的真实指针、键盘、焦点、Portal、草稿确认、Composer 往返 |
-| Preset、规则、宿主或插件升级 | `m14-rule-integrity`、`m14-n5-request-identity`、`request-admission`、`restore-guard`、`startup-revalidation`；在真实 rc.5 Desktop 的隔离 Profile 验证 N4 缺失／损坏／身份不符均零正文请求、零入账，合法路径通过；核对监听顺序、Preset、原始模板开关和侧栏 |
-| 账本、记忆或证据 | `store`、`memory`、`evidence`、`cognition`、`native-fork`；对比来源、顺序、哈希、正文、回退与旧状态，保留最终一致性复验。绝对别把 `knowledge.json` 当唯一可恢复数据 |
-| 调度、冷启与停用 | `autopilot`、`semantic`、`startup-revalidation`、`deactivation`；覆盖租约、孤儿任务、未提交／已提交恢复、取消、失败预算和 R2 重检去重 |
-| 性能修改 | 接手后确有变更时才使用保全的 M16-P 夹具复测同输入/同输出/源漂移，保留同步快照与 Provider 前后复验。开发结束的 H1 不重做全量基准 |
+| 规则装配 | rc.4 多段 `message.source.sections` 按有效段逐字核验；R3、World R2 附录与实际发送请求一致才允许出站；缺件/损坏 fail-closed。 |
+| 历史叙事与 Scene Seed | narrative 原文证据与 scene seed 工具负载都受当前视角/秘密可见性过滤；不能核验的绑定不注入；索引缓存纳入宿主证据指纹，证据恢复后能失效重建。 |
+| 状态与撤回 | 状态来源记录、replace 不叠加、撤回按来源原子处理、重复操作幂等；HTTP 等待真实落盘结果，失败可安全重试。 |
+| Fork / 恢复 | “已过滤但为空”与“未过滤”区分；adopt 验证与 restore 使用同一份新鲜证据；空集合不能回灌被排除的动态卡身份；缺快照/歧义不放任继承最新状态。 |
+| 宿主语义整理调度 | 处理真实 `msg_stream_end` / complete / usage / tool block 形态；同一宿主内全局监听器只安装一次；租约、孤儿恢复、取消、失败预算、未提交/已提交恢复、停用撤下都不破坏其他会话。 |
+| 截断与恢复 | `max_tokens`/长度截断不是正常完成；采用有界、有限的恢复预算，耗尽时明确终态，避免尾窗无限重试或停滞；不能把部分输出当完整账本提交。 |
+| 普通 NPC 资料 | 角色卡不存在与“存在但未收录”区分；明确无资料在发生实际资料版本/目录变化前不重复搜索；等价的名称/别名查询复用；资料更新后缓存失效；正常有卡人物查询不受影响。 |
+| 工程与安全 | 不修改宿主程序、真实会话或用户数据；测试用专属故事/Data。发布身份、源码提交、规则、锁、SHA-256 与白名单缺一不可。 |
 
-上述名称对应 `source/test/*.test.mjs`。例如在已有冻结布局的隔离副本，可执行：
+## 最小回归与完整回归
 
-```powershell
-node --import ./qa/resolve-tests.mjs --test source/test/m12-1a-native-chat.test.mjs source/test/m12-2-sidebar.test.mjs source/test/m12-1b-send-boundary.test.mjs source/test/m14-rule-integrity.test.mjs source/test/m14-n5-request-identity.test.mjs
-```
-
-使用原生 Stub 时，至少记录正文/标题分类、账本边界、工作区/Session ID 是否保持、拒发无下游调用。视觉测试使用真实鼠标和键盘，避免只比较截图。运行依赖及测试路径指向 R2 的事实已复核，不能以 R2 是旧源码为由零风险删除整目录。
-
-## 三、下一次私人候选的制作
-
-保持现有 M16-P 发行树与锁用于回退。单独复制发行模板布局，在**新**发行根装配 117 文件 UI3 或经过授权的新源码、原版离线依赖与生产规则。使用原清单排序和内容校验算法在新根重生成 `release-lock.json`、`SEKAI_Beta_Candidate.sha256`、`SEKAI_Beta_Delivery.sha256` 和相应说明。UI3 源码清单与 M16-P 锁不同，不直接把 UI3 复制进旧发行根或原已安装依赖位置。
-
-先在全新隔离路径安装并执行 `verify`，确认 EXE 和 ASAR、规则文件、安装回执、唯一 Preset、离线组件版本一致，再装载原生 Desktop。初次 Workspace、冷启动保留、安装／退出、备份／回退、带与不带 Claude Style、N4、合法发送、分支与恢复都通过，才考虑进入下一阶段。宿主版本更换、第三方版本或监听顺序更换、规则来源更换、数据路径迁移或发送／恢复链修改，都需要重新开展相关原生集成验收。只改文档或视觉时无需重跑全量，仍要核对作用域及已冻结业务文件指纹。
-
-## 四、原路径备份、恢复与回退
-
-以下是后续授权后的操作说明。本轮不执行。先在正式故事暂停写入、等当前轮及调度安全收束，再退出**目标**独立 Desktop。用发行工具 `status` 确认目标实例的进程清单为空，另做系统级路径核对。备份包含用户资料和可能的凭据，应放在用户认可的私有安全位置，保持访问边界。
+Node ≥24.9；本机已验证 Node 24.22.3 与 DSH `0.3.0-rc.4` 对应模块。在干净安装的开发依赖环境中，仓库根执行：
 
 ```powershell
-node tools/runtime.mjs verify
-node tools/runtime.mjs status
-node tools/runtime.mjs backup --label pre-upgrade
-# 回滚经授权后，在原发行根且原 Runtime 路径使用
-node tools/runtime.mjs restore --label pre-upgrade
-node tools/runtime.mjs verify
+$env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
+$env:SEKAI_RULE_INTEGRITY_TEST='1'
+node --test --test-reporter=tap "source/test/*.test.mjs"
 ```
 
-工具产生 `backups/runtime/<label>/snapshot` 和 `snapshot.sha256`，备份按完整目录校验。恢复同卷分阶段核验后替换，保留恢复前副本。该工具要求回执原始 `root` 且核对 M16-P 原锁。不能把它用于跨路径搬家；对应方案见工作区清理计划。保留宿主 Session、SEKAI 账本、规则、工作区、源配置和凭据的版本对应关系，避免从旧配置配接新的账本。
- 
-[当前发行安装运行说明](sekai-rc5-final-20261119/README_安装与运行.md) · [原生安装验收](SEKAI_Final_Installation_Report.md) · [迁移与清理计划](Agent_Workspace_Cleanup_Plan.md)
+v1.1.0 最终公开树全量结果为 **1192 项 / 24 套件，1190 通过、0 失败、2 显式跳过**。跳过仍为 `scene-presentation.test.mjs` 的 M8-H 历史 wire 证据缺失，以及 `R2-FX2` 缺少作者本地规则夹具；不要把它算作通过。只应运行已实际收集的测试；不要重复嵌套运行或漏设环境，否则可能出现假失败或重复文件。
+
+按改动选择最小回归，最终候选仍以全量公开树为准：
+
+- 规则或 DSH 接口：`m14-rule-integrity.test.mjs`、`m14-n5-request-identity.test.mjs`、`request-admission.test.mjs`、`startup-revalidation.test.mjs`、`beta1-rules.test.mjs`、`beta2-rules.test.mjs`。
+- 世界 / 上下文 / 证据：`world-addendum-pack.test.mjs`、`world-context-continuity.test.mjs`、`context-lifecycle.test.mjs`、`history-prefix.test.mjs`、`host-history-prefix.test.mjs`、`memory.test.mjs`、`m9-world.test.mjs`。
+- 状态 / 撤回 / 来源：`phase05-state-provenance-and-lock.test.mjs`、`store.test.mjs`、`cognition.test.mjs`、`evidence.test.mjs`、`stage5-r1-hardening.test.mjs`。
+- 调度 / 截断 / 真实宿主适配：`stage2-b4.test.mjs`、`semantic.test.mjs`、`autopilot.test.mjs`、`deactivation.test.mjs`、`startup-revalidation.test.mjs`、`stage5-r1-hardening.test.mjs`。
+- Fork / 恢复 / 发送：`fork-restore.test.mjs`、`native-fork.test.mjs`、`restore-guard.test.mjs`、`m12-1b-send-boundary.test.mjs`。
+- 普通 NPC 检索与工具契约：`material-tools.test.mjs`、`material-library.test.mjs`、`stage5-r1-hardening.test.mjs`。
+
+测试使用临时 `DSH_HOME`/合成数据；真实模型与真实桌面的证据、样本、限制在 CHANGELOG 的 v1.1.0 节。它们不能被离线 Stub 或少量测试替代或夸大。
+
+## 构建与发布身份
+
+从已审查、测试通过且提交后的源码在仓库根执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1
+node scripts/verify-release.mjs --dir release --version 1.1.0
+```
+
+构建脚本执行白名单打包与检查、version/lock/archive 身份实算；如脚本不直接生成全部发行副本，使用对应验证命令并对 TGZ、`release-lock-1.1.0.json`、`SHA256SUMS.txt`、包内文件清单与真实版本逐项核对。源码、规则、包内版本、发布锁、大小和 SHA-256 必须一致。任何正式文案或发行元数据改动都可能改变 TGZ 字节：不能沿用旧哈希，必须重新构建、重新校验并提交对应源码。
+
+发布只更新既定公开仓库的 `main` 和正式 `v1.1.0` Tag/Release；历史 Tag、Release 与资产保持冻结，不 force push。发布资产名固定为 `local-dsh-sekai-simulator-1.1.0.tgz`、`SHA256SUMS.txt`、`release-lock-1.1.0.json`。DSH Market 更新沿用既有条目提交 PR，不重复创建条目。
+
+## 真实验证与维护边界
+
+- 真实验证环境为 Windows 上 DSH Desktop `0.3.0-rc.4` 与 DeepSeek V4.1 Flash 1214（作者账户）；只代表这一已验证范围，不保证其他模型、供应商、视觉模型、OS 或宿主版本。
+- 不把事件注入、故障注入或破坏性恢复实验放进作者真实数据。需要隔离时使用独立 `DSH_HOME`、Profile、端口、工作区和专属测试故事；真实宿主/真实模型测试可以程序化驱动，但真实前端路径必须另行通过正常 UI 验证，不能以后台接口替代。
+- 真实桌面安装与两轮前端交互属于 Phase 06 Round 1 候选（修复仅服务端，`client.js` 未变）；最终包由最终验收源码重建并再次实际安装验证，真实模型与自动化在 Round 2 最终源码上重跑。不要把真实桌面的两轮历史说成同最终 TGZ 的长时间前端回归。
+- v1.1.0 不提供独立故事工作台、外部归档管理插件依赖、跨模式转换、后台自主行动/剧情、后台 Worker 或自动状态机。不要用配置或空壳入口宣称它们已经运行。
+- 长期、多供应商、跨平台、无限上下文、进程级故障隔离和未覆盖题材仍是边界；报告时以实际收集到的证据为限。

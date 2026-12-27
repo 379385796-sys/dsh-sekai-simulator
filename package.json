@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "SEKAI Simulator：面向 DeepSeek Harness 的人物与故事推演引擎（AI-powered Fanfiction, Roleplay & Story Simulation Engine）。",
+  "description": "SEKAI Simulator：面向 DeepSeek Harness 的二次创作、Roleplay 与长期人物—世界统一推演引擎。",
   "license": "MIT",
   "main": "./source/index.js",
   "icon": "./source/sekai-ui/cover.webp",

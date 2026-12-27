@@ -1,13 +1,13 @@
-# SEKAI Simulator v1.0.3 — 维护者接续
+# SEKAI Simulator v1.1.0 — 维护者接续
 
-**当前状态：** v1.0.3 **DSH 0.3.0-rc.4 兼容维护**（公开仓库 `379385796-sys/dsh-sekai-simulator`；tag `v1.0.3` 与 GitHub Release v1.0.3）。正式发布完成前不得在文档或提交中称 v1.0.3 已发布/Stable。`v1.0.2`、`v1.0.1` 的 Tag、Release 与资产保持冻结，不得移动或替换。
-**验证宿主：** DeepSeek Harness Desktop 0.3.0-rc.4 / Windows（`engines.dsh` 精确 `0.3.0-rc.4`）。v1.0.3 只在 rc.4 下验证；v1.0.2 及更早的完整真实模型验收宿主为 0.2.2-rc.5。不得假设其他 0.3.0 预发布、未来 0.3.0 正式版或 macOS/Linux 兼容。
-**生产规则包：** `author-production-r3-2026-12-15@2026-12-15.r3`。
-**发布边界：** 不直接发布或改写 DSH Market、不升级宿主；市场收录与条目更新通过 `awesome-dsh-plugin` 的 PR 提交，以外部审核结果为准（本轮不发 Market PR）。内部验收报告、审计原稿、测试证据与旧候选包保留在开发环境，等待 Stage 7 统一处理，不随安装包分发、不提交公开仓库。v1.0.3 仅做 rc.4 最小兼容维护，不新增机制、不改推演规则，Formal/Pure 不可变与统一引擎边界不变。
+**当前状态：** **v1.1.0 — World Simulation**（公开仓库 `379385796-sys/dsh-sekai-simulator`；正式发行身份以 tag `v1.1.0` 与对应 GitHub Release 为准）。v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结，不得移动或替换。
+**验证宿主：** DeepSeek Harness Desktop 0.3.0-rc.4 / Windows（`engines.dsh` 精确 `0.3.0-rc.4`）。v1.1.0 的真实模型与真实前端验证限于此宿主版本、Windows 与作者账户的 DeepSeek V4.1 Flash 1214；不得假设其他 0.3.0 预发布、未来正式版、其他供应商或 macOS/Linux 兼容。
+**生产规则：** 基础规则 `author-production-r3-2026-12-15@2026-12-15.r3`；世界附录为随包分发的 `production-world/` World R2，两者分别核验、共同装配，不把世界规则写入作者 `rules/`。
+**发布边界：** v1.1.0 发布范围为干净 TGZ、SHA256SUMS 与 release-lock；不升级宿主，不在本版本恢复旧路线图或增加后续版本计划。DSH Market 更新沿用既有条目提交 PR，以外部审核结果为准，不直接改写市场数据。内部验收报告、审计原稿、真实推演、测试证据与旧候选包只留开发环境，不随安装包分发、不提交公开仓库。
 
 ## 1. 先读什么
 
-1. [CHANGELOG.md](CHANGELOG.md)：Stage 1–6 完整演进记录，包含功能/机制、Bug 根因与修复、架构迁移、**已废弃设计（禁止恢复）**、兼容性、设计决策与机制边界、最终验收与已知限制。修改机制前必须先读对应 Stage 与「已废弃设计」「重要设计决策与机制边界」。
+1. [CHANGELOG.md](CHANGELOG.md)：Stage 1–6 与 v1.1.0 正式发行节，包含功能/机制、Bug 根因与修复、架构迁移、**已废弃设计（禁止恢复）**、兼容性、设计决策与机制边界、最终验收与已知限制。修改机制前必须先读对应节。
 2. [README.md](README.md)：产品定位、真实界面、下载安装与模式说明。
 3. [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)：安装、首次规则部署、升级、回退、删除边界。
 4. 源码入口：`source/index.js`、`source/store.js`、`source/agent.js`、`source/client.js`、`source/plugin-admission.js`、`source/story-title.js`、`source/fork-restore.js`、`source/deletion.js`；模块职责表见 CHANGELOG「模块与文件职责索引」。
@@ -24,6 +24,10 @@
 - 不重新引入 `source/semantic/lifecycle-probe.js` 探针；不恢复 `RELEASE_NOTES_1.0.1.md`、`docs/DEVELOPMENT_HANDOFF.md`、`docs/ARCHITECTURE.md` 这类多份并行文档。
 - 自动语义记忆整理为基础后台机制，默认静默运行：不得改回默认关闭、不得恢复用户开关/设置接口/环境变量关闭入口（`SEKAI_SEMANTIC_ENABLED` 已不再生效）；历史故事 `semantic.enabled=false` 等记录不再阻止运行且不批量迁移/改写；内部调度 `enabled` 配置仅保留给测试/故障保护；不得让它自动写世界事实或驱动人物行动。
 - Stage 2 机制接入边界（2026-12-19 作者授权核对结论）：实际运行的是前台推演装配、`character_consider`、静态目标/立场、认知与证据隔离、自动语义整理；动态状态自动写入、目标/计划/承诺持久更新、通信渠道与逐人接收回执、后台状态维护任务、后台 Worker、后台人物自主行动/剧情尚未接入或未实现，不得用配置或空壳入口伪装已运行，不得新增后台自主行动系统或机械化触发规则。
+- 世界模拟属于统一核心因果，不是独立事件生成器；不得为了证明世界有效强行制造事件。世界规则、人物—世界统一推演、Scene Seed 与历史叙事证据按 CHANGELOG v1.1.0 的边界协作；世界未知信息只作合理补全，不能改写已确立事实、作者权限或人物认知边界。
+- `buildNarrativeFactDocs`/`narrativeFactView`/`sceneSeedToolPayload` 等原文叙事链路必须沿用与记忆主链路同源的当前视角/秘密可见性裁决；无法证明绑定可见就 fail-closed 不注入。叙事索引缓存必须包含会影响宿主原文可验证性的证据指纹，证据恢复后不能继续使用缺证的旧索引。
+- 真实 DSH 语义调度必须遵循实际 `llm/stream`、`msg_stream_end`、usage、工具块投影与 `completeText` 终止协议；全局监听器同一宿主只安装一次并正确撤下。`max_tokens`/长度截断不是正常完成，允许有界有限恢复，预算耗尽明确终态，不能恢复为无限尾窗重试或把部分输出提交为完整结果。
+- 状态来源、撤回、Fork 与普通 NPC 检索的确定性修复不得回退：空集合不等同未过滤；Fork 校验与恢复使用同一份新鲜快照；撤回/替换幂等且来源可追溯；无卡/未收录 NPC 的明确缺失结果在资料版本或目录实际变化前安全复用，正常资料查询不受限制。
 
 ## 3. 验证命令
 
@@ -35,14 +39,14 @@ $env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
 node --test --test-reporter=tap "source/test/*.test.mjs"
 ```
 
-- 安静环境运行；历史全量基线（v1.0.2，rc.5 依赖）：**1143 项 / 24 套件 / 公开工作树 1141 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 与 `R2-FX2` 缺作者本地规则夹具）。v1.0.3 在 DSH 0.3.0-rc.4 对应依赖下实际收集 **1147 项 / 24 套件，1145 通过 / 0 失败 / 2 跳过**；两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；详见 CHANGELOG v1.0.3 节。
+- 安静环境运行；v1.1.0 在 DSH 0.3.0-rc.4 对应依赖、Node 24.22.3 下实际收集 **1192 项 / 24 套件，1190 通过 / 0 失败 / 2 显式跳过**。两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；历史基线与真实模型证据详见 CHANGELOG v1.1.0、v1.0.3 节。
 - 历史缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json` 及相关 wire 不可恢复；替代夹具为合成等价物，不计为通过。
 - 构建正式包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（等价于 pnpm pack + `check-package --tarball` + 实算 lock/SHA256SUMS + `verify-release`）。
 - 任何候选构建后必须重新实算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。
 
 ## 4. 发布与文档边界
 
-- 包内根文档：`README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。
-- 发布资产：`release/local-dsh-sekai-simulator-1.0.3.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.0.3.json`；包内不写自身哈希。`v1.0.2`、`v1.0.1` 的 Tag、Release 与资产保持冻结，不再覆盖。
+- 包内文档只含 `README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；产品介绍 HTML 与维护指南留在公开仓库文档区，AGENTS 仅维护者可见，不随包分发。Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。公开文档只陈述 v1.1.0 已实现能力与已验证结果，不公开未来版本路线图或开发承诺。
+- 发布资产：`release/local-dsh-sekai-simulator-1.1.0.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.1.0.json`；包内不写自身哈希。正式发行元数据或文案改变后必须重建并重新校验，不得沿用旧 TGZ 哈希；历史 Tag/Release/资产保持冻结，不覆盖。
 - 公开仓库安全：只提交运行源码、公开测试、公开文档、截图、发布脚本与正式包；不提交内部报告/审计原稿/证据/真实故事记录/凭据/沙箱数据/旧候选包；不 force push、不改写历史；历史隐私风险单独报告。
-- 本地未跟踪的内部工作目录（如 `_stage6_work/`、`_r2_work/`、`_stage3_memory_audit/`、`corpus/`、`fixture/`、`probes/`）保留到 Stage 7 处理，不擅自删除，也不要 `git add -A`。
+- 本地未跟踪的内部工作目录、测试依赖、研究档案与实验日志不擅自删除，也不要 `git add -A`；正式发布只提交白名单公开内容。
