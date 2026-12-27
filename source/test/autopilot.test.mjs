@@ -17,6 +17,7 @@ import { pendingTurns } from '../semantic/scheduler.js'
 import { SemanticAutopilot, readQueue, writeQueue, emptyQueue, windowDigest, windowValidity, QUEUE_FILE } from '../semantic/autopilot.js'
 import { runSemanticPass } from '../semantic/runner.js'
 import { semanticConfig } from '../semantic/scheduler.js'
+import { installAutopilot } from '../index.js'
 
 const CAST = CARDS.map(card => ({ id: card.id, name: card.name }))
 const STORY = 's1'
@@ -153,6 +154,115 @@ test('失败不推进水位，按退避重试，超出预算后放弃', async ()
   await new Promise(done => setTimeout(done, 200))
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
   assert.equal(calls.length, 2)
+})
+
+test('R2: max-tokens 截断后缩小语义窗口，并自动接续尚未整理的尾窗', async () => {
+  const story = makeStory()
+  const { host, calls } = fakeHost({ dir: story.dir, every: 5 })
+  const originalRunPass = host.runPass
+  const oversized = []
+  host.runPass = async args => {
+    if (args.windowEvents.length > 4) {
+      oversized.push(args)
+      return { status: 'failed', reason: 'incomplete-output:max-tokens' }
+    }
+    return originalRunPass(args)
+  }
+  const autopilot = makeAutopilot(host, {
+    every: 5, maxRounds: 8, batchAgeMs: 180000, idleGraceMs: 120000,
+    cooldownBaseMs: 30, maxAttempts: 2,
+  })
+  for (let i = 0; i < 7; i += 1) assert.equal(autopilot.noteTurn(STORY, story.addTurn(i)).status, 'not-due')
+  assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
+  await autopilot.drain()
+  const failed = readQueue(story.dir)
+  assert.equal(oversized.length, 1)
+  assert.equal(oversized[0].windowEvents.length, 8)
+  assert.equal(failed.jobs.at(-1).status, 'failed')
+  assert.equal(failed.adaptiveTurns, 4)
+  assert.equal(failed.watermarkSeq, 0)
+
+  // 冷却到期后由缩窗重试钟自动启动，不依赖下一轮用户输入或外部再次入队。
+  await new Promise(done => setTimeout(done, 140))
+  await autopilot.drain()
+  assert.deepEqual(calls.map(args => args.windowEvents.length), [4, 4])
+  // 账本 seq=1 是作者事实，不是待整理的叙事轮次；八个叙事轮次从 seq=2 开始。
+  assert.deepEqual(calls.map(args => args.windowEvents.map(event => event.seq)), [[2, 3, 4, 5], [6, 7, 8, 9]])
+  assert.equal(oversized.length, 1)
+  const after = readQueue(story.dir)
+  assert.equal(after.adaptiveTurns, null)
+  assert.equal(after.watermarkSeq, 9)
+  assert.equal(after.stats.ran, 2)
+  assert.equal(after.failureStreak, 0)
+  assert.equal(pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length, 0)
+})
+
+test('R2: 连续 max-tokens 逐级缩小窗口，不被普通失败预算提前卡死', async () => {
+  const story = makeStory()
+  const { host, calls } = fakeHost({ dir: story.dir, every: 5 })
+  const originalRunPass = host.runPass
+  const attempted = []
+  host.runPass = async args => {
+    attempted.push(args.windowEvents.length)
+    if (args.windowEvents.length > 2) return { status: 'failed', reason: 'incomplete-output:max-tokens' }
+    return originalRunPass(args)
+  }
+  const autopilot = makeAutopilot(host, {
+    every: 5, maxRounds: 8, batchAgeMs: 180000, idleGraceMs: 120000,
+    cooldownBaseMs: 20, maxAttempts: 2,
+  })
+  for (let i = 0; i < 7; i += 1) assert.equal(autopilot.noteTurn(STORY, story.addTurn(i)).status, 'not-due')
+  assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
+  await autopilot.drain()
+  // 8 轮失败 → 4 轮仍失败 → 2 轮成功后继续以 2 轮为上限接续尾窗。
+  await new Promise(done => setTimeout(done, 260))
+  await autopilot.drain()
+  assert.deepEqual(attempted, [8, 4, 2, 2, 2, 2])
+  assert.equal(calls.length, 4)
+  const after = readQueue(story.dir)
+  assert.equal(after.failureStreak, 0)
+  assert.equal(after.adaptiveFailures, 0)
+  assert.equal(after.adaptiveBudget, null)
+  assert.equal(after.adaptiveTurns, null)
+  assert.equal(after.watermarkSeq, 9)
+  assert.equal(pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length, 0)
+})
+
+test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而非无限循环', async () => {
+  const story = makeStory()
+  const { host, calls } = fakeHost({ dir: story.dir, every: 5 })
+  const attempted = []
+  host.runPass = async args => {
+    attempted.push(args.windowEvents.length)
+    return { status: 'failed', reason: 'incomplete-output:max-tokens' }
+  }
+  const autopilot = makeAutopilot(host, {
+    every: 5, maxRounds: 8, batchAgeMs: 180000, idleGraceMs: 120000,
+    cooldownBaseMs: 5, maxAttempts: 2,
+  })
+  for (let i = 0; i < 7; i += 1) assert.equal(autopilot.noteTurn(STORY, story.addTurn(i)).status, 'not-due')
+  assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
+  await autopilot.drain()
+  await new Promise(done => setTimeout(done, 700))
+  await autopilot.drain()
+  // 8→4→2→1，再在 1 轮窗口尝试一次后达到本轮截断预算（ceil(log2 8)+maxAttempts=5）。
+  assert.deepEqual(attempted, [8, 4, 2, 1, 1])
+  assert.equal(calls.length, 0)
+  const queue = readQueue(story.dir)
+  assert.equal(queue.jobs.at(-1).status, 'abandoned')
+  // 预算耗尽后同时关闭故事级门禁，窗口形状变化也不能绕过同一窗口的 abandoned。
+  assert.equal(queue.failureStreak, 2)
+  assert.equal(queue.adaptiveFailures, 5)
+  assert.equal(queue.adaptiveBudget, 5)
+  assert.equal(queue.adaptiveTurns, 1)
+  assert.equal(queue.watermarkSeq, 0)
+  await new Promise(done => setTimeout(done, 80))
+  await autopilot.drain()
+  assert.equal(attempted.length, 5)
+  assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
+  story.addTurn(8)
+  assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
+  assert.equal(attempted.length, 5)
 })
 
 test('模型返回后窗口被撤回：批次记 stale，不推进水位，也不产生 H', async () => {
@@ -686,4 +796,32 @@ test('R1: dispatch reconciles a pass committed after startup and before resume',
   assert.equal(readQueue(story.dir).jobs[0].status, 'completed')
   assert.equal(calls.length, 0)
   assert.equal(readPasses(story.dir).length, 1)
+})
+
+test('R2: autopilot subscribes globally to host agent lifecycle and maps idle/busy', () => {
+  const listeners = []
+  const ctx = {
+    on(name, fn, options) { listeners.push({ name, fn, options }); return () => {} },
+    logger: { debug() {}, info() {}, warn() {} },
+  }
+  const service = {
+    ctx,
+    autopilotHost() { return { listStoryIds: () => [] } },
+    storyDir(storyId) { throw new Error(`unexpected storyDir: ${storyId}`) },
+  }
+  const autopilot = installAutopilot(ctx, service, { enabled: true, resumeDelayMs: 60000 })
+  try {
+    const idle = []
+    const busy = []
+    autopilot.noteIdle = sessionId => { idle.push(sessionId) }
+    autopilot.noteBusy = sessionId => { busy.push(sessionId) }
+    const status = listeners.find(item => item.name === 'agent/status')
+    assert.equal(status?.options?.global, true, '非根插件必须收到 agent 作用域派发的状态转换')
+    status.fn({ agent: { id: 'session-idle' }, status: 'idle' })
+    status.fn({ agent: { id: 'session-busy' }, status: 'running' })
+    assert.deepEqual(idle, ['session-idle'])
+    assert.deepEqual(busy, ['session-busy'])
+  } finally {
+    autopilot.stop()
+  }
 })

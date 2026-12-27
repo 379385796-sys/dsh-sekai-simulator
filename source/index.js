@@ -4545,12 +4545,16 @@ export class RoleplayLabService extends Service {
       const legacyText = typeof meta === 'string'
       const resultText = legacyText ? meta : meta?.text
       const resultError = legacyText ? null : meta?.error
-      const ok = resultError == null && typeof resultText === 'string' && resultText.trim() !== ''
+      const finishKind = legacyText ? null : (meta?.finish?.kind ?? meta?.finish ?? null)
+      // 语义整理是一份完整 JSON 契约；输出额度耗尽时正文可能看起来完整，
+      // 也可能恰好截在可解析边界，二者都不能当成完整批次。
+      const truncated = finishKind === 'max-tokens'
+      const ok = resultError == null && !truncated && typeof resultText === 'string' && resultText.trim() !== ''
       return {
         ok,
         text: ok ? resultText : '',
         status: ok ? 'host-model' : 'host-model-failed',
-        error: resultError ?? (ok ? null : 'empty-content'),
+        error: resultError ?? (truncated ? 'incomplete-output:max-tokens' : (ok ? null : 'empty-content')),
         provider: target.provider, model: target.model,
         finish: legacyText ? null : (meta?.finish ?? null),
         usage: legacyText ? null : (meta?.usage ?? null),
@@ -5870,7 +5874,6 @@ export class RoleplayLabService extends Service {
       maxTokens,
       sessionId,
       purpose,
-      toolHistory: [],
     }
     if (signal !== undefined) request.signal = signal
     storyAuxiliaryRequests.add(request)
@@ -7585,6 +7588,9 @@ export function installAutopilot(ctx, service, overrides = {}) {
     }
   })
 
+  // agent/* 是由 agent 作用域载体派发的 subject event。插件自己的 ctx 不是根
+  // ctx；必须显式订阅 global，否则真实宿主的 running→idle 转换不会送到这里，
+  // idle-settle（少于周期批量的轮次）就永远不会登记。
   ctx.on('agent/status', payload => {
     const status = payload?.status
     const sessionId = String(payload?.agent?.id ?? payload?.agent?.session?.id ?? '')
@@ -7595,11 +7601,11 @@ export function installAutopilot(ctx, service, overrides = {}) {
     } catch (error) {
       ctx.logger?.warn?.('roleplay-lab: 空闲结算登记失败: %s', error instanceof Error ? error.message : error)
     }
-  })
+  }, { global: true })
 
   ctx.on('agent/disposed', payload => {
     try { autopilot.noteDisposed(String(payload?.agent?.id ?? '')) } catch {}
-  })
+  }, { global: true })
 
   const recovered = autopilot.start()
   ctx.logger?.info?.('roleplay-lab 自动调度已就绪（every=%d，maxRounds=%d，batchAge=%dms，idle=%dms，恢复=%d 个故事）', config.every, config.maxRounds, config.batchAgeMs, config.idleGraceMs, recovered.length)

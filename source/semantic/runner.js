@@ -179,15 +179,23 @@ export async function runSemanticPass({
 
   if (persist) writeFileSync(join(dir, 'response.json'), JSON.stringify({ status: result.status, finish: result.finish, model: result.model, usage: result.usage, error: result.error, raw: result.raw ?? result.text }, null, 2), 'utf8')
 
-  if (!result.ok) {
+  // max-tokens 的正文可能恰好含有可解析的半个 JSON；它仍不是完整回答，
+  // 必须按失败留痕，不能把截断输出里的部分候选当成已整理结果。
+  const truncated = result.finish?.kind === 'max-tokens' || result.finish === 'max-tokens'
+  if (!result.ok || truncated) {
+    const rawError = String(result.error ?? '')
+    const error = truncated && !/incomplete-output|max-tokens/.test(rawError)
+      ? `incomplete-output:max-tokens${rawError ? `:${rawError}` : ''}`
+      : (rawError || (truncated ? 'incomplete-output:max-tokens' : 'model-call-failed'))
     const failed = appendPass(storyDir, {
       ...base,
       status: 'failed',
-      error: result.error ?? 'model-call-failed',
+      error,
+      finish: result.finish ?? null,
       counts: { candidates: 0, accepted: 0, beliefs: 0, undecided: 0, rejected: 0 },
       candidates: [], decisions: { accepted: [], beliefs: [], undecided: [], rejected: [] },
     })
-    return { status: 'failed', reason: result.error ?? 'model-call-failed', pass: failed, plan, excluded }
+    return { status: 'failed', reason: failed.error, pass: failed, plan, excluded }
   }
 
   // 模型返回后、写批次前，由调度器复核账本：撤回、漂移、窗口失效一律不落采纳。

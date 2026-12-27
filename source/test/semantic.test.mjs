@@ -306,3 +306,35 @@ test('P3-9 malformed native text cannot supply authority or abort other turns in
   }
 })
 
+test('R2: semantic runner fails closed on a semantically parseable max-tokens fragment', async () => {
+  const fixture = baseTurn({ seq: 1, turn: 1 })
+  const storyDir = mkdtempSync(join(tmpdir(), 'sekai-truncated-pass-'))
+  const result = await runSemanticPass({
+    storyDir, storyId: 's', events: [fixture.event], passes: [], cast: CARDS,
+    windowEvents: [fixture.event], nativeEvents: fixture.nativeEvents, triggerKind: 'idle-settle',
+    call: async () => ({
+      ok: true, status: 'host-model', text: '{"candidates":[]}',
+      finish: { kind: 'max-tokens' }, usage: { inputTokens: 10, outputTokens: 6144 },
+    }),
+  })
+  assert.equal(result.status, 'failed')
+  assert.equal(result.reason, 'incomplete-output:max-tokens')
+  assert.equal(result.pass.status, 'failed')
+  assert.equal(result.pass.counts.accepted, 0)
+  assert.deepEqual(result.pass.finish, { kind: 'max-tokens' })
+  assert.equal(readPasses(storyDir)[0].status, 'failed')
+  assert.equal(readPasses(storyDir)[0].error, 'incomplete-output:max-tokens')
+
+  // 即使调用方同时给了另一个错误文本，截断仍必须保留可识别的缩窗原因。
+  const rawError = await runSemanticPass({
+    storyDir, storyId: 's', events: [fixture.event], passes: [], cast: CARDS,
+    windowEvents: [fixture.event], nativeEvents: fixture.nativeEvents, triggerKind: 'idle-settle',
+    call: async () => ({
+      ok: false, status: 'error', error: 'transport-reset',
+      finish: { kind: 'max-tokens' }, usage: { inputTokens: 10, outputTokens: 6144 },
+    }),
+  })
+  assert.equal(rawError.status, 'failed')
+  assert.equal(rawError.reason, 'incomplete-output:max-tokens:transport-reset')
+  assert.equal(rawError.pass.error, 'incomplete-output:max-tokens:transport-reset')
+})

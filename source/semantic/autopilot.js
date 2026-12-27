@@ -101,6 +101,10 @@ export function emptyQueue(storyId) {
     watermarkSeq: 0,
     jobs: [],
     failureStreak: 0,
+    // 截断缩窗有自己的有限预算：它仍会退避和封顶，但不占用普通连续失败预算，
+    // 否则默认 maxAttempts=2 时第二次缩窗就会卡住，无法继续排空尾窗。
+    adaptiveFailures: 0,
+    adaptiveBudget: null,
     cooldownUntil: 0,
     lastActivityAt: 0,
     lastSettledAt: 0,
@@ -222,6 +226,9 @@ export class SemanticAutopilot {
       coveredSeq: passes.filter(pass => pass.status === 'ran').reduce((max, pass) => Math.max(max, Number(pass.window?.toSeq) || 0), 0),
       cooldownUntil: queue.cooldownUntil ?? 0,
       failureStreak: queue.failureStreak ?? 0,
+      adaptiveTurns: queue.adaptiveTurns ?? null,
+      adaptiveFailures: queue.adaptiveFailures ?? 0,
+      adaptiveBudget: queue.adaptiveBudget ?? null,
       inflight: this.inflight.has(storyId),
       jobs: (queue.jobs ?? []).slice(-12),
       triggerCounts,
@@ -348,6 +355,8 @@ export class SemanticAutopilot {
   reconcilePass(queue, job, pass, now) {
     if (job.status === 'running' && !queue.jobs.some(item => item.status === 'completed' && item.batchId === pass.batchId)) {
       queue.failureStreak = 0
+      queue.adaptiveFailures = 0
+      queue.adaptiveBudget = null
       queue.cooldownUntil = 0
       queue.lastSettledAt = now
       queue.stats.ran = (queue.stats.ran ?? 0) + 1
@@ -508,7 +517,12 @@ export class SemanticAutopilot {
           config: elastic,
         })
       : { due: false, kind: null, trigger: null, reason: 'disabled', pending: pending.length, ageMs: 0, deadlineAt: null, remainingMs: null, window: null }
-    const slice = pending.slice(0, Math.max(config.every, config.maxTurnsPerBatch))
+    // R2：上一批因输出截断失败时，下一次先处理较小的前缀窗口。
+    // 不把失败窗口原样重试，否则同一额度用完只会得到同一份半截 JSON。
+    const ceiling = Math.max(config.every, config.maxTurnsPerBatch)
+    const adaptive = Number(queue.adaptiveTurns)
+    const limit = Number.isFinite(adaptive) && adaptive > 0 ? Math.min(ceiling, Math.max(1, Math.floor(adaptive))) : ceiling
+    const slice = pending.slice(0, limit)
     const window = slice.length === 0 ? null : {
       fromSeq: slice[0].seq, toSeq: slice.at(-1).seq,
       eventIds: slice.map(event => event.id), turns: slice.length,
@@ -618,7 +632,10 @@ export class SemanticAutopilot {
     if (!windowOnly && pending.length < every) return { status: 'below-window', pending: pending.length, every }
     let target = window
     if (target == null) {
-      const slice = pending.slice(0, Math.max(every, config.maxTurnsPerBatch))
+      const ceiling = Math.max(every, config.maxTurnsPerBatch)
+      const adaptive = Number(queue.adaptiveTurns)
+      const limit = Number.isFinite(adaptive) && adaptive > 0 ? Math.min(ceiling, Math.max(1, Math.floor(adaptive))) : ceiling
+      const slice = pending.slice(0, limit)
       target = { fromSeq: slice[0].seq, toSeq: slice.at(-1).seq, eventIds: slice.map(event => event.id), turns: slice.length }
     }
     // 已完成的批次覆盖过这个窗口：不再重复调用。
@@ -817,9 +834,19 @@ export class SemanticAutopilot {
     if (excluded) job.excluded = excluded
     const passes = readPasses(dir)
     queue.watermarkSeq = this.coveredSeq(passes)
+    const adaptive = Number(queue.adaptiveTurns) > 0
+    let followUp = false
+    let adaptiveRetryMs = null
     if (status === 'completed') {
       queue.failureStreak = 0
+      queue.adaptiveFailures = 0
+      queue.adaptiveBudget = null
       queue.cooldownUntil = 0
+      if (adaptive) {
+        const pendingLeft = pendingTurns(this.host.readLedger(dir).events, passes).length
+        if (pendingLeft > 0) followUp = true
+        else queue.adaptiveTurns = null
+      }
       queue.lastSettledAt = now
       queue.stats.ran = (queue.stats.ran ?? 0) + 1
       this.metrics.ran += 1
@@ -832,14 +859,35 @@ export class SemanticAutopilot {
       this.metrics.stale += 1
       if ((queue.failureStreak ?? 0) >= this.config.maxAttempts) job.exhausted = true
     } else {
-      queue.failureStreak = (queue.failureStreak ?? 0) + 1
       queue.stats.failed = (queue.stats.failed ?? 0) + 1
+      const truncated = /incomplete-output|max-tokens/.test(String(error ?? ''))
+      if (truncated) {
+        const turns = Math.max(1, Number(job.window?.turns) || (job.window?.eventIds?.length ?? 0))
+        if (!(Number(queue.adaptiveFailures) > 0)) {
+          // 第一次截断时按原窗口大小一次性定预算，覆盖后续每次减半，并保留
+          // maxAttempts 次最小窗口尝试；减到 1 轮后也不能无限重试。
+          queue.adaptiveBudget = Math.max(1, Math.ceil(Math.log2(Math.max(2, turns))) + this.config.maxAttempts)
+        }
+        queue.adaptiveFailures = (Number(queue.adaptiveFailures) || 0) + 1
+        queue.adaptiveTurns = Math.max(1, Math.floor(turns / 2))
+      } else {
+        queue.failureStreak = (queue.failureStreak ?? 0) + 1
+      }
       const exhausted = (job.attempts ?? 0) >= this.config.maxAttempts
+        || (truncated && queue.adaptiveFailures >= queue.adaptiveBudget)
       if (exhausted) {
         job.status = 'abandoned'
         queue.stats.abandoned = (queue.stats.abandoned ?? 0) + 1
+        // 缩窗预算耗尽时把故事级门禁一并关上：否则只改一个 pending 形状就会
+        // 产生新 jobId，在冷却后绕过同一窗口的 abandoned 记录再调用一次。
+        if (truncated) queue.failureStreak = Math.max(Number(queue.failureStreak) || 0, this.config.maxAttempts)
       }
-      queue.cooldownUntil = now + this.backoffMs(queue.failureStreak)
+      queue.cooldownUntil = now + this.backoffMs(truncated ? queue.adaptiveFailures : queue.failureStreak)
+      if (!exhausted && truncated) {
+        // 截断缩窗后的重试仍受冷却和失败预算约束，但不需要等下一轮用户输入才启动。
+        // 若不挂这个钟，整个尾窗会在最后一次生成后一直 pending。
+        adaptiveRetryMs = Math.max(0, queue.cooldownUntil - nowMs())
+      }
       this.metrics.failed += 1
     }
     writeQueue(dir, queue)
@@ -853,7 +901,62 @@ export class SemanticAutopilot {
         this.log('rebuild-failed', { storyId, error: String(rebuildError?.message ?? rebuildError) })
       }
     }
+    if (followUp && !this.stopped) {
+      // 截断后的缩窗只消化了前缀；余下的到期尾窗继续按缩小窗口处理。
+      // 这里仅接续同一批已到期的积压，不改变正常调度时钟或并发上限。
+      const key = `adaptive:${storyId}`
+      clearTimeout(this.timers.get(key))
+      const timer = setTimeout(() => {
+        this.timers.delete(key)
+        if (this.stopped) return
+        try {
+          this.enqueue(storyId, { kind: 'batch-window', reason: 'adaptive-split-continuation', windowOnly: true })
+        } catch (error) {
+          this.log('adaptive-continuation-failed', { storyId, error: String(error?.message ?? error) })
+        }
+      }, 0)
+      timer.unref?.()
+      this.timers.set(key, timer)
+    } else if (adaptiveRetryMs !== null && !this.stopped) {
+      const key = `adaptive:${storyId}`
+      clearTimeout(this.timers.get(key))
+      const timer = setTimeout(() => {
+        this.timers.delete(key)
+        if (this.stopped) return
+        try {
+          const result = this.enqueue(storyId, { kind: 'batch-window', reason: 'adaptive-split-retry', windowOnly: true })
+          if (result?.status === 'cooldown') {
+            const remaining = Math.max(0, Number(result.until) - nowMs())
+            this.adaptiveRetry(storyId, remaining)
+          }
+        } catch (error) {
+          this.log('adaptive-retry-failed', { storyId, error: String(error?.message ?? error) })
+        }
+      }, adaptiveRetryMs)
+      timer.unref?.()
+      this.timers.set(key, timer)
+    }
     return { status: job.status, job, queue }
+  }
+
+  adaptiveRetry(storyId, delayMs) {
+    if (this.stopped) return
+    const key = `adaptive:${storyId}`
+    clearTimeout(this.timers.get(key))
+    const timer = setTimeout(() => {
+      this.timers.delete(key)
+      if (this.stopped) return
+      try {
+        const result = this.enqueue(storyId, { kind: 'batch-window', reason: 'adaptive-split-retry', windowOnly: true })
+        if (result?.status === 'cooldown') {
+          this.adaptiveRetry(storyId, Math.max(0, Number(result.until) - nowMs()))
+        }
+      } catch (error) {
+        this.log('adaptive-retry-failed', { storyId, error: String(error?.message ?? error) })
+      }
+    }, Math.max(0, delayMs))
+    timer.unref?.()
+    this.timers.set(key, timer)
   }
 
   // ── 小工具 ────────────────────────────────────────────────────────────────
