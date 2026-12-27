@@ -1,0 +1,46 @@
+{
+    "name":  "@local/dsh-sekai-simulator",
+    "version":  "1.1.0",
+    "build":  "phase06-v1.1.0",
+    "rulePackId":  "author-production-r3-2026-12-15",
+    "rulePackVersion":  "2026-12-15.r3",
+    "rulePackFiles":  [
+                          "formal.runtime.txt",
+                          "pure.runtime.txt",
+                          "scene-seed.runtime.txt"
+                      ],
+    "packageJsonSha256":  "03a1624c1b6b21a6de9c179c93a842cad28e61f784e5ed269e9460757e88c3ee",
+    "sourcePackageJsonSha256":  "88aa1f5cfb9a4b0c02bc7b9bdc70e11f24f09f1bfd798a8a28f933777edd7743",
+    "tarball":  "local-dsh-sekai-simulator-1.1.0.tgz",
+    "tarballBytes":  1020732,
+    "tarballSha256":  "b1ee926cf13c68c60254f1053f1263a59d9f072a8e627295e391f284126bc6ae",
+    "ruleManifestSha256":  "a58e24fe01d1a951ad31bfa5a6097041d26d325b337dbd0d8f85cb1e27dac1a7",
+    "worldAddendum":  {
+                          "id":  "author-world-v05-r2-frozen",
+                          "version":  "2026-12-27.world-r2.1",
+                          "manifestSha256":  "b4c04386ad25f9459f00130c93be4c10792331e3f92d8e0a21475311390b8a02",
+                          "sectionTextSha256":  "3f5f19d915d059877287df10f68a7960bde2be7af25239a0720e524d6f05053f",
+                          "sourceFrozenSha256":  "6870e6ece8fa2954b321f638769373658bc39d68cc6614b832ce109a2113552f",
+                          "files":  [
+                                        {
+                                            "id":  "world",
+                                            "path":  "world.runtime.txt",
+                                            "sha256":  "e47cee0a80ea02170fd81471dc7bbaf96175bd2d4a2e1328de7bbeb7be6a8ae0"
+                                        },
+                                        {
+                                            "id":  "bridge",
+                                            "path":  "bridge.runtime.txt",
+                                            "sha256":  "2f1c2fe2f2b8ec89a0b824cbf4055768641ae4e83e766dfb18f6e5b8fa25987b"
+                                        },
+                                        {
+                                            "id":  "inputPermission",
+                                            "path":  "input-permission.runtime.txt",
+                                            "sha256":  "593efc25caea21e90fd8db3432bc4ed539b68ae2a42803752a15f55def5b61d9"
+                                        }
+                                    ]
+                      },
+    "host":  {
+                 "desktop":  "0.3.0-rc.4"
+             },
+    "builtAt":  "2026-12-27T22:45:29+08:00"
+}
