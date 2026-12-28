@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="SEKAI marker-guide 标记">
+  <title>SEKAI marker-guide 标记</title>
+  <defs>
+  
+</defs>
+<rect x="2.0" y="2.0" width="44.0" height="44.0" rx="10" fill="#422725" stroke="#FF9382" stroke-width="1.1"/><path d="M 24 9 A 15 15 0 1 1 10 30" fill="none" stroke="#FF9382" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24.0" cy="24.0" r="4.0" fill="#FF9382" stroke="none" stroke-width="1"/><line x1="24.0" y1="24.0" x2="34.0" y2="15.0" stroke="#FF9382" stroke-width="1.4" stroke-linecap="round"/>
+</svg>

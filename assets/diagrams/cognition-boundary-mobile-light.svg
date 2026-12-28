@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 690" width="560" height="690" role="img" aria-label="认知边界（移动版）">
+  <title>认知边界（移动版）</title>
+  <defs>
+  <linearGradient id="bg-mob-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FBFAF7"/>
+      <stop offset="100%" stop-color="#F3F1EB"/>
+    </linearGradient>
+    <marker id="arr-char-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#6C55DC" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-world-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#1F8A7E" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-mem-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#B57C25" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-author-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#D45B48" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ink-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#50576F" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+</defs>
+<rect x="0.5" y="0.5" width="559.0" height="689.0" rx="12" fill="url(#bg-mob-light)" stroke="#DCD8CE" stroke-width="1"/><text x="20.0" y="38.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18.4" font-weight="700" text-anchor="start">认知边界 · 所知不等于事实</text><text x="20.0" y="60.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">作者知道的事情，不代表人物也知道</text><rect x="20.0" y="80.0" width="520.0" height="106.0" rx="9" fill="#FBF1DE" stroke="#B57C25" stroke-width="1.2"/><text x="40.0" y="110.0" fill="#B57C25" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="700" text-anchor="start">确认账本</text><text x="40.0" y="134.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.9" font-weight="400" text-anchor="start">作者确认的事实 · 已发生的事件 · 已确立的世界状态</text><text x="40.0" y="160.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">故事世界的客观依据</text><line x1="280.0" y1="190.0" x2="280.0" y2="222.0" stroke="#B57C25" stroke-width="1.6" stroke-linecap="round" marker-end="url(#arr-mem-mob-light)"/><rect x="70.0" y="224.0" width="420.0" height="46.0" rx="8" fill="#FFFFFF" stroke="#DCD8CE" stroke-width="1" stroke-dasharray="4 4"/><text x="280.0" y="253.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.9" font-weight="400" text-anchor="middle">可见性过滤 · 观察 / 经历 / 交流 / 秘密范围</text><line x1="280.0" y1="272.0" x2="280.0" y2="302.0" stroke="#50576F" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="4 4" marker-end="url(#arr-ink-mob-light)"/><rect x="20.0" y="304.0" width="520.0" height="78.0" rx="9" fill="#FFFFFF" stroke="#6C55DC" stroke-width="1.1"/><rect x="20.0" y="304.0" width="4.0" height="78.0" rx="2" fill="#6C55DC" stroke="none" stroke-width="1"/><text x="42.0" y="334.0" fill="#6C55DC" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.1" font-weight="700" text-anchor="start">人物 A 的认知</text><text x="42.0" y="358.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">亲历与观察 · 自己的判断</text><rect x="20.0" y="400.0" width="520.0" height="78.0" rx="9" fill="#FFFFFF" stroke="#1F8A7E" stroke-width="1.1"/><rect x="20.0" y="400.0" width="4.0" height="78.0" rx="2" fill="#1F8A7E" stroke="none" stroke-width="1"/><text x="42.0" y="430.0" fill="#1F8A7E" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.1" font-weight="700" text-anchor="start">人物 B 的认知</text><text x="42.0" y="454.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">未在场 · 只听到部分对话</text><rect x="20.0" y="496.0" width="520.0" height="78.0" rx="9" fill="#FFFFFF" stroke="#D45B48" stroke-width="1.1" stroke-dasharray="5 4"/><rect x="20.0" y="496.0" width="4.0" height="78.0" rx="2" fill="#D45B48" stroke="none" stroke-width="1"/><text x="42.0" y="526.0" fill="#D45B48" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.1" font-weight="700" text-anchor="start">传闻与秘密</text><text x="42.0" y="550.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">不等于事实 · 不自动成为共同记忆</text>
+</svg>

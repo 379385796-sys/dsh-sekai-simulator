@@ -1,7 +1,8 @@
-<p>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v1.1.1%20Host%20Compatibility-2ea44f" alt="version v1.1.1 Host Compatibility"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license MIT"></a>
-  <a href="#安装与升级"><img src="https://img.shields.io/badge/verified%20host-DSH%20Desktop%200.4.0--rc.1%20%2F%20Windows-555" alt="verified host DSH Desktop 0.4.0-rc.1 / Windows"></a>
+<p align="center">
+  <a href="CHANGELOG.md"><img src="assets/badges/version.svg" alt="version v1.1.1" width="146"></a>
+  <a href="#安装与升级"><img src="assets/badges/host.svg" alt="verified host DSH Desktop 0.4.0-rc.1 / Windows" width="232"></a>
+  <a href="LICENSE"><img src="assets/badges/license.svg" alt="license MIT" width="112"></a>
+  <a href="#一种不同的故事体验"><img src="assets/badges/engine.svg" alt="Character–World Unified Simulation" width="212"></a>
 </p>
 
 **快速导航：** [正式下载与安装](#安装与升级) · [快速开始](#快速开始) · [核心功能](#核心功能) · [工作原理](#工作原理) · [Formal 与 Pure 模式](#formal-与-pure-模式) · [人物与资料](#人物与资料) · [长期故事与生命周期](#长期故事与生命周期) · [Billion Context 与插件协作](#billion-context-与插件协作) · [FAQ 与已知限制](#faq-与已知限制) · [版本更新与相关项目](#版本更新与相关项目) · [CHANGELOG](CHANGELOG.md) · [安装指南](docs/INSTALL.zh-CN.md)
@@ -10,7 +11,14 @@
 
 # SEKAI Simulator
 
-> **v1.1.1 — DSH 0.4.0-rc.1 兼容维护（正式发行）：** 基于 v1.1.0 正式源码适配 DeepSeek Harness Desktop 0.4.0-rc.1；只更新宿主声明与受影响的原生接口，产品功能、推演规则、数据格式与故事数据不变。发行资产见 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 与本仓库 `release/` 目录；[GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 与更早版本的 Tag、Release、资产保持冻结。改动、验证范围与已知边界见 [CHANGELOG.md](CHANGELOG.md) v1.1.1 节。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/brand/sekai-hero-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/sekai-hero-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/brand/sekai-hero-mobile-light.svg">
+    <img src="assets/brand/sekai-hero-light.svg" alt="SEKAI Simulator 品牌概念图：人物自主星点、世界因果平面、历史证据轨迹与未闭合的可能性" width="100%">
+  </picture>
+</p>
 
 ### 让人物成为自己，让故事拥有无限可能。
 
@@ -24,15 +32,43 @@
 
 你可以创造一个世界，走进一部熟悉的作品，遇见自己喜欢的人物，或者仅仅作为观察者，见证一段从未发生过的故事。
 
-**你可以决定故事如何开始，却不必决定故事如何结束。**
+<table>
+<tr>
+<td>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/quote-author-dark.svg">
+    <img src="assets/icons/quote-author-light.svg" alt="" width="30">
+  </picture> <strong>你可以决定故事如何开始，却不必决定故事如何结束。</strong>
+</td>
+</tr>
+</table>
+
+> [!NOTE]
+> **v1.1.1 — DSH 0.4.0-rc.1 兼容维护（正式发行）：** 基于 v1.1.0 正式源码适配 DeepSeek Harness Desktop 0.4.0-rc.1；只更新宿主声明与受影响的原生接口，产品功能、推演规则、数据格式与故事数据不变。发行资产见 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 与本仓库 `release/` 目录；[GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 与更早版本的 Tag、Release、资产保持冻结。改动、验证范围与已知边界见 [CHANGELOG.md](CHANGELOG.md) v1.1.1 节。
 
 ---
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/divider-dark.svg">
+    <img src="assets/brand/divider-light.svg" alt="" width="100%">
+  </picture>
+</p>
 
 ## SEKAI 为什么诞生？
 
 SEKAI 诞生于对动画二次创作的热爱，以及对人物与故事更多可能性的探索。
 
 在传统二次创作中，创作者往往面临三个难以解决的问题。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/three-problems-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/three-problems-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/three-problems-mobile-light.svg">
+    <img src="assets/diagrams/three-problems-light.svg" alt="传统二次创作面临的三个问题：人物行为的不确定性、创作者的主观倾向、复杂信息的处理局限" width="100%">
+  </picture>
+</p>
 
 ### 01 · 人物行为的不确定性
 
@@ -64,7 +100,16 @@ SEKAI 因此尝试提供一种不同的创作方式：
 
 人物可以拥有自己的立场，关系可以在互动中逐渐形成，故事可以走向创作者未曾预料的方向。
 
-**从编写故事，到探索故事。**
+<table>
+<tr>
+<td>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/quote-char-dark.svg">
+    <img src="assets/icons/quote-char-light.svg" alt="" width="30">
+  </picture> <strong>从编写故事，到探索故事。</strong>
+</td>
+</tr>
+</table>
 
 这便是 SEKAI Simulator 诞生的初衷。
 
@@ -93,6 +138,15 @@ v1.1.0 将世界模拟纳入核心推演，而不是把它当作一段可随意�
 对于尚未确立的信息，世界可以依据题材、既有环境与因果约束进行合理补全；已经被作者或故事确认的事实则保持连续。世界的未知不等于人物已知，传闻也不自动成为真相：人物仍只能依据自己的观察、经历与交流形成认知。
 
 在统一因果链中，人物动机、世界状态与历史证据共同决定下一步推演。Formal 与 Pure 都使用这套世界核心；Scene Seed、世界规则与相关历史叙事证据为场景提供连续约束，但不替代作者设定权，也不会改写人物内心或代替人物行动。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/causality-loop-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/causality-loop-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/causality-loop-mobile-light.svg">
+    <img src="assets/diagrams/causality-loop-light.svg" alt="人物—世界统一推演因果环：作者输入、人物自主推演、世界自然演化与历史证据账本在同一因果链上相互影响" width="100%">
+  </picture>
+</p>
 
 ### 你不必提前写好剧本
 
@@ -142,6 +196,15 @@ SEKAI 尝试区分不同人物掌握的信息，让人物根据自己的经历�
 
 而这种差异，本身就是故事的一部分。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/cognition-boundary-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/cognition-boundary-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/cognition-boundary-mobile-light.svg">
+    <img src="assets/diagrams/cognition-boundary-light.svg" alt="认知边界示意图：确认账本经可见性过滤后形成各人物不同的认知，传闻与秘密不等于客观事实" width="100%">
+  </picture>
+</p>
+
 ---
 
 ## SEKAI 适合谁？
@@ -189,7 +252,23 @@ SEKAI 不必取代你的写作。
 
 ---
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/divider-dark.svg">
+    <img src="assets/brand/divider-light.svg" alt="" width="100%">
+  </picture>
+</p>
+
 ## 核心能力
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/capability-map-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/capability-map-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/capability-map-mobile-light.svg">
+    <img src="assets/diagrams/capability-map-light.svg" alt="SEKAI 四层能力结构：人物层、世界层、记忆与证据层、宿主与协作层" width="100%">
+  </picture>
+</p>
 
 | 能力 | 说明 |
 |---|---|
@@ -248,9 +327,27 @@ AI 无法保证完全还原一个虚构人物，也不能证明某一种推演�
 
 而是一个能够让创作者探索人物、经历故事、发现未知可能性的推演环境。
 
-**因为故事最令人着迷的地方，有时并不是实现我们预想的结局，而是发现那些我们从未预想过的可能。**
+<table>
+<tr>
+<td>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/quote-mem-dark.svg">
+    <img src="assets/icons/quote-mem-light.svg" alt="" width="30">
+  </picture> <strong>因为故事最令人着迷的地方，有时并不是实现我们预想的结局，而是发现那些我们从未预想过的可能。</strong>
+</td>
+</tr>
+</table>
 
-**SEKAI Simulator — Every character has a story. Every choice opens a possibility.**
+<table>
+<tr>
+<td>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/quote-world-dark.svg">
+    <img src="assets/icons/quote-world-light.svg" alt="" width="30">
+  </picture> <strong>SEKAI Simulator — Every character has a story. Every choice opens a possibility.</strong>
+</td>
+</tr>
+</table>
 
 ---
 
@@ -324,7 +421,12 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 
 - **解决什么问题**：人物需要随时间变化，而不是停留在静态人设；人物之间也需要保留“各自知道什么、误以为什么、对谁说了什么”的差异。
 - **当前如何工作**：人物完整卡、运行小卡、动态驻留、认知边界、关系、情绪与目标进入实际推演装配；`character_consider` 由模型按需调用，用于前台人物自主考量。客观事实、人物认知与人物之间的通信保持区分；人物之间的信息传递不会自动变成所有人的共同知识；秘密和角色受限信息继续按可见性过滤。人物是否采取主动行为由推演决定，不通过 `pending_beat` 或动态意图状态机强制触发。
-- **当前机制边界**：动态人物状态档案的自动写入、目标/计划/承诺的持久更新、通信渠道与逐人接收回执、后台状态维护、后台 Worker 及后台人物自主行动/剧情推进尚未接入正常产品运行链路（后台自主行动与剧情尚未实现）；当前版本不通过开关或空壳入口把它们表述为已运行。实际运行的是前台推演装配、`character_consider`、静态目标/立场、认知与证据隔离及自动语义整理。
+
+- <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/marker-boundary-dark.svg">
+    <img src="assets/icons/marker-boundary-light.svg" alt="机制边界" width="20">
+  </picture> **当前机制边界**：动态人物状态档案的自动写入、目标/计划/承诺的持久更新、通信渠道与逐人接收回执、后台状态维护、后台 Worker 及后台人物自主行动/剧情推进尚未接入正常产品运行链路（后台自主行动与剧情尚未实现）；当前版本不通过开关或空壳入口把它们表述为已运行。实际运行的是前台推演装配、`character_consider`、静态目标/立场、认知与证据隔离及自动语义整理。
+
 - **用户如何使用**：在设定中说明人物之间的关系、各自动机与初始认知；在推演中用对话、旁白或行动描写推动关系变化。修改人物状态请通过故事内事件或明确补充说明，不要把“希望发生的变化”直接当作已经发生的事实。
 
 ### 事实账本、证据与叙事边界
@@ -375,9 +477,25 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 - **当前如何工作**：Billion Context 是可选插件，不是 SEKAI 的必需依赖；已与 0.1.219 版本在隔离环境中验证上下文压缩与压缩后的续写连续性。SEKAI 不修改、不依赖 BC 内部实现；BC 的摘要作为压缩后的会话上下文使用，不自动升级为故事事实。摘要、召回与“被退休的帧”都不等于物理删除全部历史残留。
 - **用户如何使用**：需要控制上下文体积时另行安装并配置 Billion Context；默认准入白名单已包含 `billion-context`。若使用 BC 时出现异常，先确认 BC 版本与自身配置，再查看 [CHANGELOG.md](CHANGELOG.md) 中 BC 相关边界与限制。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/divider-dark.svg">
+    <img src="assets/brand/divider-light.svg" alt="" width="100%">
+  </picture>
+</p>
+
 ## 工作原理
 
 一次推演不是“把人物设定和聊天记录一股脑交给模型”，而是一条从作者输入到故事记录的装配与治理链路：
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/pipeline-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/pipeline-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/pipeline-mobile-light.svg">
+    <img src="assets/diagrams/pipeline-light.svg" alt="一次推演的五阶段装配与治理链路：作者输入、规则与世界装配、模型推演、账本与证据治理、故事记录与下一轮" width="100%">
+  </picture>
+</p>
 
 ```text
 作者输入（原生首条/续写/附件/五区设定/资料读取要求）
@@ -408,9 +526,21 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 - **模型叙事与摘要**：模型生成的正文、旁白、摘要或 BC 压缩结果，不是事实权威；摘要不会自动成为事实。
 - **完整人物卡、运行小卡、Memory、上下文帧与 BC**：完整卡保存人物设定；运行小卡是当前回合进入模型上下文的精简人物信息；Memory 记录来源化的经历与听说；上下文帧管理故事如何被装配与压缩；BC 负责上下文压缩与召回。它们职责不同，不能互相替代。
 
-每回合并非所有语义任务都会自动运行：自动语义整理作为基础后台机制默认静默运行，按低频批次触发（无需用户开启或逐故事设置；历史关闭记录不再阻止运行且不迁移旧数据；内部调度配置仅用于测试与故障保护，不是用户开关）；事实写入由证据与确认流程约束，而不是由“模型说了”决定。SEKAI 通过数据治理、装配与工具边界降低信息泄漏风险，但**不承诺模型内部的绝对信息隔离，也不承诺进程级隔离**。
+<picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/marker-boundary-dark.svg">
+    <img src="assets/icons/marker-boundary-light.svg" alt="机制边界" width="20">
+  </picture> 每回合并非所有语义任务都会自动运行：自动语义整理作为基础后台机制默认静默运行，按低频批次触发（无需用户开启或逐故事设置；历史关闭记录不再阻止运行且不迁移旧数据；内部调度配置仅用于测试与故障保护，不是用户开关）；事实写入由证据与确认流程约束，而不是由“模型说了”决定。SEKAI 通过数据治理、装配与工具边界降低信息泄漏风险，但**不承诺模型内部的绝对信息隔离，也不承诺进程级隔离**。
 
 ## Formal 与 Pure 模式
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/modes-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/modes-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/modes-mobile-light.svg">
+    <img src="assets/diagrams/modes-light.svg" alt="Formal 与 Pure 双模式对照：两种视角共用账本、认知、记忆与上下文治理，创建故事前选择、创建后不可变" width="100%">
+  </picture>
+</p>
 
 | 维度 | Formal（正式推演） | Pure（纯净推演） |
 | --- | --- | --- |
@@ -429,6 +559,13 @@ SEKAI Simulator 不绑定某一部作品、某一位作者或某一种题材。�
 Formal 并不要求你每次输入都必须控制作者角色；具体行为以正式规则与当前故事状态为准。开局示例不需要写 JSON，也不需要套用固定模板。
 
 **运行模式在创建故事时确定。** 仅允许在故事尚未创建（`story.json` 尚未写入）时选择 Formal / Pure；`story.json` 一旦创建，运行模式立即锁定，draft、bound-empty、started 均不可再修改。已创建故事的 dock 模式按钮、故事信息与“编辑故事设定”中的模式控件只读展示当前模式，不提供切换入口；服务层与 API 同样拒绝既有故事的跨模式写入，跨模式请求返回 HTTP 409 冲突且不产生快照或部分写入，相同模式的重复请求幂等返回。Fork（官方原生 Fork、历史快照继承、copyBranch 与旧 M3-A Fork）、归档、恢复、重启、规则升级与插件升级均继承原运行模式；不存在通过清除人物绑定、重建记忆或替换规则来转换既有故事模式的机制。初始故事设定锁定与运行模式锁定是两项独立约束：已创建但尚未开始推演的故事，其五个设定分区等原本允许编辑的内容仍可正常编辑。公开的 v1.0.1 正式包（971,591 字节，修正前构建）曾允许在运行中切换模式；v1.0.2 起废止该行为，模式不可变修正已纳入正式发行。当前 v1.1.0 在 Formal / Pure 之上扩展人物—世界统一推演，运行模式仍不可变；发行资产见 [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0)，v1.0.3、v1.0.2 与 v1.0.1 的 Tag、Release 与资产保持冻结；历史测试报告中的“模式切换”记录属于旧版本行为，不代表当前能力。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/divider-dark.svg">
+    <img src="assets/brand/divider-light.svg" alt="" width="100%">
+  </picture>
+</p>
 
 ## 安装与升级
 
@@ -489,6 +626,15 @@ Write-Host "SHA-256 OK"
 
 ## 快速开始
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/five-zones-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/five-zones-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/five-zones-mobile-light.svg">
+    <img src="assets/diagrams/five-zones-light.svg" alt="五区故事设定与三种开局路径结构示意：背景历史、开场、时间与地点、世界补充、人物与资料" width="100%">
+  </picture>
+</p>
+
 1. 打开宿主原生**新会话**，在 Agent 选择器中选择 `DSH Sekai Simulator`。
 2. 首次使用时，按提示点击“确认部署公共规则”（或在“故事设定”中部署），等待完整性校验通过。
 3. 在**创建故事前**于故事设定中选择 **Formal** 或 **Pure**。不确定时，想以角色身份参与就选 Formal；想固定旁观多人故事就选 Pure。故事创建后运行模式即锁定，不能修改，只读展示当前模式；需要另一种模式时，请另建故事。
@@ -525,6 +671,15 @@ Write-Host "SHA-256 OK"
 - **授权的边界**：授权目录由作者显式指定；读取受目录范围、资料身份与宿主权限约束。系统不会因为工作区可读就自动读取所有文件，也不会把外部原始资料、Memory 或 BC 数据删改。
 
 ## 长期故事与生命周期
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (max-width: 640px)" srcset="assets/diagrams/long-story-mobile-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/long-story-dark.svg">
+    <source media="(max-width: 640px)" srcset="assets/diagrams/long-story-mobile-light.svg">
+    <img src="assets/diagrams/long-story-light.svg" alt="长期故事三层协作：宿主原生会话、SEKAI 故事记录与可选 Billion Context 压缩层" width="100%">
+  </picture>
+</p>
 
 - **日常管理**：新建、切换、Fork、归档、恢复、Rewind 等全部使用 DSH 原生会话能力；SEKAI 不复制独立的故事列表、归档、恢复或分支管理界面。左侧会话列表中的故事标记与故事侧栏用于识别和查看故事信息，不替代原生入口。
 - **标题**：故事标题由作者开局原文的第一句可读子句派生，不混入【分区】标签或 Markdown 标记，也不会被 40 字节截断在半句上；通过宿主公开的 `sessionTitle.rename` 以 `user` 来源钉住，并在作者手动重命名时同步。已固定的标题不会被宿主自动 `fallback` 或 Provider 标题覆盖。标题只用于展示与索引，不替代事实。
@@ -594,7 +749,11 @@ Write-Host "SHA-256 OK"
 - **性能数据的范围**：Round 1 真实模型对照中，无卡普通 NPC 场景的重复资料检索由每样本均值 2.333 次降至 1 次，正常已有卡人物查询保持 1 次检索 + 1 次读取（每场景每臂 n=3）；最终 Round 2 的 21 个回合中主模型共调用资料工具 1 次，B/C 的 9 轮普通或无卡互动为 0 次。只证明这些受测条件，不表述为所有模型或所有场景的固定延迟与 Token 承诺。
 - **不覆盖的边界**：真实模型验证限于当前作者账户的 DeepSeek V4.1 Flash；没有外推其他供应商或模型矩阵。两轮真实桌面交互使用 Round 1 候选，其后的 Round 2 修复位于服务端且未改 `client.js`；最终源码已重新做真实模型回归和安装身份核验，不宣称又完成了一轮等价的逐像素长篇浏览器测试。未验证 macOS / Linux、其他 DSH 版本、进程级隔离或无限上下文。
 - **v1.1.1 兼容维护验证**：在隔离 `DSH_HOME` 的 DSH 0.4.0-rc.1 真实 web 宿主中完成安装、插件与预设加载、规则部署、原生模型目录读取、五区故事设定保存、“开始推演”建故事、2 轮真实主模型回合（DeepSeek V4.1 Flash 1214 High）与故事面板/记忆记录打开；真实模型两轮均正常完成并进入账本与语义整理队列。自动化在 0.4.0-rc.1 对应依赖下实际收集 **1192 项 / 24 套件，1190 通过 / 0 失败 / 2 显式跳过**，与 v1.1.0 基线一致。此外，在隔离宿主中与 Prompt Inject 1.1.10 同时启用并完成 1 轮 Formal 真实主模型回合：Prompt Inject 的 `user:prompt-inject`（order 50）进入 system prompt、模型回复回显验证标记、SEKAI 规则完整性核验与账本提交均通过（详见 CHANGELOG v1.1.1）。v1.1.1 未重跑 v1.1.0 的 21 轮真实模型样本，历史真实模型证据仍归属 v1.1.0 及更早包；v1.1.1 的两轮与共存 1 轮仅证明兼容链路可用，不构成新的全题材质量结论。
-- 不承诺绝对不遗忘、完全还原原作；`pending_beat`、动态意图状态机、强制 NPC 主动行动、后台自主剧情等不是当前能力。Stage 2 未接入的自动动态状态/目标写入、通信渠道与回执、后台状态维护等机制也没有因世界模拟而新增。各历史发行版本的完整验证范围见 CHANGELOG 与对应 Release；真实模型覆盖是有限样本，不构成对所有题材的普遍保证。
+
+- <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/marker-boundary-dark.svg">
+    <img src="assets/icons/marker-boundary-light.svg" alt="机制边界" width="20">
+  </picture> 不承诺绝对不遗忘、完全还原原作；`pending_beat`、动态意图状态机、强制 NPC 主动行动、后台自主剧情等不是当前能力。Stage 2 未接入的自动动态状态/目标写入、通信渠道与回执、后台状态维护等机制也没有因世界模拟而新增。各历史发行版本的完整验证范围见 CHANGELOG 与对应 Release；真实模型覆盖是有限样本，不构成对所有题材的普遍保证。
 
 ## 版本更新与相关项目
 

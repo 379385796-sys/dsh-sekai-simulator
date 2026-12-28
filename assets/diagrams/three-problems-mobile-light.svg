@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 690" width="560" height="690" role="img" aria-label="三个问题（移动版）">
+  <title>三个问题（移动版）</title>
+  <defs>
+  <linearGradient id="bg-mob-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FBFAF7"/>
+      <stop offset="100%" stop-color="#F3F1EB"/>
+    </linearGradient>
+    <marker id="arr-char-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#6C55DC" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-world-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#1F8A7E" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-mem-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#B57C25" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-author-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#D45B48" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ink-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#50576F" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+</defs>
+<rect x="0.5" y="0.5" width="559.0" height="689.0" rx="12" fill="url(#bg-mob-light)" stroke="#DCD8CE" stroke-width="1"/><text x="20.0" y="38.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18.4" font-weight="700" text-anchor="start">传统二次创作面临的三个问题</text><rect x="20.0" y="80.0" width="520.0" height="176.0" rx="10" fill="#FFFFFF" stroke="#DCD8CE" stroke-width="1"/><rect x="20.0" y="80.0" width="520.0" height="3.0" rx="1.5" fill="#6C55DC" stroke="none" stroke-width="1"/><text x="40.0" y="118.0" fill="#6C55DC" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="22" font-weight="700" text-anchor="start">01</text><text x="520.0" y="116.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="700" text-anchor="end">人物行为的不确定性</text><rect x="40.0" y="134.0" width="480.0" height="66.0" rx="7" fill="#F6F4EF" stroke="#E9E5DC" stroke-width="1"/><path d="M 160 178 L 250 178 L 300 152" fill="none" stroke="#6C55DC" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M 250 178 L 300 178" fill="none" stroke="#6C55DC" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4"/><circle cx="324.0" cy="152.0" r="15.0" fill="#FBFAF7" stroke="#6C55DC" stroke-width="1.3"/><text x="324.0" y="157.0" fill="#6C55DC" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="18.6" font-weight="700" text-anchor="middle">?</text><text x="40.0" y="232.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="15.5" font-weight="400" text-anchor="start">情境未知 · 性格与剧情未必一致</text><rect x="20.0" y="276.0" width="520.0" height="176.0" rx="10" fill="#FFFFFF" stroke="#DCD8CE" stroke-width="1"/><rect x="20.0" y="276.0" width="520.0" height="3.0" rx="1.5" fill="#D45B48" stroke="none" stroke-width="1"/><text x="40.0" y="314.0" fill="#D45B48" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="22" font-weight="700" text-anchor="start">02</text><text x="520.0" y="312.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="700" text-anchor="end">创作者的主观倾向</text><rect x="40.0" y="330.0" width="480.0" height="66.0" rx="7" fill="#F6F4EF" stroke="#E9E5DC" stroke-width="1"/><circle cx="246.0" cy="363.0" r="26.0" fill="none" stroke="#D45B48" stroke-width="1.5"/><circle cx="314.0" cy="363.0" r="26.0" fill="none" stroke="#1F8A7E" stroke-width="1.5" stroke-dasharray="4 4"/><circle cx="246.0" cy="363.0" r="4.5" fill="#D45B48" stroke="none" stroke-width="1"/><circle cx="314.0" cy="363.0" r="4.0" fill="#1F8A7E" stroke="none" stroke-width="1"/><text x="40.0" y="428.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="15.5" font-weight="400" text-anchor="start">喜爱可能悄悄改写人物自己的选择</text><rect x="20.0" y="472.0" width="520.0" height="176.0" rx="10" fill="#FFFFFF" stroke="#DCD8CE" stroke-width="1"/><rect x="20.0" y="472.0" width="520.0" height="3.0" rx="1.5" fill="#B57C25" stroke="none" stroke-width="1"/><text x="40.0" y="510.0" fill="#B57C25" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="22" font-weight="700" text-anchor="start">03</text><text x="520.0" y="508.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18" font-weight="700" text-anchor="end">复杂信息的处理局限</text><rect x="40.0" y="526.0" width="480.0" height="66.0" rx="7" fill="#F6F4EF" stroke="#E9E5DC" stroke-width="1"/><rect x="190.0" y="538.0" width="180.0" height="9.0" rx="3" fill="#FBF1DE" stroke="#B57C25" stroke-width="0.9"/><rect x="204.0" y="549.0" width="152.0" height="9.0" rx="3" fill="#FBFAF7" stroke="#B57C25" stroke-width="0.9"/><rect x="218.0" y="560.0" width="124.0" height="9.0" rx="3" fill="#FBF1DE" stroke="#B57C25" stroke-width="0.9"/><rect x="232.0" y="571.0" width="96.0" height="9.0" rx="3" fill="#FBFAF7" stroke="#B57C25" stroke-width="0.9"/><text x="40.0" y="624.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="15.5" font-weight="400" text-anchor="start">经历、关系与变化在长故事中持续累积</text>
+</svg>

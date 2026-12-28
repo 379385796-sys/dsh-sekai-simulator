@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="SEKAI marker-boundary 标记">
+  <title>SEKAI marker-boundary 标记</title>
+  <defs>
+  
+</defs>
+<rect x="2.0" y="2.0" width="44.0" height="44.0" rx="10" fill="#FBF1DE" stroke="#B57C25" stroke-width="1.1"/><path d="M 24 10 L 36 16 L 36 30 L 24 38 L 12 30 L 12 16 Z" fill="none" stroke="#B57C25" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><line x1="16.0" y1="24.0" x2="32.0" y2="24.0" stroke="#B57C25" stroke-width="1.5" stroke-linecap="round"/><circle cx="24.0" cy="24.0" r="3.0" fill="#B57C25" stroke="none" stroke-width="1"/>
+</svg>
