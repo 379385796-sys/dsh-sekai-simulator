@@ -3347,7 +3347,10 @@ export class RoleplayLabService extends Service {
       throw new Error('所选的 DSH 工作区不可用。请先打开目标工作区。')
     }
     const cwd = this.config.cwd
-    const available = registry?.list?.().filter(workspace => safeStoryId(workspace.id) && (!cwd || workspace.path === cwd)) ?? []
+    const mainDirectory = workspace => {
+      try { return registry?.environments?.mainDirectory?.(workspace.defaultEnvironmentId) } catch { return undefined }
+    }
+    const available = registry?.list?.().filter(workspace => safeStoryId(workspace.id) && (!cwd || mainDirectory(workspace) === cwd)) ?? []
     if (available.length === 1) return available[0]
     throw new Error('无法确定唯一的 DSH 工作区。请先打开目标工作区，再开始旅程。')
   }
@@ -7445,9 +7448,14 @@ export class RoleplayLabService extends Service {
   sessionPreset(sessionId) {
     try {
       const sessions = this.ctx.get('sessions')
-      const projections = this.ctx.get('sessionProjections')
       const session = sessions?.get?.(String(sessionId))
-      if (!session || !projections) return { available: false, preset: null }
+      if (!session) return { available: false, preset: null }
+      const presets = this.ctx.get('agentPresets')
+      if (typeof presets?.presetForSession === 'function') {
+        return { available: true, preset: presets.presetForSession(session) ?? null }
+      }
+      const projections = this.ctx.get('sessionProjections')
+      if (!projections) return { available: false, preset: null }
       return { available: true, preset: projections.stateOf(session, 'agentPreset') ?? null }
     } catch (error) {
       return { available: false, preset: null, error: String(error) }

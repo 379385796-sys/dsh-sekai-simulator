@@ -1,0 +1,46 @@
+{
+  "name": "@local/dsh-sekai-simulator",
+  "version": "1.1.1",
+  "build": "phase06-v1.1.1",
+  "rulePackId": "author-production-r3-2026-12-15",
+  "rulePackVersion": "2026-12-15.r3",
+  "rulePackFiles": [
+    "formal.runtime.txt",
+    "pure.runtime.txt",
+    "scene-seed.runtime.txt"
+  ],
+  "packageJsonSha256": "4493e01a363e7f36fb48ddd1b1d4ddc8c54459fc0e4a78f38fe83745ccc99985",
+  "sourcePackageJsonSha256": "cb230e95ac6a223c081f5922268232e5df57a9909a5b4728ebc37ab75dbd9446",
+  "tarball": "local-dsh-sekai-simulator-1.1.1.tgz",
+  "tarballBytes": 1026911,
+  "tarballSha256": "849c38e1de3a8a072122dbe782928015b895f263485b22fb452add8efc6c5d2d",
+  "ruleManifestSha256": "a58e24fe01d1a951ad31bfa5a6097041d26d325b337dbd0d8f85cb1e27dac1a7",
+  "worldAddendum": {
+    "id": "author-world-v05-r2-frozen",
+    "version": "2026-12-27.world-r2.1",
+    "manifestSha256": "b4c04386ad25f9459f00130c93be4c10792331e3f92d8e0a21475311390b8a02",
+    "sectionTextSha256": "3f5f19d915d059877287df10f68a7960bde2be7af25239a0720e524d6f05053f",
+    "sourceFrozenSha256": "6870e6ece8fa2954b321f638769373658bc39d68cc6614b832ce109a2113552f",
+    "files": [
+      {
+        "id": "world",
+        "path": "world.runtime.txt",
+        "sha256": "e47cee0a80ea02170fd81471dc7bbaf96175bd2d4a2e1328de7bbeb7be6a8ae0"
+      },
+      {
+        "id": "bridge",
+        "path": "bridge.runtime.txt",
+        "sha256": "2f1c2fe2f2b8ec89a0b824cbf4055768641ae4e83e766dfb18f6e5b8fa25987b"
+      },
+      {
+        "id": "inputPermission",
+        "path": "input-permission.runtime.txt",
+        "sha256": "593efc25caea21e90fd8db3432bc4ed539b68ae2a42803752a15f55def5b61d9"
+      }
+    ]
+  },
+  "host": {
+    "desktop": "0.4.0-rc.1"
+  },
+  "builtAt": "2026-12-28T11:10:46+08:00"
+}

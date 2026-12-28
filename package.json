@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-sekai-simulator",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "SEKAI Simulator：面向 DeepSeek Harness 的二次创作、Roleplay 与长期人物—世界统一推演引擎。",
@@ -58,15 +58,15 @@
     }
   },
   "engines": {
-    "dsh": "0.3.0-rc.4",
+    "dsh": "0.4.0-rc.1",
     "node": "^24.22.3 || >=26.13.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-scope": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-scope": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1"
   },
   "dependencies": {
     "zod": "4.4.3"

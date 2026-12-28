@@ -73,7 +73,7 @@ test('sekai_scene_seed returns pinned Seed card and continuity inputs without mo
   assert.deepEqual(snapshotDir(dir), before, '场景种子工具必须纯只读')
 
   // rc.4 tool registration + ToolStep.capture identity + execution
-  new SystemPrompt(service.ctx, {})
+  new SystemPrompt(service.ctx, SystemPrompt.Config({}))
   new ToolsService(service.ctx)
   service.ctx.tools.setRoot(new NativeToolRegistry('test-root'))
   await seedBinding(service, 'session-seed-tool', storyId)

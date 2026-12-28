@@ -1403,7 +1403,8 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!sessionId || !remoteFace) return
         let alive = true
-        Promise.resolve(remoteFace.session?.modelCatalog?.()).then(catalog => {
+        Promise.resolve(remoteFace.models?.catalog?.()).then(response => {
+          const catalog = response?.ok === false ? null : response?.value ?? response
           if (!alive || !catalog?.groups?.length) return
           setModelCatalog(catalog)
           setModelSelection(before => before ?? catalog.default ?? null)
@@ -5739,7 +5740,7 @@ window.__ModuleLoader__.load({
       conversationFace = ctx.conversation
       layoutFace = ctx.layout
       sidebarRightFace = ctx.sidebarRight
-      ctx.inject(['remote', 'remote.session', 'remote.agentTeams'], scope => { remoteFace = scope.remote })
+      ctx.inject(['remote', 'remote:session', 'remote:agentTeams', 'remote:models'], scope => { remoteFace = scope.remote })
       ensureStoryStyle()
       ctx.slots.inject('conversation.hero.brand.mark', () => ctx.slots.register(
         { name: 'conversation.hero.brand.mark', id: 'roleplay-lab.hero-brand' }, SekaiHeroBrand,

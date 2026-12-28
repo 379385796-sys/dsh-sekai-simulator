@@ -1,7 +1,7 @@
 # SEKAI Simulator v1.1.0 — 维护者接续
 
-**当前状态：** **v1.1.0 — World Simulation**（公开仓库 `379385796-sys/dsh-sekai-simulator`；正式发行身份以 tag `v1.1.0` 与对应 GitHub Release 为准）。v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结，不得移动或替换。
-**验证宿主：** DeepSeek Harness Desktop 0.3.0-rc.4 / Windows（`engines.dsh` 精确 `0.3.0-rc.4`）。v1.1.0 的真实模型与真实前端验证限于此宿主版本、Windows 与作者账户的 DeepSeek V4.1 Flash 1214；不得假设其他 0.3.0 预发布、未来正式版、其他供应商或 macOS/Linux 兼容。
+**当前状态：** **v1.1.1 — DSH 0.4.0-rc.1 兼容维护（正式发行；GitHub Release v1.1.1，tag `v1.1.1`）**，以已公开发行的 **v1.1.0 — World Simulation**（公开仓库 `379385796-sys/dsh-sekai-simulator`；正式发行身份以 tag `v1.1.0` 与对应 GitHub Release 为准）为基线。v1.1.0、v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结，不得移动或替换。
+**验证宿主：** DeepSeek Harness Desktop 0.4.0-rc.1 / Windows（`engines.dsh` 精确 `0.4.0-rc.1`）。v1.1.1 只声明与验证该宿主版本；v1.1.0 的历史真实验证记录仍限于 0.3.0-rc.4。两者均只用过作者账户的 DeepSeek V4.1 Flash 1214；不得假设其他宿主预发布、未来正式版、其他供应商或 macOS/Linux 兼容，也不得把 v1.1.1 的 2 轮真实推演表述为重跑了 v1.1.0 的 21 轮样本。
 **生产规则：** 基础规则 `author-production-r3-2026-12-15@2026-12-15.r3`；世界附录为随包分发的 `production-world/` World R2，两者分别核验、共同装配，不把世界规则写入作者 `rules/`。
 **发布边界：** v1.1.0 发布范围为干净 TGZ、SHA256SUMS 与 release-lock；不升级宿主，不在本版本恢复旧路线图或增加后续版本计划。DSH Market 更新沿用既有条目提交 PR，以外部审核结果为准，不直接改写市场数据。内部验收报告、审计原稿、真实推演、测试证据与旧候选包只留开发环境，不随安装包分发、不提交公开仓库。
 
@@ -39,14 +39,14 @@ $env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
 node --test --test-reporter=tap "source/test/*.test.mjs"
 ```
 
-- 安静环境运行；v1.1.0 在 DSH 0.3.0-rc.4 对应依赖、Node 24.22.3 下实际收集 **1192 项 / 24 套件，1190 通过 / 0 失败 / 2 显式跳过**。两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；历史基线与真实模型证据详见 CHANGELOG v1.1.0、v1.0.3 节。
+- 安静环境运行；v1.1.1 在 DSH 0.4.0-rc.1 对应依赖（`@deepseek-ai/cordis` 4.3.0、`@deepseek-ai/dsh-*` 0.4.0-rc.1）、Node 24.22.3 下实际收集 **1192 项 / 24 套件，1190 通过 / 0 失败 / 2 显式跳过**；v1.1.0 在 0.3.0-rc.4 对应依赖下为相同计数。两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；历史基线与真实模型证据详见 CHANGELOG v1.1.1、v1.1.0、v1.0.3 节。建议使用 `--test-isolation=none` 或串行运行，避免并行测试在 Windows 上互相干扰产生假失败。
 - 历史缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json` 及相关 wire 不可恢复；替代夹具为合成等价物，不计为通过。
-- 构建正式包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（等价于 pnpm pack + `check-package --tarball` + 实算 lock/SHA256SUMS + `verify-release`）。
+- 构建正式包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（等价于 pnpm pack + `check-package --tarball` + 实算 lock/SHA256SUMS + `verify-release`）。该脚本包含 `Remove-Item -Recurse -Force` 清理临时 stage；在执行删除受限的会话中，请手工以全新暂存目录执行等价步骤（不删除已有目录）。
 - 任何候选构建后必须重新实算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。
 
 ## 4. 发布与文档边界
 
-- 包内文档只含 `README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；产品介绍 HTML 与维护指南留在公开仓库文档区，AGENTS 仅维护者可见，不随包分发。Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。公开文档只陈述 v1.1.0 已实现能力与已验证结果，不公开未来版本路线图或开发承诺。
-- 发布资产：`release/local-dsh-sekai-simulator-1.1.0.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.1.0.json`；包内不写自身哈希。正式发行元数据或文案改变后必须重建并重新校验，不得沿用旧 TGZ 哈希；历史 Tag/Release/资产保持冻结，不覆盖。
+- 包内文档只含 `README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；产品介绍 HTML 与维护指南留在公开仓库文档区，AGENTS 仅维护者可见，不随包分发。Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。公开文档只陈述 v1.1.1（兼容维护）与 v1.1.0 已实现能力与已验证结果，不公开未来版本路线图或开发承诺。
+- 发布资产：v1.1.1 正式发行包见 GitHub Release v1.1.1 附件与仓库 `release/local-dsh-sekai-simulator-1.1.1.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.1.1.json`；历史 v1.1.0 及更早资产保持冻结。`release/SHA256SUMS.txt` 为当前版本单行文件（构建脚本行为），历史冻结版本的校验以各自 GitHub Release 附件为准。包内不写自身哈希。正式发行元数据或文案改变后必须重建并重新校验，不得沿用旧 TGZ 哈希；历史 Tag/Release/资产保持冻结，不覆盖。
 - 公开仓库安全：只提交运行源码、公开测试、公开文档、截图、发布脚本与正式包；不提交内部报告/审计原稿/证据/真实故事记录/凭据/沙箱数据/旧候选包；不 force push、不改写历史；历史隐私风险单独报告。
 - 本地未跟踪的内部工作目录、测试依赖、研究档案与实验日志不擅自删除，也不要 `git add -A`；正式发布只提交白名单公开内容。
