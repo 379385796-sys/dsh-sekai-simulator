@@ -1,28 +1,28 @@
-# SEKAI Simulator 1.1.3（发行候选）：安装、升级、回退与删除边界
+# SEKAI Simulator 1.1.3（正式发行）：安装、升级、回退与删除边界
 
-> **v1.1.3 发行候选（尚未发行）：** 当前工作树与 `package.json` 版本为 v1.1.3，面向 DeepSeek Harness Desktop `0.4.0-rc.1` / Windows；v1.1.2 仍是当前最新正式发行版，其 Tag、Release 与 `release/` 中资产保持冻结。在 v1.1.3 正式发行前，请按下文 v1.1.2 正式包的安装、校验与回退步骤操作；v1.1.3 的安装包、SHA-256、`SOURCE_CORRESPONDENCE` 与验证记录须由 lead 在冻结候选构建后回填，本文不预填未实测的哈希或验收结果。
+> **v1.1.3 正式发行（2026-12-30）：** 面向 DeepSeek Harness Desktop `0.4.0-rc.1` / Windows；冻结源码 `617952a578a96dfb364e43c4d655a023df2112e5`，最终包 `local-dsh-sekai-simulator-1.1.3.tgz`（1,132,282 B / SHA-256 `161b47ee2896df51cc6b1ef95caecaac1d4457a47701f490dc799ed764eb123e`）。发行四件套见 [GitHub Release v1.1.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.3) 与仓库 `release/`：TGZ、`SHA256SUMS.txt`、`release-lock-1.1.3.json`、`SOURCE_CORRESPONDENCE-1.1.3.json`；以远程附件实算值为准。v1.1.2 及更早版本的 Tag、Release 与资产保持冻结。
 
-> 状态：**v1.1.2 — Simulation Optimization（正式发行）**。发行三件套见 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2)（本仓库 `release/` 保留同版）：`local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt`、`release-lock-1.1.2.json`。上一正式版 [v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 与更早的 [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 及 v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结。
+> 状态：**v1.1.3 — Memory Optimization & Technical Refinement（正式发行）**。上一正式版 [v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2)（三件套 `local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt`、`release-lock-1.1.2.json`）与 [v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1)、[v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 及 v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结。
 > 宿主：DeepSeek Harness Desktop `0.4.0-rc.1` / Windows；`engines.dsh` 精确声明 `0.4.0-rc.1`，`engines.node` 为 `^24.22.3 || >=26.13.1`；peer 依赖对齐 `@deepseek-ai/cordis` `4.3.0` 与 `@deepseek-ai/dsh-llm` / `dsh-home-paths` / `dsh-scope` / `dsh-tools` `0.4.0-rc.1`。本包只适用于 0.4.0-rc.1，不适用于 0.3.0-rc.4（继续使用 0.3.0-rc.4 请安装冻结的 v1.1.0）、0.2.2 系列或其他 0.4.0 预发布/未来正式版。
-> v1.1.2 基于 v1.1.1 正式源码，做上下文与推演效率优化及界面修复：仅在 SEKAI Agent 的 system prompt 中按需移除宿主内联的 `computer-use:dsh-cua` 说明段（保留 CUA 工具 schema 与宿主权限闸门）；正文逐字一致时安全复用旧上下文帧，并对新鲜 `textHash`、请求准入、证据与撤回/Fork 严格校验；修复冷恢复时陈旧帧退休悬空的 R-1；自动语义整理请求使用低推理（`off`）并在模型明确不支持且尚未消耗 token 时有界回退一次；修复“设置 → 故事世界 → 数据维护”的清理确认无反馈并完善布局、过渡与反馈。**不修改** R3 生产规则、World v0.5-R2 世界附录、Formal/Pure 运行模式锁定、故事数据格式、Stage 2 接入边界或既有故事数据，不做批量迁移。v1.1.1 的历史兼容适配（工作区主目录、预设、客户端服务键与模型目录）继续保留。实际改动、独立复核、真实对照与已知边界见“六、验证边界”及 [CHANGELOG](../CHANGELOG.md)。
+> v1.1.3 是 v1.1 系列技术收官版本，基于 v1.1.2 正式源码完成记忆与认知权限、后台语义整理调度、知识缓存与长故事性能、Fork 恢复、界面可访问性与发行工程技术收口：有限授权契约统一生成/消费端并对旧批次、弱证据、伪造来源与未知值 fail-closed；事件级尝试账本、全排除窗口审计、deferred 与按指纹有界重试；知识视图共享同一次装配的已验证快照，C01 复用秘密可见性与证据链接形状；Fork accept 在写入前完成可验证性校验；发布门禁固定测试清单/最低总数/允许跳过并审计 TAP。**不修改** R3 生产规则、World v0.5-R2 世界附录、Formal/Pure 运行模式锁定、Stage 2 接入边界或既有故事数据，不做批量迁移。实际改动、验证范围与已知边界见“六、验证边界”及 [CHANGELOG](../CHANGELOG.md)。
 > 历史公开版本：[v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（面向 DSH 0.3.0-rc.4 的兼容维护）、[v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)、[v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)（保持冻结）；更早为 [v1.0.1-beta.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1-beta.2)。
 
 ## 一、安装
 
 1. 先备份 `$DSH_HOME`（至少含整个 `$DSH_HOME/roleplay-lab` 数据目录）。确认宿主为 DSH Desktop `0.4.0-rc.1` / Windows；升级时先退出 DSH。首次安装到现有个人环境前，建议先用隔离 Profile 验证你的自定义规则与工作区组合。不要在未备份时进行实验性或破坏性测试。
-2. 安装 v1.1.2 时，从 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2) 或本仓库 `release/` 取得 `local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt` 与 `release-lock-1.1.2.json`。先用 `release-lock-1.1.2.json` 交叉核对字节数与 SHA-256，再安装。
+2. 安装 v1.1.3 时，从 [GitHub Release v1.1.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.3) 或本仓库 `release/` 取得 `local-dsh-sekai-simulator-1.1.3.tgz`、`SHA256SUMS.txt` 与 `release-lock-1.1.3.json`（建议同时保存 `SOURCE_CORRESPONDENCE-1.1.3.json` 以备核验）。先用 `release-lock-1.1.3.json` 交叉核对字节数与 SHA-256，再安装。
 3. 校验包：
 
 ```powershell
 $expected = (Get-Content .\SHA256SUMS.txt).Split()[0].Trim()
-$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.1.2.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
+$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.1.3.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw "SHA-256 mismatch" }
 ```
 
 4. 在 DSH 插件管理器选择“从本地文件安装”；命令行也可执行（示例使用隔离 Profile；日常安装换成你的 Profile 名）：
 
 ```powershell
-   dsh plugin --profile <your-profile> add ".\local-dsh-sekai-simulator-1.1.2.tgz"
+   dsh plugin --profile <your-profile> add ".\local-dsh-sekai-simulator-1.1.3.tgz"
 ```
 
 5. 打开宿主**新会话**，通过原生 Agent 选择器选择 `DSH Sekai Simulator`。界面保留原生新会话布局，显示 SEKAI 标识、Formal/Pure 创建前选择与创建后的只读模式显示，以及“故事设定”入口；左侧没有独立“开启旅程”入口。故事创建后运行模式不可切换，界面只读展示当前模式；故事信息中不提供“自动记忆整理”用户开关。会话的新建、切换、Fork、归档、恢复与 Rewind 等均由 DSH 原生会话系统提供；本插件不提供独立的故事列表、归档、恢复或分支管理界面，也不依赖 `dsh-archive-manager` 等第三方会话管理插件。Provider 与凭据由用户另行配置，本包不包含任何凭据、Token 或私人路径。
@@ -80,14 +80,14 @@ node "$pkg\source\deploy-production-rules.mjs" --source "$pkg\production-rules" 
 
 ## 五、升级与回退
 
-从 1.1.1 升级到 1.1.2（宿主要求 DSH 0.4.0-rc.1；当前正式版）：
+从 1.1.2 升级到 1.1.3（宿主要求 DSH 0.4.0-rc.1；当前正式版）：
 
 1. 退出 DSH，备份整个 `$DSH_HOME`（至少含 `$DSH_HOME/roleplay-lab`）与当前隔离/日常 Profile 快照（至少含 `package.json`、`cordis.patch.yml` 与已安装插件清单）。建议先在隔离 Profile 试用，不用既有故事做清理或破坏性验证。
-2. 通过插件管理器或 `dsh plugin --profile <your-profile> add ".\local-dsh-sekai-simulator-1.1.2.tgz"` 安装正式包；确认界面显示版本 1.1.2、插件已启用且无 `engines.dsh` 不匹配错误（本包精确要求 `0.4.0-rc.1`），再刷新客户端。
-3. 数据目录仍为 `$DSH_HOME/roleplay-lab`；生产规则仍为 `author-production-r3-2026-12-15@2026-12-15.r3`，世界附录 `production-world/` 随包独立校验且不写入作者 `rules/`；既有故事、人物卡、账本、记忆、绑定、运行模式与语义关闭记录不变，不做批量迁移或改写。设置页“故事世界 → 数据维护”的清理操作仍只针对 SEKAI 自有数据，确认和不误删边界见“四”。
-4. 回退：退出 DSH，按备份恢复 Profile 与 v1.1.1 的 `local-dsh-sekai-simulator-1.1.1.tgz` 安装包（上一正式版仍可从 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 取得）；故事数据未被 v1.1.2 改写，无需数据迁移。不要同时保留两个版本，也不要用旧包覆盖未备份的数据。
+2. 通过插件管理器或 `dsh plugin --profile <your-profile> add ".\local-dsh-sekai-simulator-1.1.3.tgz"` 安装正式包；确认界面显示版本 1.1.3、插件已启用且无 `engines.dsh` 不匹配错误（本包精确要求 `0.4.0-rc.1`），再刷新客户端。
+3. 数据目录仍为 `$DSH_HOME/roleplay-lab`；生产规则仍为 `author-production-r3-2026-12-15@2026-12-15.r3`，世界附录 `production-world/` 随包独立校验且不写入作者 `rules/`；既有故事、人物卡、账本、记忆、绑定、运行模式与语义关闭记录不做批量迁移或改写。派生知识/叙事索引会在资料、账本或证据变化后按新依赖快照重验或重建，无法证明的部分按 fail-closed 不作为已确认知识注入。设置页“故事世界 → 数据维护”的清理操作仍只针对 SEKAI 自有数据，确认和不误删边界见“四”。
+4. 回退：退出 DSH，按备份恢复 Profile 与 v1.1.2 的 `local-dsh-sekai-simulator-1.1.2.tgz` 安装包（上一正式版仍可从 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2) 取得）；故事账本与原始数据未被 v1.1.3 改写，无需数据迁移；旧版本识别的派生索引/知识缓存按自身规则重验或忽略。不要同时保留两个版本，也不要用旧包覆盖未备份的数据。
 
-从 1.0.3 升级到 1.1.0（继续使用 DSH 0.3.0-rc.4 的历史路径；0.4.0-rc.1 请使用 v1.1.1 或 v1.1.2）：
+从 1.0.3 升级到 1.1.0（继续使用 DSH 0.3.0-rc.4 的历史路径；0.4.0-rc.1 请使用 v1.1.3）：
 
 1. 退出 DSH，备份 `$DSH_HOME`（至少含 `$DSH_HOME/roleplay-lab` 整个数据目录）。
 2. 通过插件管理器安装 `local-dsh-sekai-simulator-1.1.0.tgz`（或按你的流程先移除旧插件再安装）；确认界面显示版本 1.1.0 并刷新客户端。
@@ -122,6 +122,7 @@ dsh plugin --profile <isolated-test-profile> add ".\local-dsh-sekai-simulator-1.
 
 ## 六、验证边界
 
+- **v1.1.3 正式验证**：冻结源码 `617952a` 的全量门禁实际收集 **1413 项 / 24 套件，1411 通过 / 0 失败 / 2 显式跳过**（143 个测试文件；两项固定跳过仍为 M8-H 历史 wire 证据缺失与 `R2-FX2` 本地作者规则夹具，未新增 skip、未放宽断言）。隔离 DSH 0.4.0-rc.1 / Windows 的 release6 最终候选完成：DeepSeek V4.1 Flash 1214 / OpenCode Go 默认配置下开篇 + 1 作者回合，idle 自动语义 `sp-1-2-76d0fb7e` 为 `ran/stop`、5/5 accepted；Hy4 flash 显式 provider/model 手动整理 5/5 accepted；归档/恢复/冷重启、Fork 自动认领、真实浏览器 148/148 与 v1.1.2 往返兼容通过。release4 的 4 回合自动语义 4/4 `max-tokens`、accepted 0 为另一候选失败样本，不计入本版通过；release5/6 未重跑完整 4 回合矩阵与 Pure，未验证其他宿主版本、其他供应商默认配置或 macOS/Linux，真实模型质量与所有场景稳定性不作保证。合成 480 回合基准：冷装配 3389.2→214.9 ms（15.77×）、追加 2134.8→233.3 ms（9.15×）、撤回 1962.6→151.4 ms（12.96×）、暖装配 47.8→59.4 ms（1.24×，为依赖可证明新鲜的成本）；均为单机墙钟，无置信区间，不代表所有故事长度或真实模型耗时。真实环境验收在隔离宿主完成，未在正式运行环境安装或改动生产 Profile。
 - **v1.1.2 正式验证**：在 DSH 0.4.0-rc.1 对应依赖（Node 24.22.3、`@deepseek-ai/cordis` 4.3.0、`@deepseek-ai/dsh-*` 0.4.0-rc.1）下全量自动化实际收集 **1224 项 / 24 套件，1222 通过 / 0 失败 / 2 显式跳过**；两项固定跳过仍为 M8-H 历史 wire 证据缺失与 `R2-FX2`（本地作者规则夹具不在公开仓库），未新增 skip、未放宽断言。验证覆盖：语义低推理与“不支持且未耗 token 才回退一次”、背景语义读取最新模型与角色过滤、外层引号且缺省下标的门禁修复、合法下标包引号与 `modelSpan` 落盘保留、同句/受族长句/段首反应/动作冒号/跨段引介（含未具名主体与换主语边界）/多引语/声音线索/听者非说话人/受话或观察对象为无名者或多人/相邻逗号后置归属/受话例外加第三具名主语/双说话人冲突/直接接收与转述拒绝等归属回归；上下文帧正文一致复用、陈旧/篡改/跨会话/分支/撤回/恢复准入、R-1 与未决恢复、损坏 pass 覆盖与手动水位、CUA 段仅从 SEKAI Agent 移除与请求准入、宿主 `llm/stream` 协议；设置/数据维护界面与一次性合成故事两段确认、加载反馈、清理结果、当前原生会话与其他故事保留验证，未使用作者真实故事。发行前 F1/P1 真实预审批次采集早于部分门禁与归属边界修正，相关质量与语义限制见 CHANGELOG 与 README；后续修复由合成回归、全量自动化与真实 boot 验证覆盖，详细历史证据不随包分发。
   - 真实模型对照：隔离 `DSH_HOME`、相同 Profile/bundles/R3 故事/输入下，v1.1.1 与 v1.1.2 各 6 个 Formal 主回合。首步 system 字符 48,407 → 30,107；prompt tokens 339,038 → 291,850（-13.9%；非缓存输入 40,542 → 38,538，-4.9%；缓存读取 298,496 → 253,312，-15.1%）；输出 17,883 → 15,634；总 tokens 356,921 → 307,484（-13.9%）；主模型请求数均 8；持久化帧 7 → 6。A/B 两对盲评 25 分制：v1.1.2 均值 18.5 / 基线 19.75，一组 v1.1.2 胜、一组基线胜；v1.1.2 两篇更短，其中一篇出现系统格式回执。样本有限，只报告消耗改善与观察到的质量风险，不宣称稳定质量优势或等同。上述 A/B 为门禁修复前测量；其 manual 语义安排在 6 回合之后，不改变已测主回合用量。历史低推理真实批次 5/5 完整 `stop`；独立复核指出历史工具效率子样本中 5 个计数里 3 个不足 5 且 `offscreen` 日志为 0，工具准确性收益证据不足。门禁修复后，另在全新隔离 `DSH_HOME` 与新故事完成 6 回合真实推演，再执行一次真实 `semanticPass`：`status=ran`、`finish=stop`、usage 1,635 输入 / 1,366 输出 / 256 缓存读取 / 3,257 总 tokens，耗时 3,843 ms，8/8 候选接受、0 拒绝。该复验仅为单故事单次 manual pass，不保证长期自动调度或更大样本的语义质量。性能采集与并发功能测试分开，未做高并发吞吐压测。未验证 macOS/Linux、其他宿主版本或其他供应商/模型，也不保证其他 Profile 下 CUA 工具 schema 能安全隐藏。
 - **v1.1.1 兼容维护验证（历史）**：在 DSH 0.4.0-rc.1 对应依赖（Node 24.22.3、`@deepseek-ai/cordis` 4.3.0、`@deepseek-ai/dsh-*` 0.4.0-rc.1）下全量自动化实际为 **1192 项 / 24 套件、1190 通过 / 0 失败 / 2 显式跳过**（与 v1.1.0 基线一致，未新增 skip、未放宽断言）。隔离 `DSH_HOME` 的 DSH 0.4.0-rc.1 真实 web 宿主完成安装、插件/预设加载、规则部署、原生模型目录读取、五区设定保存、建故事与 **2 轮**真实主模型回合（DeepSeek V4.1 Flash 1214 High），并打开故事面板与故事记忆记录。另在隔离宿主中与 Prompt Inject 1.1.10 同时启用并完成 1 轮 Formal 真实主模型回合：Prompt Inject 的 `user:prompt-inject`（order 50）进入 system prompt，模型回复回显验证标记，SEKAI 规则完整性核验通过并提交账本 1 回合（隔离环境，未修改生产 Profile 或既有故事）。v1.1.1 未重跑 v1.1.0 的 21 轮真实模型样本与对照实验；2 轮真实推演与 1 轮共存推演仅证明 0.4.0-rc.1 兼容链路与原故事机制可用；未验证 macOS/Linux、其他宿主版本或其他供应商/模型。

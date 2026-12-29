@@ -1,7 +1,7 @@
 # SEKAI Simulator v1.1.0 — 维护者接续
 
-**当前状态：** **v1.1.2 — Simulation Optimization（正式发行；GitHub Release v1.1.2，tag `v1.1.2`）**，以已公开发行的 **v1.1.0 — World Simulation**（公开仓库 `379385796-sys/dsh-sekai-simulator`；正式发行身份以 tag `v1.1.0` 与对应 GitHub Release 为准）为基线。**v1.1.3 为 Phase 04 发行候选，尚未发行（无 tag、无 GitHub Release、无 `release/` v1.1.3 资产）**；候选工作树基于 v1.1.2 正式源码，不改变已冻结的 v1.1.0、v1.1.1、v1.1.2 的 Tag、Release 与资产。
-**验证宿主：** DeepSeek Harness Desktop 0.4.0-rc.1 / Windows（`engines.dsh` 精确 `0.4.0-rc.1`）。v1.1.2 与 v1.1.3 候选只声明与验证该宿主版本；v1.1.0 的历史真实验证记录仍限于 0.3.0-rc.4。均只用过作者账户的 DeepSeek V4.1 Flash 1214；不得假设其他宿主预发布、未来正式版、其他供应商或 macOS/Linux 兼容，也不得把 v1.1.1 的 2 轮真实推演表述为重跑了 v1.1.0 的 21 轮样本。
+**当前状态：** **v1.1.3 — Memory Optimization & Technical Refinement（正式发行；GitHub Release v1.1.3，tag `v1.1.3`）**，基于已公开发行的 **v1.1.2 — Simulation Optimization**（`488bded0c3159d3c40dd768214e7eb9c52976ee8`；发行后 main `e7f88c49162348e3bd68be4d19fbead6a9514c75`），冻结源码 `617952a578a96dfb364e43c4d655a023df2112e5`，最终 TGZ `local-dsh-sekai-simulator-1.1.3.tgz`（1,132,282 B，SHA-256 `161b47ee2896df51cc6b1ef95caecaac1d4457a47701f490dc799ed764eb123e`）。v1.1.0、v1.1.1、v1.1.2 的 Tag、Release 与资产保持冻结。
+**验证宿主：** DeepSeek Harness Desktop 0.4.0-rc.1 / Windows（`engines.dsh` 精确 `0.4.0-rc.1`）。v1.1.3、v1.1.2 与 v1.1.1 只声明与验证该宿主版本；v1.1.0 的历史真实验证记录仍限于 0.3.0-rc.4。均只用过作者账户的 DeepSeek V4.1 Flash 1214；不得假设其他宿主预发布、未来正式版、其他供应商或 macOS/Linux 兼容，也不得把 v1.1.1 的 2 轮真实推演表述为重跑了 v1.1.0 的 21 轮样本。
 **生产规则：** 基础规则 `author-production-r3-2026-12-15@2026-12-15.r3`；世界附录为随包分发的 `production-world/` World R2，两者分别核验、共同装配，不把世界规则写入作者 `rules/`。
 **发布边界：** v1.1.0 发布范围为干净 TGZ、SHA256SUMS 与 release-lock；不升级宿主，不在本版本恢复旧路线图或增加后续版本计划。DSH Market 更新沿用既有条目提交 PR，以外部审核结果为准，不直接改写市场数据。内部验收报告、审计原稿、真实推演、测试证据与旧候选包只留开发环境，不随安装包分发、不提交公开仓库。
 
@@ -39,15 +39,15 @@ $env:D1B_RUNTIME_REQUIRE="$PWD/node_modules/@deepseek-ai/dsh-llm/package.json"
 node --test --test-reporter=tap "source/test/*.test.mjs"
 ```
 
-- 安静环境运行；v1.1.3 候选的测试文件清单、最低测试总数与**仅有的两项允许跳过**由 `scripts/release-test-manifest.json` 固定，`scripts/release-test-gate.ps1` 运行全量测试（串行、`--test-concurrency=1`）并审计 TAP 汇总计数，拒绝未授权新增的 skip/todo 或测试文件遗漏，将实际计数与 TAP 证据写入 `.release-audit/`（仅开发环境，不随包分发、不提交公开仓库）。v1.1.3 候选冻结构建实测 1413 项 / 24 套件（1411 通过、0 失败、0 取消、2 跳过、0 todo，143 个测试文件，清单最低总数 1413，清单 SHA-256 以实际构建审计为准），实际计数与 TAP 证据见 `.release-audit/v1.1.3/v1.1.3.audit.json`（v1.1.2 正式版为 1224 项，v1.1.1 为 1192 项）。两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；历史基线与真实模型证据详见 CHANGELOG 与各阶段报告。发布/候选构建统一使用 `scripts/release-test-gate.ps1`（串行、`--test-concurrency=1`），避免并行测试在 Windows 上互相干扰产生假失败；全量测试先于打包，测试门禁失败时不进入打包。
+- 安静环境运行；v1.1.3 的测试文件清单、最低测试总数与**仅有的两项允许跳过**由 `scripts/release-test-manifest.json` 固定，`scripts/release-test-gate.ps1` 运行全量测试（串行、`--test-concurrency=1`）并审计 TAP 汇总计数，拒绝未授权新增的 skip/todo 或测试文件遗漏，将实际计数与 TAP 证据写入 `.release-audit/`（仅开发环境，不随包分发、不提交公开仓库）。冻结构建实测 1413 项 / 24 套件（1411 通过、0 失败、0 取消、2 跳过、0 todo，143 个测试文件，清单最低总数 1413），实际计数与 TAP 证据见 `.release-audit/v1.1.3/v1.1.3.audit.json`（v1.1.2 正式版为 1224 项，v1.1.1 为 1192 项）。两项固定跳过仍为 `scene-presentation.test.mjs` M8-H 历史 wire 锚点（9/9 原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）。未放宽断言、未伪造夹具；历史基线与真实模型证据详见 CHANGELOG 与各阶段报告。发布/候选构建统一使用 `scripts/release-test-gate.ps1`（串行、`--test-concurrency=1`），避免并行测试在 Windows 上互相干扰产生假失败；全量测试先于打包，测试门禁失败时不进入打包。
 - 历史缺件：`probes/lib/bound.mjs`、`corpus/cases.json`、`corpus/natural-cases.json`、`truth-conflict-extension.json`、`fixture/m8c-story-beats.json` 及相关 wire 不可恢复；替代夹具为合成等价物，不计为通过。
 - 构建正式包或隔离候选：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1`（先运行 `scripts/release-test-gate.ps1` 全量门禁：按 `scripts/release-test-manifest.json` 核对测试文件清单、最低总数与仅有的两项允许跳过，审计 TAP 计数并写入 `.release-audit/v1.1.3/`；全量测试通过后才执行 pnpm pack，再 `check-package --tarball --audit-out …`、生成 `SOURCE_CORRESPONDENCE-1.1.3.json`、实算 release-lock/SHA256SUMS 并运行 `verify-release`）。脚本不递归清理已有目录；可用 `-OutDir` 指向独立候选目录，避免覆盖 `release/` 中的正式资产；目标目录已存在同名 v1.1.3 资产（TGZ、release-lock 或对应关系文件）时脚本直接拒绝覆盖。
 - 任何候选构建后必须重新实算字节与 SHA-256，不能沿用旧值；最终提交前检查 `git diff --check`、工作树与包内文件一致性。
 
 ## 4. 发布与文档边界
 
-- 包内文档只含 `README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；产品介绍 HTML 与维护指南留在公开仓库文档区，AGENTS 仅维护者可见，不随包分发。Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。公开文档只陈述已正式发行的 v1.1.2 能力与已验证结果；v1.1.3 仅标记为发行候选（尚未发行），不构成发行承诺，其变更、验证与已知边界在 CHANGELOG v1.1.3 节由 lead 按已确认事实定稿（未确认项保持 `LEAD-TODO`，不得虚构性能、测试或真实验收结果）。
-- 发布资产：v1.1.2 正式发行包见 GitHub Release v1.1.2 附件与仓库 `release/local-dsh-sekai-simulator-1.1.2.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.1.2.json`；历史 v1.1.0、v1.1.1 及更早资产保持冻结。`release/SHA256SUMS.txt` 为当前版本单行文件（构建脚本行为），历史冻结版本的校验以各自 GitHub Release 附件为准。包内不写自身哈希。正式发行元数据或文案改变后必须重建并重新校验，不得沿用旧 TGZ 哈希；历史 Tag/Release/资产保持冻结，不覆盖。
-- v1.1.3 候选尚未生成正式资产：在 lead 完成代码冻结、门禁与真实验证并执行发行构建前，`release/` 继续只保存 v1.1.2 及更早冻结资产，不得提前写入 v1.1.3 TGZ、`SHA256SUMS.txt` 或 release-lock。v1.1.3 发行资产为 TGZ、`SHA256SUMS.txt`（单行）、`release-lock-1.1.3.json` 与 `SOURCE_CORRESPONDENCE-1.1.3.json`（tgz 普通文件 ↔ 工作树/基线字节对应；锁内记录 `build`、`name`、`host`，由 `verify-release.mjs` 实算校验）；对应关系文件与审计证据不放入安装包。
+- 包内文档只含 `README.md`、`CHANGELOG.md`、`docs/INSTALL.zh-CN.md`；产品介绍 HTML 与维护指南留在公开仓库文档区，AGENTS 仅维护者可见，不随包分发。Release 摘要写在 GitHub Release 并链接 `CHANGELOG.md`。公开文档陈述已正式发行的 v1.1.3 能力与已验证结果，并如实披露覆盖限制；性能数据区分合成基准与真实模型表现，不得把 release4 的失败样本计入 v1.1.3 通过，也不宣称所有模型或场景绝对稳定。
+- 发布资产：v1.1.3 正式发行包见 GitHub Release v1.1.3 附件与仓库 `release/local-dsh-sekai-simulator-1.1.3.tgz`、`release/SHA256SUMS.txt`、`release/release-lock-1.1.3.json`、`release/SOURCE_CORRESPONDENCE-1.1.3.json`；v1.1.2 及更早资产保持冻结。`release/SHA256SUMS.txt` 为当前版本单行文件（构建脚本行为），历史冻结版本的校验以各自 GitHub Release 附件为准。包内不写自身哈希。正式发行元数据或文案改变后必须重建并重新校验，不得沿用旧 TGZ 哈希；历史 Tag/Release/资产保持冻结，不覆盖。
+- v1.1.3 正式资产已于 2026-12-30 归档到 `release/`；其 TGZ、`SHA256SUMS.txt`、`release-lock-1.1.3.json` 与 `SOURCE_CORRESPONDENCE-1.1.3.json` 以 GitHub Release v1.1.3 附件为准；对应关系文件与审计证据不放入安装包。
 - 公开仓库安全：只提交运行源码、公开测试、公开文档、截图、发布脚本与正式包；不提交内部报告/审计原稿/证据/真实故事记录/凭据/沙箱数据/旧候选包；不 force push、不改写历史；历史隐私风险单独报告。
 - 本地未跟踪的内部工作目录、测试依赖、研究档案与实验日志不擅自删除，也不要 `git add -A`；正式发布只提交白名单公开内容。
