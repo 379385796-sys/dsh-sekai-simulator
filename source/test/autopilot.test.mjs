@@ -22,14 +22,16 @@ import { installAutopilot } from '../index.js'
 const CAST = CARDS.map(card => ({ id: card.id, name: card.name }))
 const STORY = 's1'
 const SESSION = 'session'
+const NOW = 1_700_000_000_000
 
-/** 等待异步调度收敛，避免并行测试负载下固定 sleep 造成的假失败。 */
-async function waitFor(predicate, { timeout = 3000, interval = 10 } = {}) {
-  const deadline = Date.now() + timeout
-  while (Date.now() < deadline) {
+/** 在假时钟下逐步推进定时器并等待异步任务收敛，直到条件成立；不依赖真实墙钟。 */
+async function advanceUntil(t, autopilot, predicate, { step = 1, maxTicks = 2000 } = {}) {
+  for (let i = 0; i < maxTicks; i += 1) {
+    await autopilot.drain()
     if (await predicate()) return true
-    await new Promise(done => setTimeout(done, interval))
+    t.mock.timers.tick(step)
   }
+  await autopilot.drain()
   return Boolean(await predicate())
 }
 
@@ -165,14 +167,18 @@ test('调度：运行中重复触发返回 busy，不产生并发批次', async 
   const autopilot = makeAutopilot(host)
   story.addTurn(0); story.addTurn(1)
   assert.equal(autopilot.noteTurn(STORY, story.addTurn(2)).status, 'queued')
-  await new Promise(done => setTimeout(done, 10))
+  // 模型调用挂起在 gate 上：noteTurn 同步返回时 runPass 已启动但尚未完成。
+  assert.equal(calls.length, 1, '后台任务已启动但尚未完成')
+  assert.equal(autopilot.snapshot(STORY).inflight, true)
+  assert.equal(readQueue(story.dir).jobs.at(-1).status, 'running')
   assert.equal(autopilot.noteTurn(STORY, story.addTurn(3)).status, 'busy')
   assert.equal(calls.length, 1)
   release()
   await autopilot.drain()
 })
 
-test('MB-01: 失败不推进水位，同一待整理边界的预算耗尽后放弃，新轮次可重新尝试', async () => {
+test('MB-01: 失败不推进水位，同一待整理边界的预算耗尽后放弃，新轮次可重新尝试', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, every: 3 })
   const originalRunPass = host.runPass
@@ -196,7 +202,7 @@ test('MB-01: 失败不推进水位，同一待整理边界的预算耗尽后放�
   assert.equal(pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length, 3)
   // 冷却期内不再产生调用
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'cooldown')
-  await new Promise(done => setTimeout(done, 60))
+  t.mock.timers.tick(60)
   // 新轮次在冷却结束后到达：开启新一轮有界预算并复用同一窗口记录。
   const retry = autopilot.noteTurn(STORY, story.addTurn(3))
   assert.equal(retry.status, 'queued')
@@ -211,14 +217,14 @@ test('MB-01: 失败不推进水位，同一待整理边界的预算耗尽后放�
   assert.equal(attempts, 2)
   assert.equal(afterSecond.watermarkSeq, 0)
   // 同一 pending 边界内再失败一次即耗尽预算，不再自动（或手动）重跑。
-  await new Promise(done => setTimeout(done, 60))
+  t.mock.timers.tick(60)
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'queued')
   await autopilot.drain()
   assert.equal(attempts, 3)
   const afterThird = readQueue(story.dir)
   assert.equal(afterThird.jobs.at(-1).status, 'abandoned')
   assert.equal(afterThird.failureStreak, 2)
-  await new Promise(done => setTimeout(done, 160))
+  t.mock.timers.tick(160)
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
   assert.equal(attempts, 3)
 
@@ -235,7 +241,8 @@ test('MB-01: 失败不推进水位，同一待整理边界的预算耗尽后放�
   assert.equal(readPasses(story.dir).at(-1).status, 'ran')
 })
 
-test('MB-01: 冷却中到达的新轮次在冷却结束后自动获得重试，不需要外部再次入队', async () => {
+test('MB-01: 冷却中到达的新轮次在冷却结束后自动获得重试，不需要外部再次入队', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host } = fakeHost({ dir: story.dir, every: 3 })
   const originalRunPass = host.runPass
@@ -255,7 +262,11 @@ test('MB-01: 冷却中到达的新轮次在冷却结束后自动获得重试，�
   // 冷却期内新轮次只能排队，不能绕过冷却。
   assert.equal(autopilot.noteTurn(STORY, story.addTurn(3)).status, 'cooldown')
   assert.equal(attempts, 1)
-  await new Promise(done => setTimeout(done, 130))
+  // 冷却精确为 60ms：差 1ms 仍不得重试，到点即由调度钟自动开启新预算。
+  t.mock.timers.tick(59)
+  await autopilot.drain()
+  assert.equal(attempts, 1, '冷却未满不得重试')
+  t.mock.timers.tick(1)
   await autopilot.drain()
   // 冷却结束后由调度钟自动开启新预算并成功，而不是停在 abandoned。
   assert.equal(attempts, 2)
@@ -266,7 +277,8 @@ test('MB-01: 冷却中到达的新轮次在冷却结束后自动获得重试，�
   assert.ok(recovered.watermarkSeq > 0)
 })
 
-test('MB-02: 非截断失败清除 max-tokens 缩窗自适应状态，且不自动悬挂缩窗重试', async () => {
+test('MB-02: 非截断失败清除 max-tokens 缩窗自适应状态，且不自动悬挂缩窗重试', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host } = fakeHost({ dir: story.dir, every: 5 })
   let attempts = 0
@@ -287,8 +299,11 @@ test('MB-02: 非截断失败清除 max-tokens 缩窗自适应状态，且不自�
   assert.ok(truncated.adaptiveBudget >= 1)
   assert.equal(truncated.adaptiveTurns, 4)
   assert.equal(truncated.failureStreak, 0)
-  // 缩窗重试在冷却后自动发生；第二次是普通失败，必须把缩窗状态全部清掉。
-  await new Promise(done => setTimeout(done, 90))
+  // 缩窗重试在冷却（5ms）到期后自动发生；第二次是普通失败，必须把缩窗状态全部清掉。
+  t.mock.timers.tick(4)
+  await autopilot.drain()
+  assert.equal(attempts, 1, '冷却未满不得提前重试')
+  t.mock.timers.tick(1)
   await autopilot.drain()
   assert.equal(attempts, 2)
   const after = readQueue(story.dir)
@@ -298,7 +313,7 @@ test('MB-02: 非截断失败清除 max-tokens 缩窗自适应状态，且不自�
   assert.equal(after.failureStreak, 1)
   assert.equal(after.jobs.at(-1).status, 'failed')
   // 普通失败不挂缩窗重试钟；等待后不应自行再调用。
-  await new Promise(done => setTimeout(done, 80))
+  t.mock.timers.tick(80)
   await autopilot.drain()
   assert.equal(attempts, 2)
 })
@@ -350,7 +365,8 @@ test('GPT-01: 自动窗口空洞中的未处理轮次不被水位吞掉，下一
   assert.equal(readQueue(story.dir).watermarkSeq, 6)
 })
 
-test('R2: max-tokens 截断后缩小语义窗口，并自动接续尚未整理的尾窗', async () => {
+test('R2: max-tokens 截断后缩小语义窗口，并自动接续尚未整理的尾窗', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, every: 5 })
   const originalRunPass = host.runPass
@@ -376,8 +392,16 @@ test('R2: max-tokens 截断后缩小语义窗口，并自动接续尚未整理�
   assert.equal(failed.adaptiveTurns, 4)
   assert.equal(failed.watermarkSeq, 0)
 
-  // 冷却到期后由缩窗重试钟自动启动，不依赖下一轮用户输入或外部再次入队。
-  await new Promise(done => setTimeout(done, 140))
+  // 冷却（30ms）到期后由缩窗重试钟自动启动，不依赖下一轮用户输入或外部再次入队。
+  t.mock.timers.tick(29)
+  await autopilot.drain()
+  assert.equal(oversized.length, 1, '冷却未满不得提前缩窗重试')
+  assert.equal(calls.length, 0)
+  t.mock.timers.tick(1)
+  await autopilot.drain()
+  assert.deepEqual(calls.map(args => args.windowEvents.length), [4], '缩窗后的首批只调用一次')
+  // 成功后对剩余尾窗挂 0ms 续跑钟；再推进 1ms 完成尾窗。
+  t.mock.timers.tick(1)
   await autopilot.drain()
   assert.deepEqual(calls.map(args => args.windowEvents.length), [4, 4])
   // 账本 seq=1 是作者事实，不是待整理的叙事轮次；八个叙事轮次从 seq=2 开始。
@@ -391,7 +415,8 @@ test('R2: max-tokens 截断后缩小语义窗口，并自动接续尚未整理�
   assert.equal(pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length, 0)
 })
 
-test('R2: 连续 max-tokens 逐级缩小窗口，不被普通失败预算提前卡死', async () => {
+test('R2: 连续 max-tokens 逐级缩小窗口，不被普通失败预算提前卡死', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, every: 5 })
   const originalRunPass = host.runPass
@@ -409,9 +434,9 @@ test('R2: 连续 max-tokens 逐级缩小窗口，不被普通失败预算提前�
   assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
   await autopilot.drain()
   // 8 轮失败 → 4 轮仍失败 → 2 轮成功后继续以 2 轮为上限接续尾窗。
-  const converged = await waitFor(() => attempted.length === 6
+  const converged = await advanceUntil(t, autopilot, () => attempted.length === 6
     && pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length === 0)
-  assert.ok(converged, '自适应缩窗与尾窗接续应在有界时间内完成')
+  assert.ok(converged, '自适应缩窗与尾窗接续应在有界假时钟内完成')
   await autopilot.drain()
   assert.deepEqual(attempted, [8, 4, 2, 2, 2, 2])
   assert.equal(calls.length, 4)
@@ -424,7 +449,8 @@ test('R2: 连续 max-tokens 逐级缩小窗口，不被普通失败预算提前�
   assert.equal(pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length, 0)
 })
 
-test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而非无限循环', async () => {
+test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而非无限循环', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, every: 5 })
   const attempted = []
@@ -439,7 +465,7 @@ test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而�
   for (let i = 0; i < 7; i += 1) assert.equal(autopilot.noteTurn(STORY, story.addTurn(i)).status, 'not-due')
   assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
   await autopilot.drain()
-  const exhausted = await waitFor(() => attempted.length === 5
+  const exhausted = await advanceUntil(t, autopilot, () => attempted.length === 5
     && readQueue(story.dir).jobs.at(-1)?.status === 'abandoned')
   assert.ok(exhausted, '截断预算耗尽后应停止重试并进入 abandoned')
   await autopilot.drain()
@@ -456,6 +482,10 @@ test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而�
   assert.equal(queue.watermarkSeq, 0)
   await autopilot.drain()
   assert.equal(attempted.length, 5)
+  // 预算耗尽后假时钟再推进很久也不得出现新的自动尝试。
+  t.mock.timers.tick(10_000)
+  await autopilot.drain()
+  assert.equal(attempted.length, 5)
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
   story.addTurn(8)
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
@@ -464,11 +494,13 @@ test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而�
 
 test('模型返回后窗口被撤回：批次记 stale，不推进水位，也不产生 H', async () => {
   const story = makeStory()
+  let finishModel
+  const modelReturned = new Promise(done => { finishModel = done })
   const { host, calls } = fakeHost({
     dir: story.dir, every: 3,
     runPass: async args => {
       // 模型已经返回（真实批次要几十秒），此时账本变了：由调度器给的复核函数判定。
-      await new Promise(done => setTimeout(done, 30))
+      await modelReturned
       const check = await args.revalidate()
       return check.ok ? { status: 'ran', pass: { batchId: 'x', counts: {} } } : { status: 'stale', reason: check.reason, revalidation: check }
     },
@@ -479,6 +511,7 @@ test('模型返回后窗口被撤回：批次记 stale，不推进水位，也�
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window' }).status, 'queued')
   // 入队之后、执行之前撤回窗口里的第一轮
   story.retract(story.events[1])
+  finishModel()
   await autopilot.drain()
   const queue = readQueue(story.dir)
   assert.equal(queue.jobs.at(-1).status, 'stale')
@@ -488,7 +521,8 @@ test('模型返回后窗口被撤回：批次记 stale，不推进水位，也�
   assert.ok(last)
 })
 
-test('撤回后窗口不再包含被撤回的轮次，同一窗口不会反复 stale', async () => {
+test('撤回后窗口不再包含被撤回的轮次，同一窗口不会反复 stale', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   let pulled = false
   const { host, calls } = fakeHost({
@@ -496,7 +530,8 @@ test('撤回后窗口不再包含被撤回的轮次，同一窗口不会反复 s
     runPass: async args => {
       // 批次已经发出，作者此时撤回窗口里的第一轮。
       if (!pulled) { pulled = true; story.retract(story.events[1]) }
-      await new Promise(done => setTimeout(done, 20))
+      // 让出微任务边界，模拟模型异步返回；撤回已同步发生。
+      await Promise.resolve()
       const check = await args.revalidate()
       if (!check.ok) {
         // 真实 runner 也会为 stale 落一条批次记录（保留 prompt 与用量），这里同样写。
@@ -529,7 +564,10 @@ test('撤回后窗口不再包含被撤回的轮次，同一窗口不会反复 s
   // 关键：被撤回的轮次不再算待处理，窗口自然缩小，而不是永远到期。
   const after = readLedger(story.dir)
   assert.equal(pendingTurns(after.events, readPasses(story.dir)).length, 4)
-  await new Promise(done => setTimeout(done, 80))
+  // 冷却 40ms：未满仍拒绝，到点后新窗口可入队。
+  t.mock.timers.tick(39)
+  assert.equal(autopilot.enqueue(STORY, { kind: 'idle-settle', windowOnly: true }).status, 'cooldown')
+  t.mock.timers.tick(1)
   const second = autopilot.enqueue(STORY, { kind: 'idle-settle', windowOnly: true })
   assert.equal(second.status, 'queued')
   assert.notEqual(second.jobId, first.jobId)
@@ -571,30 +609,34 @@ test('重启恢复：批次已落盘算完成，未落盘算中断且不立即�
   assert.equal(after.stats.interrupted, 1)
 })
 
-test('空闲结算：不满窗口也能处理尾窗，但只在静置后', async () => {
+test('空闲结算：不满窗口也能处理尾窗，但只在静置后', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, every: 5, idleGraceMs: 30 })
   const autopilot = makeAutopilot(host, { every: 5, idleGraceMs: 30 })
   autopilot.noteTurn(STORY, story.addTurn(0))
   autopilot.noteTurn(STORY, story.addTurn(1))
   assert.equal(autopilot.noteIdle(SESSION).status, 'armed')
-  await new Promise(done => setTimeout(done, 10))
+  // 静置期精确为 30ms：差 1ms 不得调用，到点才结算尾窗。
+  t.mock.timers.tick(29)
+  await autopilot.drain()
   assert.equal(calls.length, 0, '静置期未到不应调用模型')
-  await new Promise(done => setTimeout(done, 80))
+  t.mock.timers.tick(1)
   await autopilot.drain()
   assert.equal(calls.length, 1)
   assert.equal(calls[0].triggerKind, 'idle-settle')
   assert.equal(calls[0].windowEvents.length, 2)
 })
 
-test('空闲结算：新一轮到达会撤掉计时器，不会把进行中的故事提前结算', async () => {
+test('空闲结算：新一轮到达会撤掉计时器，不会把进行中的故事提前结算', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, every: 5, idleGraceMs: 40 })
   const autopilot = makeAutopilot(host, { every: 5, idleGraceMs: 40 })
   autopilot.noteTurn(STORY, story.addTurn(0))
   autopilot.noteIdle(SESSION)
   autopilot.noteBusy(SESSION)
-  await new Promise(done => setTimeout(done, 90))
+  t.mock.timers.tick(90)
   await autopilot.drain()
   assert.equal(calls.length, 0)
 })

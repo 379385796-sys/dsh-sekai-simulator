@@ -591,6 +591,13 @@ export function decideProposal(storyDir, proposalId, { decision, note = '', edit
   const proposal = proposals.find(item => item.id === proposalId)
   if (!proposal) throw new Error(`候选不存在：${proposalId}`)
   if (proposal.status !== 'pending') throw new Error(`候选已处理：${proposal.status}`)
+  // Phase03：Fork 时无法证明位于切点之前的继承候选必须保持未决，不能直接
+  // 采纳成子故事的 author 事件。保留原行供审计与作者重新生成，但拒绝转正。
+  if (proposal.forkInheritance?.timing === 'unprovable') {
+    const error = new Error('该候选继承自 Fork 切点不可证明的时段，不能直接采纳；请在子故事中重新生成候选。')
+    error.code = 'E_FORK_INHERITANCE_UNPROVABLE'
+    throw error
+  }
   const changes = Array.isArray(editedChanges) && editedChanges.length > 0 ? editedChanges : proposal.changes
   if (decision === 'accept') changes.forEach(validateChange)
   const row = {
@@ -895,7 +902,10 @@ function hearingReleasesAuthorRestriction(heard) {
 }
 
 function hearingIdentity(heard) {
-  return `${heard?.speakerId ?? heard?.speakerName ?? ''}|${normalizeProposition(heard?.proposition)}`
+  // 归属冲突只关心“同一引文是谁说的”。同一说话人的 full 与 partial 候选
+  // 是不同的接收程度，不是互相矛盾的说话者身份；不能把命题文本并入身份键，
+  // 否则同一句台词的 full/partial 候选会被误判为归属冲突而一起丢弃。
+  return `${heard?.speakerId ?? heard?.speakerName ?? ''}`
 }
 
 function resolveHeardAttribution(allHeard, diagnostics) {

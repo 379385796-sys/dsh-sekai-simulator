@@ -1,5 +1,9 @@
 # DSH Sekai Simulator release build script (Windows PowerShell 5.1 / pwsh 7 compatible; pure ASCII)
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
+# Before packaging, the script runs the dependency alignment check and the full
+# source/test/*.test.mjs suite with the required test environment; any failure aborts
+# the build. There is intentionally no skip switch, and no existing directory is
+# deleted recursively.
 # Output: release\local-dsh-sekai-simulator-<version>.tgz, release\SHA256SUMS.txt, release\release-lock-<version>.json
 param(
   [string]$OutDir = "release",
@@ -49,13 +53,21 @@ $version = $pkg.version
 "using pnpm : $pnpm"
 "building   : $($pkg.name)@$version"
 
+# ---- Release test gate (T-03): unconditional, before any staging or packaging ----
+# scripts/release-test-gate.ps1 runs the dependency alignment preflight and then the
+# full source/test/*.test.mjs suite (sorted, serial, --test-concurrency=1) with
+# SEKAI_RULE_INTEGRITY_TEST=1 and D1B_RUNTIME_REQUIRE pointing at the repo's
+# node_modules/@deepseek-ai/dsh-llm/package.json. Any failure throws here, before
+# release\ or .pack-* is created. There is intentionally no skip switch.
+$prevEap = $ErrorActionPreference
+& (Join-Path $PSScriptRoot "release-test-gate.ps1") -RepoRoot $repo -NodeExe $node
+
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
 $stage = Join-Path $OutDir ('.pack-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
+New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
 
 # Windows PowerShell 5.1 treats native stderr warnings as terminating errors;
 # relax temporarily and judge only by exit code.
-$prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 & $node $pnpm pack --pack-destination $stage
 $packCode = $LASTEXITCODE
@@ -95,8 +107,11 @@ if (-not $hostVersion) {
 if (-not $hostVersion) { $hostVersion = "0.4.0-rc.1" }
 
 $finalTgz = Join-Path $OutDir $tgz.Name
-Copy-Item $tgz.FullName $finalTgz -Force
-if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+Copy-Item -LiteralPath $tgz.FullName -Destination $finalTgz -Force
+# Non-destructive cleanup: remove only the tarball produced by this run and its
+# now-empty unique staging directory. Never delete recursively or touch existing dirs.
+if (Test-Path -LiteralPath $tgz.FullName) { Remove-Item -LiteralPath $tgz.FullName -Force -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue }
 $ruleManifestObj = Get-Content $ruleManifest -Raw -Encoding UTF8 | ConvertFrom-Json
 $worldManifest = Join-Path $repo "production-world\manifest.json"
 $worldManifestObj = Get-Content $worldManifest -Raw -Encoding UTF8 | ConvertFrom-Json

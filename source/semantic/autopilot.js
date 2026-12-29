@@ -142,6 +142,16 @@ export function writeQueue(storyDir, queue) {
   return next
 }
 
+// P3-03：Phase 02 之前的旧队列可能只持久化了 failureStreak，没有
+// failureFrontierSeq。缺少边界时不能把它当成“尚未失败过”或“永久锁定”，
+// 否则升级后该故事会在每个新轮次都返回 abandoned。存在 pending 时按旧格式
+// 解锁一次新预算；新格式仍严格要求新轮次越过失败边界。
+function failureBudgetUnlockedByNewTurn(queue, latestPendingSeq) {
+  const frontier = Number(queue?.failureFrontierSeq) || 0
+  if (frontier > 0) return latestPendingSeq > frontier
+  return (queue?.failureFrontierSeq == null) && Number(queue?.failureStreak) > 0 && latestPendingSeq > 0
+}
+
 /** 手动整理成功后同步既有队列水位；队列不存在时保持“不凭空创建”。 */
 export function syncQueueWatermark(storyDir) {
   const queue = readQueue(storyDir)
@@ -443,9 +453,8 @@ export class SemanticAutopilot {
     const result = this.settlePlan(storyId, now)
     // 新轮次在冷却中到达时，冷却结束应能自动尝试新预算，而不是永远等下一次外部触发。
     if (result?.status === 'cooldown') {
-      const frontier = Number(queue.failureFrontierSeq) || 0
       const latest = Number(pending.at(-1)?.seq) || 0
-      if (frontier > 0 && latest > frontier) this.armCooldownRetry(storyId, Math.max(0, Number(result.until) - nowMs()))
+      if (failureBudgetUnlockedByNewTurn(queue, latest)) this.armCooldownRetry(storyId, Math.max(0, Number(result.until) - nowMs()))
     }
     return result
   }
@@ -662,8 +671,7 @@ export class SemanticAutopilot {
     if (adaptiveLocked) return { status: 'abandoned', reason: 'adaptive-budget', failureStreak: queue.failureStreak ?? 0, pending: pending.length }
     // 普通失败预算只锁住同一批待整理轮次：出现更新轮次就开启一轮新的有界重试。
     // 连续失败仍然受 maxAttempts 约束（同一 pending 边界内不会无限重试）。
-    const failureFrontier = Number(queue.failureFrontierSeq) || 0
-    const unlockedByNewTurn = failureFrontier > 0 && latestPendingSeq > failureFrontier
+    const unlockedByNewTurn = failureBudgetUnlockedByNewTurn(queue, latestPendingSeq)
     const effectiveStreak = unlockedByNewTurn ? 0 : (queue.failureStreak ?? 0)
     if (effectiveStreak >= this.config.maxAttempts) {
       return { status: 'abandoned', reason: 'failure-budget', failureStreak: queue.failureStreak, pending: pending.length }

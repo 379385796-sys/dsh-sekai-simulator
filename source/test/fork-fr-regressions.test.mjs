@@ -7,6 +7,7 @@ import { filterProposals, receiptCutoff } from '../fork-restore.js'
 import { NativeForkRegistry, FORK_REFUSAL, NativeForkRefusal } from '../native-fork.js'
 import { collectForkLineage, inspectLedgerBoundary } from '../history-prefix.js'
 import { RoleplayLabService } from '../index.js'
+import { decideProposal, listProposals } from '../store.js'
 
 // FR-02：嵌套 Fork 前缀同时含祖先会话（P）与直接父会话（C）的行。
 const prefix = [
@@ -151,4 +152,20 @@ test('FR-04 archiveStory blocks an active M3-A native-fork child even without br
   const archived = await RoleplayLabService.prototype.archiveStory.call(makeService([{ id: 'p' }], effects), 'p', 'Parent')
   assert.deepEqual(archived, { archived: true, storyId: 'p', cancelledJobs: [] })
   assert.deepEqual(effects, ['cancel', 'archive'])
+})
+
+test('Phase03 unprovable inherited proposal stays pending and cannot be adopted', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sekai-fork-unprovable-'))
+  const row = {
+    schema: 'sekai-store/1', kind: 'proposal', id: 'p-0001', storyId: 'story-fork',
+    seq: 1, summary: '继承自切点不可证明时段', changes: [], evidence: {},
+    forkInheritance: { timing: 'unprovable', reason: 'missing-session-message-sequence', parentSessionId: 'C-sess' },
+    recordedAt: 1,
+  }
+  writeFileSync(join(dir, 'proposals.jsonl'), JSON.stringify(row) + '\n', 'utf8')
+  assert.throws(
+    () => decideProposal(dir, 'p-0001', { decision: 'accept' }),
+    error => error?.code === 'E_FORK_INHERITANCE_UNPROVABLE',
+  )
+  assert.equal(listProposals(dir).proposals[0].status, 'pending')
 })

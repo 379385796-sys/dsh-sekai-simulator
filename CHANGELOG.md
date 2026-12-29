@@ -64,7 +64,7 @@
 **验证。**
 
 - 自动化（0.4.0-rc.1 依赖，Node 24.22.3，`--test-reporter=tap`）：**1192 项 / 24 套件，1190 通过 / 0 失败 / 2 显式跳过**（M8-H 历史 wire 证据缺失、`R2-FX2` 缺作者本地规则夹具），与 v1.1.0 基线一致。
-- 真实宿主（隔离 `DSH_HOME`，DSH Desktop 0.4.0-rc.1 `dsh web`，真实 DeepSeek V4.1 Flash 1214 High）：安装 v1.1.1 包、插件加载、选择 `DSH Sekai Simulator` 预设、五区故事设定保存、生产规则部署成功、原生模型目录正确列出模型、Formal 新故事创建并绑定（故事 `story-20261228014650-194c37`，会话 `session-e1190e4b-dcad-490c-9b26-92a9b2dbc5c8`）、**2 轮真实主回合**；第 2 轮实际触发 `roleplay-lab/context` 注入、`roleplay-lab/context-retired` 与 `roleplay-lab:scene-seed` 更新。故事面板正常打开，故事记忆记录显示两条来自推演正文的自动记忆与来源详情。
+- 真实宿主（隔离 `DSH_HOME`，DSH Desktop 0.4.0-rc.1 `dsh web`，真实 DeepSeek V4.1 Flash 1214 High）：安装 v1.1.1 包、插件加载、选择 `DSH Sekai Simulator` 预设、五区故事设定保存、生产规则部署成功、原生模型目录正确列出模型、Formal 新故事创建并绑定（故事 `story-20261228014650-194c37`，会话 `session-<redacted>`）、**2 轮真实主回合**；第 2 轮实际触发 `roleplay-lab/context` 注入、`roleplay-lab/context-retired` 与 `roleplay-lab:scene-seed` 更新。故事面板正常打开，故事记忆记录显示两条来自推演正文的自动记忆与来源详情。
 - 实际运行性能基线（仅作后续优化参照，非独立性能研究）：2 轮模型回合分别约 35 s / 24 s；界面显示 2 轮 2 步约 161 tok/s；首轮用量 29.9K tok（缓存命中 68%），两轮后 64.1K tok（缓存命中 73%）；故事账本 2 个已提交回合，自动语义整理队列产生对应记录。单样本、单模型、单机，不构成普遍性能承诺。
 - **共存验证（Prompt Inject 1.1.10 × SEKAI 1.1.1）**：在隔离 `DSH_HOME` 的 DSH Desktop 0.4.0-rc.1 web 宿主同时启用两插件，完成 1 轮 Formal 真实主模型回合（DeepSeek V4.1 Flash 1214 High）。Prompt Inject 的 `user:prompt-inject`（order 50）正常进入 system prompt，模型回复原样回显测试标记；SEKAI 出站规则完整性核验通过，账本成功提交 1 回合（`reason.kind=completed`）。未修改生产 Profile 或用户既有故事；该单轮结果只证明此隔离环境下的共存链路。
 - **未覆盖**：未重跑 v1.1.0 的 21 轮真实模型样本与对照实验；未验证 macOS / Linux、其他 DSH 版本或非作者账户的其他供应商/模型。v1.1.1 的 2 轮真实推演与 1 轮共存推演只证明 0.4.0-rc.1 兼容链路与原故事机制可用。
@@ -556,7 +556,7 @@
 
 ### 真实宿主 + 真实模型验收（隔离环境、合成数据）
 
-- 环境：全新隔离的 Sandbox Profile（独立 `home`、DSH Desktop 0.2.2-rc.5 / Windows、宿主已配置的真实 Provider 模型），安装含本次修正的中间包；**不设置 `SEKAI_SEMANTIC_ENABLED`、不调用手动 confirm、不手动触发 pass**；新开故事 `story-20261219075312-85affd`、会话 `session-cf812e5d-cf03-4507-ba75-9f341a0a0695`。
+- 环境：全新隔离的 Sandbox Profile（独立 `home`、DSH Desktop 0.2.2-rc.5 / Windows、宿主已配置的真实 Provider 模型），安装含本次修正的中间包；**不设置 `SEKAI_SEMANTIC_ENABLED`、不调用手动 confirm、不手动触发 pass**；新开故事 `story-20261219075312-85affd`、会话 `session-<redacted>`。
 - 默认开启（ON）证据：作者发送 2 轮（t1/t2）后，等待 131 秒，idle-settle 自动触发第一章语义整理 `sp-1-2-9827dd1d`（`trigger: idle-settle / idle-120000ms`，窗口 `fromSeq:1,toSeq:2`），模型 1 次调用，用量 1,532 输入 / 338 输出 / 1,870 tokens；`semantic-calls` 出现该批次目录，队列 `completed`，`counts {candidates:0, accepted:0, beliefs:0, rejected:0}`，`knowledge.json` 重建含 `semanticRevision` 与 `semanticEnabled:true`；两轮纯叙事没有足以通过证据闸门的候选，故未写派生知识。
 - 继续发送 t3/t4（此时仍未关闭）后第二个 idle-settle 自动触发 `sp-3-4-b3be11a0`（窗口 `fromSeq:3,toSeq:4`，1,021 输入 / 115 输出 / 1,520 tokens，含 cacheRead 384）；总计 2 次自动语义 pass、2 次模型调用，无报错、无事实/世界线写入。
 - 显式关闭（OFF）证据：在右侧“故事信息 → 自动记忆整理”点击「关闭自动记忆整理」后，`GET /stories/<id>/semantic` 返回 `config.enabled:false`（页面提示“已关闭 · 不再自动调用模型”）；在关闭后发送 t5/t6 并等待 150 秒观察窗，`semantic-passes.jsonl` 保持 2 条、`semantic-calls` 保持 2 个批次、队列无新任务、无新模型调用，`config.enabled` 保持 false；两轮推演正常完成。

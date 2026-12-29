@@ -760,7 +760,11 @@ function nonSpokenText(narration, start, end) {
   }
   const after = narration.slice(end).replace(/^[\s，,、：:。.;；!?！?“”‘’"'「」『』]+/, '')
   const postClause = after.split(/[，,。！？!?；;\n]/)[0] ?? ''
-  if (writtenClause(postClause)) return { where: 'after', evidence: postClause.trim() }
+  // P3-04：引语前的同一分句已明确是口头说出（如“对叶宁说：”）时，引语后
+  // 紧接着叙述“他在纸上写下这句话”不能反过来把已经说出口的台词判成书面文本。
+  // 仍保留真正的书面引语（引语前为“写着/纸上写着”，或后置书面谓词而没有口头引导）。
+  const speechLead = preClause.replace(/[\s“”"「」『』‘’：:，,]+$/g, '')
+  if (!SPEECH_TAIL.test(speechLead) && writtenClause(postClause)) return { where: 'after', evidence: postClause.trim() }
   return null
 }
 
@@ -772,10 +776,23 @@ function nonSpokenText(narration, start, end) {
 function addresseeBasis(sentence, quote, hearer) {
   if (!sentence || !hearer?.name) return null
   const name = escapeRegex(hearer.name)
-  if (new RegExp(`(?:告诉|叮嘱|嘱咐|提醒|通知|交代|转告|告诫|央求|求告|哀求|恳求)(?:了|着|过)?${name}`).test(sentence)) return 'told'
-  if (new RegExp(`(?:对着?|向|朝着?|冲着?|跟|同|和|与|回答|答复|回应|问|喊|叫|骂|责备|责怪|请求|请|劝|安慰|恭喜|招呼|喊住|叫住)(?:着|了|过)?${name}`).test(sentence)) return 'direct-address'
-  if (new RegExp(`(?:说|讲|念|读)给${name}听`).test(sentence)) return 'direct-address'
-  if (/(?:对|向|朝|冲|跟|同|和|与)(?:着|了)?(?:大家|众人|所有人|在场(?:的)?(?:人|众人)?|他们|她们|两人|三人|几人)/.test(sentence)) return 'direct-address'
+  // F-07 复查：同一分句中被否定的“告诉/对…说”不是受话证据。否则
+  // “许诚说：‘…’但他没有告诉叶宁”会把 told 当成权限依据，错误解除作者限制。
+  // 只检查紧邻受话谓词的否定前缀；“没有犹豫地告诉”这类副词修饰不算否定。
+  const negated = /(?:没有|没|未|不曾|并未|从未|从不|并不|决不|绝不|不要|别|不)(?:再|曾|有|会|要|敢|愿意|打算|准备)?(?:直接|明确|亲口|当面|公开)?(?:把[^，,。！？!?；;]{0,24})?$/
+  const positive = pattern => {
+    const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
+    for (const match of sentence.matchAll(global)) {
+      const before = sentence.slice(0, match.index)
+      const clauseStart = Math.max(...['，', ',', '。', '！', '!', '？', '?', '；', ';', '\n'].map(ch => before.lastIndexOf(ch))) + 1
+      if (!negated.test(before.slice(clauseStart).trim())) return true
+    }
+    return false
+  }
+  if (positive(new RegExp(`(?:告诉|叮嘱|嘱咐|提醒|通知|交代|转告|告诫|央求|求告|哀求|恳求)(?:了|着|过)?${name}`))) return 'told'
+  if (positive(new RegExp(`(?:对着?|向|朝着?|冲着?|跟|同|和|与|回答|答复|回应|问|喊|叫|骂|责备|责怪|请求|请|劝|安慰|恭喜|招呼|喊住|叫住)(?:着|了|过)?${name}`))) return 'direct-address'
+  if (positive(new RegExp(`(?:说|讲|念|读)给${name}听`))) return 'direct-address'
+  if (positive(/(?:对|向|朝|冲|跟|同|和|与)(?:着|了)?(?:大家|众人|所有人|在场(?:的)?(?:人|众人)?|他们|她们|两人|三人|几人)/)) return 'direct-address'
   if (new RegExp(`^${name}[，,：:！!]`).test(String(quote ?? '').trimStart())) return 'named-vocative'
   const reception = new RegExp(`${name}([^，,。！？!?；;\\n]{0,6}?)(?:听见|听到|听着|听了|听进|听在)`).exec(sentence)
   if (reception && !/没|未|不|无/.test(reception[1])) return 'named-reception'
@@ -903,12 +920,19 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
       // F-02：同场不等于听见。只有 H 需要证明声音到达；同场下明确的听不见/耳罩、
       // 隔墙/门外/离场等隔断或部分听到都由对话条件给出确定性判断。
       if (candidate.type === 'H') {
+        // P3-01：状态/声音条件是听闻裁决的一部分，不能只把本轮正文交给
+        // hearingAssessment 而漏掉本轮上下文中的“戴着隔音耳罩/听不见”等条件。
+        const request = item.event?.evidence?.communication?.request
+        const stateText = request?.requestMessage?.text ?? ''
+        const soundText = request?.scene?.sound ?? ''
         const hearing = hearingAssessment(body, {
           cards: [...cast.values()],
           hearerId: hearer.id,
           speakerId: speaker.id,
           start,
           end,
+          state: stateText,
+          sound: soundText,
         })
         if (hearing.hard.length) {
           reject('hearing-barrier', { hearingScope: hearing.hard[0].scope, hearingBarriers: hearing.hard })

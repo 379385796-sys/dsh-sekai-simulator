@@ -44,6 +44,12 @@ function agentIdOf(context) {
 
 const admissionByAgent = new WeakMap()
 const admissionAgents = new Set()
+// HS-01: `admissionAgents` is shared by every preset context in the process.
+// Track both directions so deactivation releases only this context's hold and
+// an agent still owned by another live context (or re-owned after reload)
+// stays registered until every owner is gone.
+const admissionAgentsByCtx = new WeakMap()
+const admissionCtxsByAgent = new WeakMap()
 const ADMISSION_PRE_STEP_MARK = Symbol('roleplayLab.admissionPreStep')
 const nativeStarts = new WeakMap()
 const nativeStartErrors = new WeakMap()
@@ -74,8 +80,51 @@ function hoistAdmissionPreStep(ctx) {
   }
 }
 
-function trackAdmissionAgent(agent) {
-  if (agent && typeof agent === 'object') admissionAgents.add(agent)
+function trackAdmissionAgent(ctx, agent) {
+  if (!agent || typeof agent !== 'object') return
+  admissionAgents.add(agent)
+  if (!ctx || typeof ctx !== 'object') return
+  let tracked = admissionAgentsByCtx.get(ctx)
+  if (!tracked) {
+    tracked = new Set()
+    admissionAgentsByCtx.set(ctx, tracked)
+  }
+  tracked.add(agent)
+  let owners = admissionCtxsByAgent.get(agent)
+  if (!owners) {
+    owners = new Set()
+    admissionCtxsByAgent.set(agent, owners)
+  }
+  owners.add(ctx)
+}
+
+/** `agent/disposed`: drop the agent from every preset's ownership record. */
+function forgetAdmissionAgent(agent) {
+  if (!agent || typeof agent !== 'object') return
+  admissionAgents.delete(agent)
+  const owners = admissionCtxsByAgent.get(agent)
+  if (!owners) return
+  for (const owner of owners) {
+    const tracked = admissionAgentsByCtx.get(owner)
+    tracked?.delete(agent)
+    if (tracked?.size === 0) admissionAgentsByCtx.delete(owner)
+  }
+  admissionCtxsByAgent.delete(agent)
+}
+
+/** Plugin deactivation/reload: release only what this preset context tracked.
+ * Agents still owned by another live context remain in `admissionAgents`. */
+function releaseAdmissionAgents(ctx) {
+  const tracked = admissionAgentsByCtx.get(ctx)
+  if (!tracked) return
+  admissionAgentsByCtx.delete(ctx)
+  for (const agent of tracked) {
+    const owners = admissionCtxsByAgent.get(agent)
+    owners?.delete(ctx)
+    if (owners && owners.size > 0) continue
+    admissionCtxsByAgent.delete(agent)
+    admissionAgents.delete(agent)
+  }
 }
 
 /** `llm/stream` / `system-prompt/assemble` are host waterfalls that also reach
@@ -176,7 +225,7 @@ function applyRoleplayAssemblyParts(assembly, parts, lifecycle) {
  * `agent`, so a listener attached to `agent.ctx` never receives that event.
  */
 export function ensureAgentAdmission(ctx, agent) {
-  trackAdmissionAgent(agent)
+  trackAdmissionAgent(ctx, agent)
   let state = admissionByAgent.get(agent)
   if (!state) {
     state = { deniedTools: new Set(), watching: false }
@@ -223,11 +272,16 @@ export function ensureAgentAdmission(ctx, agent) {
 }
 
 export function apply(ctx) {
+  // HS-01：插件停用/重载时清掉本 preset 上下文登记的 agent，避免已停止的
+  // agent 长期留在模块级集合中继续接受 tools/change 检查或占用准入路径。
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => releaseAdmissionAgents(ctx), 'sekai-admission-agents')
+  }
   // Preset-level admission guards. `agent.ctx` scoped listeners do not receive
   // every host dispatch (`internal/dispatch` has no thisArg, and plugin scopes
   // may not be visited), so watch from the preset context and act before the
   // host resolves tools at the start of each step.
-  ctx.on('agent/disposed', ({ agent }) => { if (agent) admissionAgents.delete(agent) })
+  ctx.on('agent/disposed', ({ agent }) => { forgetAdmissionAgent(agent) })
   ctx.on('internal/dispatch', (_type, name) => {
     if (name === 'agent/pre-step') hoistAdmissionPreStep(ctx)
   })
@@ -244,7 +298,7 @@ export function apply(ctx) {
   ctx.on('agent/created', ({ agent, source }) => {
     if (!agent || !isSekaiAgent(ctx, agent)) return
     try {
-      trackAdmissionAgent(agent)
+      trackAdmissionAgent(ctx, agent)
       hoistAdmissionPreStep(ctx)
       ctx.roleplayLab.noteAgentRestored(agent, source)
       installMaterialTools(agent.ctx, ctx.roleplayLab, { nativeSession: agent.session })
@@ -299,7 +353,7 @@ export function apply(ctx) {
   // claimed messages afterward. Read only the native author input at that point.
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (!agent || (!isSekaiAgent(ctx, agent) && !nativeStarts.has(agent))) return
-    trackAdmissionAgent(agent)
+    trackAdmissionAgent(ctx, agent)
     hoistAdmissionPreStep(ctx)
     try { ensureAgentAdmission(ctx, agent) }
     catch (error) { ctx.logger?.warn?.('roleplay-lab admission claimed check: %s', error) }

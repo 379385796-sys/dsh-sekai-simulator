@@ -54,8 +54,12 @@ export function currentPresetOf(record, events = record.events ?? record.live.sn
   return selected ? selected.data.agentPreset : record.session.agentPreset
 }
 
-export function rewindMarkerOf(events) {
-  return events.findLast(event => event.type === 'user/message' && sourceKind(event) === 'dsh-rewind')
+export function rewindMarkerOf(events, session) {
+  const legacy = events.findLast(event => event.type === 'user/message' && sourceKind(event) === 'dsh-rewind')
+  if (legacy) return legacy
+  // DSH 0.4.0-rc.1 Rewind creates a child session with origin:'rewind' and
+  // archives its parent instead of appending a dsh-rewind message.
+  return session?.origin === 'rewind' ? { seq: null, origin: 'rewind' } : undefined
 }
 
 // Compare durable events, including nodes that the host has retired from the wire.
@@ -115,6 +119,11 @@ export async function sessionSendRefusal(ctx, service, sessionId, observedSessio
   if (session.isSeeded && (!Number.isSafeInteger(count) || count < 0)) {
     return storyPreset || parentBound || known ? UNVERIFIED : null
   }
+  const priorStoryEvents = events.some(event => sourceKind(event)?.startsWith?.('roleplay-lab/'))
+  // A Rewind child of an ordinary host session is not a SEKAI story. Only
+  // treat origin:'rewind' as the story Rewind boundary when story ownership or
+  // story history is present; otherwise the normal setup flow still applies.
+  if (session.origin === 'rewind' && (parentBound || known || priorStoryEvents || claim)) return REWOUND
   // The native Fork copies the exact source prefix but may omit parentSession.
   // Inspect the inherited durable events as well as the preset, including retired SEKAI frames.
   const seededStory = session.isSeeded && count > 0 && (storyPreset || parentBound || claim ||
@@ -136,7 +145,6 @@ export async function sessionSendRefusal(ctx, service, sessionId, observedSessio
     (event.type === 'agent-preset/selected' && event.data?.agentPreset === service.presetId))
   // 原生新会话里选择了 SEKAI Agent 时，先引导作者完成「故事设定」并保存开局；
   // 保存会建立故事绑定，随后才能发送。切回其他 Agent 的普通会话不受影响。
-  const priorStoryEvents = events.some(event => sourceKind(event)?.startsWith?.('roleplay-lab/'))
   if (!known && !priorStoryEvents && !parentBound && !claim) return storyPreset ? SETUP_REQUIRED : null
   if (rewindMarkerOf(events)) return REWOUND
   if (!binding) return noMapping

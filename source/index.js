@@ -13,7 +13,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +52,20 @@ import { deploy as deployRulesTo } from './deploy-production-rules.mjs'
 import { MaterialLibrary } from './material-library.js'
 import { installMaterialTools as installMaterialToolsInAgent, adoptMaterialCharacter, persistMaterialAdoption, materialProjection, nativeHistoryMaterials, readDynamicCards, readReceipts, authorMaterialIntent } from './material-tools.js'
 import { forkInheritDigest, writeSnapshotManifest } from './snapshot-identity.js'
+
+// CA-01 性能：同一次前台装配会先经 cognitionViewForStory、再经 memoryDocsFor 调用
+// knowledgeView。只有本模块刚为这个 assembly 验证并写入的 payload 才可复用；普通
+// 调用方传入的 assembly.knowledge 仍逐项校验。复用前再核对账本/批次/知识文件戳，
+// 任一文件变化或缺失都回落到完整校验，不把跨轮缓存当成新鲜证明。
+const verifiedKnowledgeViews = new WeakMap()
+function fileStamp(path) {
+  try {
+    const stat = statSync(path)
+    return `${stat.size}:${stat.mtimeMs}`
+  } catch {
+    return null
+  }
+}
 
 import { AssetStore, assetHeader, loadAsset, loadImageAsset, verifyAsset } from './assets.js'
 import { MEMORY_BUDGET_CHARS, MEMORY_LIMIT, MEMORY_SELECTION_VERSION, MemoryIndex, buildMemoryIndex, buildNarrativeFactDocs, formatMemoryFrame, formatNarrativeFactFrame, NARRATIVE_FACT_SELECTION_VERSION, selectMemory, selectNarrativeFacts } from './memory.js'
@@ -1874,8 +1888,43 @@ export class RoleplayLabService extends Service {
   withBindingWrite(write) {
     // 创建前偏好/创建与绑定需要串行，而 saveJourneyDraft/startNativeJourneyTask
     // 内部还会调用自带绑定锁的 ensureStorySession；同一异步调用链允许重入。
-    if (BINDING_WRITE_SCOPE.getStore() === this) return Promise.resolve().then(write)
-    const result = this.bindingWrites.then(() => BINDING_WRITE_SCOPE.run(this, write))
+    // HS-02：仅在同一把锁仍然活跃时允许重入；调用链内派生的未等待任务在锁
+    // 释放后必须重新排队，且外层在退出前要等所有已进入的内层写入结束。
+    const held = BINDING_WRITE_SCOPE.getStore()
+    if (held?.owner === this && held.active) {
+      const pending = Promise.resolve().then(write)
+      held.pending.add(pending)
+      pending.then(() => held.pending.delete(pending), () => held.pending.delete(pending))
+      return pending
+    }
+    const result = this.bindingWrites.then(async () => {
+      const token = { owner: this, active: true, pending: new Set() }
+      let value
+      let failure
+      let failed = false
+      try {
+        try {
+          value = await BINDING_WRITE_SCOPE.run(token, () => Promise.resolve().then(write))
+        } catch (error) {
+          failed = true
+          failure = error
+        }
+        while (token.pending.size) {
+          try {
+            await Promise.all([...token.pending])
+          } catch (error) {
+            if (!failed) {
+              failed = true
+              failure = error
+            }
+          }
+        }
+      } finally {
+        token.active = false
+      }
+      if (failed) throw failure
+      return value
+    })
     this.bindingWrites = result.catch(() => {})
     return result
   }
@@ -2982,6 +3031,10 @@ export class RoleplayLabService extends Service {
         scene: scenePublic,
       },
       scene: scenePublic,
+      // W-01：situation/question 仅是本次考量的一次性背景，不进入证据、知识或行动授权；
+      // 净化、截断与隔离边界由 buildConsiderationPacket 统一处理。
+      situation: input.situation,
+      question: input.question,
       availableEvidence: evidence.rows,
       contacts,
       channelOptions,
@@ -3803,12 +3856,48 @@ export class RoleplayLabService extends Service {
   withStoryWrite(storyId, write) {
     // P0-3：同一异步调用链已持有该故事写锁时允许重入。snapshotStory 等公共
     // 方法需要自带 guard/锁；若在每个已持锁入口内再次排队会永久等待自身。
+    // HS-02：重入必须绑定到仍然活跃的同一把故事锁；脱离调用链的派生任务在
+    // 锁释放后重新排队，外层退出前等待已进入的内层写入。
     const held = STORY_WRITE_SCOPE.getStore()
-    if (held?.has(storyId)) return Promise.resolve().then(write)
+    const active = held?.get(storyId)
+    if (active?.active) {
+      const pending = Promise.resolve().then(write)
+      active.pending.add(pending)
+      pending.then(() => active.pending.delete(pending), () => active.pending.delete(pending))
+      return pending
+    }
     this.pendingStoryWrites ??= new Map()
     const previous = this.pendingStoryWrites.get(storyId)?.catch(() => {}) ?? Promise.resolve()
-    const context = held ? new Set([...held, storyId]) : new Set([storyId])
-    const pending = previous.then(() => STORY_WRITE_SCOPE.run(context, write))
+    const pending = previous.then(async () => {
+      const token = { active: true, pending: new Set() }
+      const context = new Map(held ?? [])
+      context.set(storyId, token)
+      let value
+      let failure
+      let failed = false
+      try {
+        try {
+          value = await STORY_WRITE_SCOPE.run(context, () => Promise.resolve().then(write))
+        } catch (error) {
+          failed = true
+          failure = error
+        }
+        while (token.pending.size) {
+          try {
+            await Promise.all([...token.pending])
+          } catch (error) {
+            if (!failed) {
+              failed = true
+              failure = error
+            }
+          }
+        }
+      } finally {
+        token.active = false
+      }
+      if (failed) throw failure
+      return value
+    })
     this.pendingStoryWrites.set(storyId, pending)
     return pending.finally(() => {
       if (this.pendingStoryWrites.get(storyId) === pending) this.pendingStoryWrites.delete(storyId)
@@ -4544,6 +4633,13 @@ export class RoleplayLabService extends Service {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
+    const fileStampFor = () => [LEDGER_FILE, 'semantic-passes.jsonl', KNOWLEDGE_FILE]
+      .map(name => fileStamp(join(dir, name)) ?? 'missing')
+      .join('|')
+    const verified = assembly && typeof assembly === 'object' ? verifiedKnowledgeViews.get(assembly) : null
+    if (verified && verified.payload === assembly.knowledge && verified.stamp === fileStampFor()) {
+      return verified.payload
+    }
     // CA-01：新鲜度只能对当前账本证明。账本损坏或"历史账本缺失"都 fail-closed；
     // 不信任调用方传入的 assembly.ledger / assembly.knowledge 自证。
     const ledgerForKnowledge = assertLedgerInitializable(dir, '认知读取')
@@ -4575,6 +4671,10 @@ export class RoleplayLabService extends Service {
     if (assembly) {
       assembly.passes = passes
       assembly.knowledge = payload
+      if (typeof assembly === 'object') {
+        const stamp = fileStampFor()
+        if (!stamp.endsWith('|missing')) verifiedKnowledgeViews.set(assembly, { payload, stamp })
+      }
     }
     return payload
   }
@@ -6251,7 +6351,7 @@ export class RoleplayLabService extends Service {
     for (const record of records) {
       const events = record?.events ?? record?.live?.snapshotEvents()
       if (!events) throw new Error('分支来源的宿主历史无法核验')
-      if (rewindMarkerOf(events)) throw new Error('故事已回退；当前快照分支无法安全继续')
+      if (rewindMarkerOf(events, record?.session)) throw new Error('故事已回退；当前快照分支无法安全继续')
     }
     return records
   }
@@ -6262,7 +6362,7 @@ export class RoleplayLabService extends Service {
       const records = await this.assertBranchable(storyId)
       for (const record of records) {
         const events = record.live?.snapshotEvents() ?? record.events
-        if (rewindMarkerOf(events) || hasOpenTurn(events) !== null) throw new Error('来源会话正在推演或已回退，不能创建当前快照分支')
+        if (rewindMarkerOf(events, record?.session) || hasOpenTurn(events) !== null) throw new Error('来源会话正在推演或已回退，不能创建当前快照分支')
       }
       const ledger = assertLedgerReadable(readLedger(this.storyDir(storyId)), '复制分支')
       return ledger.lastSeq
@@ -6406,7 +6506,7 @@ export class RoleplayLabService extends Service {
     const events = host.events ?? host.live.snapshotEvents()
     if (currentPresetOf(host, events) !== this.presetId) throw new Error('宿主会话的当前预设不匹配')
     if (hasOpenTurn(events) && !(nativeOpening && isBlankNativeOpeningTurn(events))) throw new Error('运行中的会话不能改变绑定')
-    if (rewindMarkerOf(events)) throw new Error('已回退的故事会话不能重新绑定')
+    if (rewindMarkerOf(events, host.session)) throw new Error('已回退的故事会话不能重新绑定')
     const existing = this.getBinding(sessionId)
     if (existing && existing.storyId !== storyId) throw new Error('宿主会话已经绑定其他故事')
     if (this.formerBindings.has(sessionId) && this.formerBindings.get(sessionId) !== storyId) {
@@ -6501,7 +6601,7 @@ export class RoleplayLabService extends Service {
       const host = await sessionRecord(this.ctx, id)
       const events = host?.events ?? host?.live?.snapshotEvents()
       if (!events || hasOpenTurn(events)) throw new Error('宿主会话不可验证或仍在运行')
-      if (rewindMarkerOf(events)) throw new Error('已回退的故事会话必须保留保护绑定')
+      if (rewindMarkerOf(events, host?.session)) throw new Error('已回退的故事会话必须保留保护绑定')
       const next = new Map(this.bindings)
       next.delete(id)
       await this.persistBindings(next, this.pendingBindings, new Map(this.formerBindings).set(id, binding.storyId))
@@ -6946,10 +7046,16 @@ export class RoleplayLabService extends Service {
   }
 
   async storySidebar(sessionId, metadataOnly = false) {
-    const binding = this.getBinding(sessionId)
-    if (!binding) return null
+    let binding = this.getBinding(sessionId)
     const host = await sessionRecord(this.ctx, sessionId)
-    if (host?.session?.id !== sessionId || currentPresetOf(host) !== this.presetId || this.listBindings().some(other => other.storyId === binding.storyId && other.sessionId !== sessionId)) return null
+    const rewindSession = host?.session?.id === sessionId && host.session.origin === 'rewind'
+    if (!binding && rewindSession && host.session.parentSession) {
+      const parentBinding = this.getBinding(host.session.parentSession)
+      if (parentBinding) binding = { ...parentBinding, sessionId, parentSession: host.session.parentSession }
+    }
+    if (!binding) return null
+    if (host?.session?.id !== sessionId || currentPresetOf(host) !== this.presetId ||
+        (!rewindSession && this.listBindings().some(other => other.storyId === binding.storyId && other.sessionId !== sessionId))) return null
     const refusal = await sessionSendRefusal(this.ctx, this, sessionId, host)
     if (refusal && refusal.code !== 'E_SEKAI_STORY_REWOUND') return null
     if (!metadataOnly) {
@@ -6957,7 +7063,7 @@ export class RoleplayLabService extends Service {
       let pending
       while ((pending = this.pendingStoryWrites?.get(binding.storyId))) await pending
     }
-    if (this.getBinding(sessionId)?.storyId !== binding.storyId) return null
+    if (!rewindSession && this.getBinding(sessionId)?.storyId !== binding.storyId) return null
     const storyId = binding.storyId
     const story = this.storyMeta(storyId)
     if (!story) return null
@@ -6969,7 +7075,7 @@ export class RoleplayLabService extends Service {
     const scene = readJson(join(dir, 'scene.json'), null) ?? { ...DEFAULT_SCENE }
     const loaded = this.worldOf(storyId)
     const events = host.events ?? host.live.snapshotEvents()
-    const rewind = rewindMarkerOf(events)
+    const rewind = rewindMarkerOf(events, host.session)
     // 视角以故事显式记录为准；Pure 没有固定视角中心，不能把首个核心角色当成视角。
     const cardId = story.viewpointCardId && this.storyCards(story).has(story.viewpointCardId) ? story.viewpointCardId : null
     return {
@@ -6985,7 +7091,7 @@ export class RoleplayLabService extends Service {
         world: savedWorldSummary(loaded, scene, readLedger(dir).events),
       },
       observed: observedSidebarSummary(this.evidenceForSession(sessionId), this.evidenceAssemblies?.get(sessionId), sessionId, storyId),
-      rewind: rewind ? { seq: rewind.seq } : null,
+      rewind: rewind ? { seq: rewind.seq, ...(rewind.origin ? { origin: rewind.origin } : {}) } : null,
     }
   }
 

@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // 包结构与运行时完整性检查（无第三方依赖，Windows/macOS/Linux 通用）。
 // 用法：
-//   node scripts/check-package.mjs                 # 检查仓库包结构
-//   node scripts/check-package.mjs --tarball x.tgz # 额外检查发行包内容
+//   node scripts/check-package.mjs                     # 检查仓库包结构
+//   node scripts/check-package.mjs --dependencies-only # 仅检查依赖声明/锁文件/已安装环境一致性
+//   node scripts/check-package.mjs --tarball x.tgz     # 额外检查发行包内容
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import { dirname, resolve, join, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { checkDependencyAlignment } from './check-dependencies.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
@@ -23,6 +25,18 @@ function readJson(rel) {
   } catch (error) {
     return fail(`${rel} 不是合法 JSON：${error.message}`), null;
   }
+}
+
+const depsOnly = process.argv.includes('--dependencies-only');
+
+// 0) 依赖版本一致性（T-04）：package.json <-> pnpm-lock.yaml <-> 已安装测试环境。
+//    该检查与 check-dependencies.mjs 共用同一实现；发布构建在测试门禁前也会先执行它。
+const dependencyCheck = checkDependencyAlignment({ root });
+for (const note of dependencyCheck.notes) notes.push(note);
+for (const failure of dependencyCheck.failures) fail(failure);
+if (depsOnly) {
+  report();
+  process.exit(failures.length === 0 ? 0 : 1);
 }
 
 const pkg = readJson('package.json');
@@ -47,7 +61,7 @@ if (!pkg.peerDependencies?.['@deepseek-ai/cordis']) fail('缺少 @deepseek-ai/co
 if (!pkg.peerDependencies?.['@deepseek-ai/dsh-llm']) fail('缺少 @deepseek-ai/dsh-llm peerDependency');
 if (!pkg.peerDependencies?.['@deepseek-ai/dsh-home-paths']) fail('缺少 @deepseek-ai/dsh-home-paths peerDependency（运行时实际 import）');
 else ok('peerDependencies 含 cordis / dsh-llm / dsh-home-paths');
-if (pkg.dependencies?.zod !== '4.4.3') fail(`zod 依赖应固定 4.4.3，实际 ${pkg.dependencies?.zod}`);
+// zod 声明版本由第 0 步与 pnpm-lock.yaml、node_modules/zod 对照检查（T-04）。
 for (const required of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES/zod-LICENSE', 'production-rules/manifest.json', 'production-world/manifest.json']) {
   if (!existsSync(join(root, required))) fail(`发布/回退必需文件缺失：${required}`);
   else ok(`存在 ${required}`);

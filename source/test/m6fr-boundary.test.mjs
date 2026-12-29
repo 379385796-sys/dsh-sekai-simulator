@@ -155,11 +155,12 @@ test('reported 混合 active 与已撤回事实：部分知情视角不再经并
   assert.equal(bobVerdict.verdict, 'scope')
 })
 
-test('speaker-audit：不确定措辞窗口不跨引语借用', async () => {
+test('speaker-audit：归属叙述的不确定措辞只归本引语，不跨引语借用', async () => {
   const { speakerAuditEvidence } = await import('../speaker-audit.js')
-  const quoteA = `也许${A}`
+  const quoteA = A
   const quoteB = B
-  const text = `鲍勃说：「${quoteA}。」爱丽随后说：「${quoteB}。」`
+  // 不确定措辞放在鲍勃的归属分句（引语之外）；F-04/SE-08 起引语内容本身不再触发降级。
+  const text = `鲍勃不确定地说：「${quoteA}。」爱丽随后说：「${quoteB}。」`
   const events = [
     ...factBase(),
     turnEvent({ id: 'e-5', seq: 5, quote: text }),
@@ -172,13 +173,13 @@ test('speaker-audit：不确定措辞窗口不跨引语借用', async () => {
   const bindings = (doc?.factBindings ?? []).filter(item => !item.retracted)
   const bA = bindings.find(item => item.proposition === A)
   const bB = bindings.find(item => item.proposition === B)
-  assert.ok(bA, 'A 应有绑定（引语内含不确定措辞，归属性质由归属短语决定）')
-  assert.equal(bA.subjective, true, '引语内部的“也许”把该绑定标为主观')
+  assert.ok(bA, 'A 应有绑定（归属叙述的“不确定”把该绑定标为主观）')
+  assert.equal(bA.subjective, true, '归属分句里紧邻引语的“不确定”把该绑定标为主观')
   assert.ok(bB, 'B 应有绑定')
-  assert.equal(bB.subjective, false, '上一条引语的“也许”不得借用：爱丽的直接陈述不得被误标主观')
+  assert.equal(bB.subjective, false, '归属叙述的“不确定”不得借用：爱丽的直接陈述不得被误标主观')
 })
 
-test('speaker-audit：引语内部不确定措辞仍被正确识别（既有行为不回归）', async () => {
+test('speaker-audit：引语内部的“我猜”不把无证据披露降为主观（F-04/SE-08）', async () => {
   const { auditSpeakerExposure } = await import('../speaker-audit.js')
   const knowledge = deriveKnowledge(factBase(), { cards, storyId: 's', lastSeq: 2 })
   const result = auditSpeakerExposure({
@@ -186,7 +187,9 @@ test('speaker-audit：引语内部不确定措辞仍被正确识别（既有行�
     knowledge: { facts: [{ id: 'k-0001', proposition: '保险箱密码是 4721', secretFrom: ['carol'], knownBy: [], watch: [] }] },
     cast: cards, present: cards.map(card => card.name), playerCardId: null,
   })
-  const hedged = result.findings.find(item => item.code === 'knowledge-boundary-hedged-claim')
-  assert.ok(hedged, '引语内的“我猜”应把该发现标为 hedged')
-  assert.equal(hedged.certainty, 'subjective')
+  const hit = result.findings.find(item => item.code === 'knowledge-boundary-unevidenced-claim')
+  assert.ok(hit, '引语内的“我猜”不得把无获知证据的披露降为主观猜测')
+  assert.equal(hit.level, 'warn')
+  assert.equal(hit.certainty, 'no-evidence')
+  assert.equal(result.findings.some(item => item.code === 'knowledge-boundary-hedged-claim'), false)
 })

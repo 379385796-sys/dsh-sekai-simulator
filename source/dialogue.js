@@ -4,7 +4,9 @@
  */
 export const DIALOGUE_VERSION='ctv3-local/1'
 const PAIRS=new Map([['“','”'],['‘','’'],['「','」'],['『','』'],['"','"']])
-const SPEECH=/接过话|接话|回答|答道|应道|解释|补充|提醒|告诉|问道|问|说(?:道|着)?|开口/g
+// 与 gate.localSpeaker 的直接归属谓词保持同一闭集，避免“回应/喊/叫/念”
+// 这类明确发言在审计侧被当作 speaker-unresolved，漏掉受限信息告警（F-04）。
+const SPEECH=/接过话|接上|接话|回答|答道|应道|解释|补充|提醒|告诉|问道|问|说(?:道|着)?|开口|回应|喊|叫|念/g
 const TEMPORAL=/昨天|昨日|昨夜|从前|当年|曾经|回忆|梦里/g
 const NONACTUAL=/如果|假如|要是|本想|本来要|打算|准备|心想|想象/g
 const NEG=/没有|并未|未曾|不曾|没|未|不|非/g

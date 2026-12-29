@@ -21,6 +21,75 @@ function maskQuotes(text, quotes) {
   return chars.join('')
 }
 
+const CLAUSE_BREAK = /[，,。！？!?；;\n]/u
+const SENTENCE_BREAK = /[。！？!?；;\n]/u
+const LEADING_NARRATIVE = /[\s，,、]/u
+
+// 审计不确定措辞时只看引语之外、紧邻引语的归属叙述。问题 F-04/SE-08：
+// 引语内的“可能/听说/也许/我猜的”只是被引用的话，不能反过来把受限披露降为主观猜测；
+// 未闭合引语的内容同样不参与判断（自 open 起遮罩到文末）。
+function hedgeNarrativeMask(body, located) {
+  const chars = maskQuotes(body, located.quotes).split('')
+  for (const incomplete of located.incomplete) {
+    for (let index = incomplete.open; index < chars.length; index += 1) {
+      if (chars[index] !== '\n') chars[index] = ' '
+    }
+  }
+  return chars.join('')
+}
+
+function clauseStartBefore(text, index, floor) {
+  let start = index
+  while (start > floor && !CLAUSE_BREAK.test(text[start - 1] ?? '')) start -= 1
+  return start
+}
+
+// 归属句里位于引语前的限定叙述：紧邻引语的分句（如“鲍勃不确定地说：”），
+// 以及同一句内更早、以本条说话人为主语的分句（如“鲍勃似乎不确定，鲍勃说：”）。
+// 上一句、上一引语、以及已点名的其他角色状态都不计入；不新增任何措辞词表。
+function otherCardLeads(clause, speakerName, cardNames) {
+  if (!speakerName) return false
+  const speakerIndex = clause.indexOf(speakerName)
+  return cardNames.some(name => {
+    if (!name || name === speakerName) return false
+    const index = clause.indexOf(name)
+    return index !== -1 && (speakerIndex === -1 || index <= speakerIndex)
+  })
+}
+
+function preHedgeContext(masked, quote, adjacentStart, priorClose, speakerName, cardNames) {
+  let contextStart = adjacentStart
+  if (speakerName) {
+    let cursor = adjacentStart
+    while (cursor > priorClose) {
+      const delimiter = cursor - 1
+      if (SENTENCE_BREAK.test(masked[delimiter] ?? '') || !CLAUSE_BREAK.test(masked[delimiter] ?? '')) break
+      const start = clauseStartBefore(masked, delimiter, priorClose)
+      const clause = masked.slice(start, delimiter)
+      if (!clause.includes(speakerName)) break
+      if (otherCardLeads(clause, speakerName, cardNames)) break
+      contextStart = start
+      cursor = start
+    }
+  }
+  return masked.slice(contextStart, quote.open)
+}
+
+// 引语后紧邻的叙述分句（如“‘密码是 4721。’他似乎并不确定”），不跨句号/分号，
+// 不侵入下一条引语的归属短语；若该分句以其他角色为主语（含未点名本条说话人），
+// 则是别人的状态，不归本条。
+function postHedgeContext(masked, quote, limit, speakerName, cardNames) {
+  let start = quote.close
+  while (start < limit && LEADING_NARRATIVE.test(masked[start] ?? '')) start += 1
+  if (start >= limit || SENTENCE_BREAK.test(masked[start] ?? '')) return ''
+  let end = start
+  while (end < limit && !CLAUSE_BREAK.test(masked[end] ?? '')) end += 1
+  const clause = masked.slice(start, end)
+  if (!clause) return ''
+  if (otherCardLeads(clause, speakerName, cardNames)) return ''
+  return clause
+}
+
 function factTerms(fact) {
   const terms = []
   const add = value => {
@@ -79,14 +148,20 @@ export function auditSpeakerExposure({
     findings.push(finding)
   }
 
-  // 不确定措辞只看“本引语 + 归属短语（上一条引语闭合之后、本引语开启之前的部分）”。
-  // 【M6 最终独立审查修复】旧实现固定向前取 40 字符，会把上一条引语里的
-  // “也许/我猜”等措辞借用到下一条直接陈述上，使直接陈述被误标 hedged（主观），
-  // 进而在逐绑定裁决中被当作 subjective 绑定而永不阻断。引语互不重叠，
-  // 因此上一条引语的 close 就是本条归属短语的起点。
+  // 不确定措辞只看引语之外的归属/限定叙述，不看引语内容本身。
+  // 【Phase03 F-04/SE-08】旧实现把整段引语（含“可能/听说/也许/我猜的”）并入窗口，
+  // 会把被排除说话人的受限披露降为 info；现在引语（含嵌套、未闭合）全部遮罩，
+  // 只检查引语紧邻的归属分句与前一分句，上一句/上一引语/其他角色状态均不借用。
+  // 归属叙述内的不确定判断仍先于权限分支，保持既有级别语义（hedged→info，其余见下）。
+  const maskedNarrative = hedgeNarrativeMask(body, located)
+  const cardNames = cards.map(card => card.name).filter(Boolean)
+  const adjacentStarts = located.quotes.map((quote, index) => clauseStartBefore(
+    maskedNarrative, quote.open, index > 0 ? located.quotes[index - 1].close : 0,
+  ))
   for (let quoteIndex = 0; quoteIndex < located.quotes.length; quoteIndex += 1) {
     const quote = located.quotes[quoteIndex]
     const priorQuoteClose = quoteIndex > 0 ? located.quotes[quoteIndex - 1].close : 0
+    const nextLimit = quoteIndex + 1 < located.quotes.length ? adjacentStarts[quoteIndex + 1] : body.length
     const quoteText = body.slice(quote.start, quote.end)
     const row = rows.find(candidate => candidate.start === quote.start && candidate.end === quote.end) ?? null
     const matched = restricted.flatMap(fact => {
@@ -136,7 +211,11 @@ export function auditSpeakerExposure({
       })
       continue
     }
-    const hedged = HEDGE.test(body.slice(Math.max(priorQuoteClose, quote.open - 40), quote.end))
+    const hedged = HEDGE.test(
+      preHedgeContext(maskedNarrative, quote, adjacentStarts[quoteIndex], priorQuoteClose, speakerName, cardNames)
+      + '\n'
+      + postHedgeContext(maskedNarrative, quote, nextLimit, speakerName, cardNames),
+    )
     for (const { fact, term } of matched) {
       const excluded = (fact.secretFrom ?? []).includes(speakerId)
       const entitled = (fact.knownBy ?? []).some(entry => entry.cardId === speakerId && ['witnessed', 'told'].includes(entry.source))
