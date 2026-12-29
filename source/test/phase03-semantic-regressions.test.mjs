@@ -79,6 +79,15 @@ test('P3-01 状态条件（耳罩/听不见）在知识推导中仍须阻止听�
   assert.deepEqual(stored.heardBy ?? [], [], 'unheard utterance must not count as heard')
 })
 
+test('P3-01b 状态帧中的“长期离场”政策文案不得被当成引语时的听闻障碍', () => {
+  const policy = '【驻留资料等级】unknown 沿用此前有效驻留；未提及/未列出/空名单不自动降级。长期离场不生成、不维护动态小卡;前台仍可通过锚点、状态档案与完整卡考虑其行动。'
+  const fx = fixture(`许诚对叶宁说：“${QUOTE}”叶宁点头。`, { state: policy })
+  const gate = run(fx)
+  assert.equal(gate.rejected.some(item => item.reason === 'hearing-barrier'), false, 'state policy wording must not become a location barrier')
+  assert.equal(gate.accepted.length, 1)
+  assert.equal(gate.accepted[0].reception, 'full')
+})
+
 test('P3-02 同一发言 full 与 partial 候选跨批次时不得被判为归属冲突而丢弃 full', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sekai-p3-attr-'))
   const fact = authorFactEvent({ storyId: STORY, proposition: QUOTE, secretFrom: ['ye'], seq: 1 })

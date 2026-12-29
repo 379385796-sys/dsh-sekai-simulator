@@ -330,7 +330,12 @@ export function hearingAssessment(text,{cards=[],hearerId,speakerId,start,end,st
   if(!scope)return empty
   const q=scope.quote,mask=scope.mask
   const stateMask=masked(state,locateQuotes(state).quotes)
-  const conditions=[...conditionTable(stateMask,cards,'state'),...conditionTable(sound,cards,'sound'),...conditionTable(mask,cards,'body')]
+  // A02 真实链路回归：state 是当前装配状态帧，含“长期离场不生成、不维护动态小卡”
+  // 等策略说明，不能把其中的位置词当成某句引语发生时的听闻障碍。位置限制只认
+  // 本轮正文；state 只补充耳罩/听不见/部分听到等听闻条件，且不把位置词带入裁决。
+  const stateConditions=conditionTable(stateMask,cards,'state')
+    .filter(condition=>condition.feature==='hearing'||condition.feature==='ear-cover'||condition.feature==='partial')
+  const conditions=[...stateConditions,...conditionTable(sound,cards,'sound'),...conditionTable(mask,cards,'body')]
   const receiver=restrictions(conditions,q,hearer,scope).filter(condition=>condition.feature==='hearing'||condition.feature==='ear-cover'||condition.feature==='partial'||isLocationBarrier(condition))
   const speakerLimits=restrictions(conditions,q,speaker,scope).filter(isLocationBarrier)
   // 同一引语/同句/同一听者的明确完整接收，只把“隔着墙/门外”这类一般位置屏障
