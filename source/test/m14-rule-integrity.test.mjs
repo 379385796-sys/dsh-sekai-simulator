@@ -424,3 +424,54 @@ test('explicit mode requires a verified manifest; omitted mode retains the histo
   assert.deepEqual(readdirSync(join(env.dataDir, 'stories')).sort(), before)
   assert.equal((await env.service.createStory()).story.mode, 'formal')
 })
+
+test('manual semantic pass HTTP forwards explicit provider/model and rejects a partial pair', async t => {
+  const env = await setup()
+  const seen = []
+  env.service.semanticPass = async (storyId, input) => { seen.push({ storyId, input }); return { status: 'ran' } }
+  let handler
+  registerRoutes({ webServer: { register(route) { handler = route.handler } } }, env.service)
+  const { createServer } = await import('node:http')
+  const server = createServer(handler)
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const post = async body => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/x-rp-lab/stories/' + env.storyId + '/semantic/pass', {
+      method: 'POST', body: JSON.stringify(body),
+    })
+    return { status: response.status, body: await response.json() }
+  }
+
+  const forwarded = await post({ query: '核对通知码', trigger: 'manual', provider: ' opencode-go ', model: ' hy4-flash ' })
+  assert.equal(forwarded.status, 200)
+  assert.deepEqual(seen, [{
+    storyId: env.storyId,
+    input: { query: '核对通知码', trigger: 'manual', provider: 'opencode-go', model: 'hy4-flash' },
+  }])
+
+  for (const body of [
+    { query: 'x', provider: 'opencode-go' },
+    { query: 'x', model: 'hy4-flash' },
+    { query: 'x', provider: 'opencode-go', model: '' },
+    { query: 'x', provider: 1, model: 'hy4-flash' },
+  ]) {
+    const rejected = await post(body)
+    assert.equal(rejected.status, 400)
+    assert.match(rejected.body.error, /provider 与 model 必须同时提供/)
+  }
+  assert.equal(seen.length, 1)
+})
+
+test('semantic model target uses explicit provider/model without a loaded session', async () => {
+  const env = await setup()
+  const result = await env.service.defaultSemanticCall(
+    { system: 's', user: 'u', maxTokens: 512 },
+    { provider: 'explicit-provider', model: 'explicit-model' },
+    { storyId: null },
+  )
+  assert.equal(result.provider, 'explicit-provider')
+  assert.equal(result.model, 'explicit-model')
+  assert.equal(env.calls.at(-1).provider, 'explicit-provider')
+  assert.equal(env.calls.at(-1).model, 'explicit-model')
+  assert.equal(env.calls.at(-1).sessionId, null)
+})

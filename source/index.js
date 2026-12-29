@@ -4944,17 +4944,19 @@ export class RoleplayLabService extends Service {
     }
   }
 
-  async runManualSemanticPass(storyId, { query = '', trigger = null, config: override = null } = {}) {
+  async runManualSemanticPass(storyId, { query = '', trigger = null, config: override = null, provider = '', model = '' } = {}) {
     const signal = this.semanticShutdown.signal
     signal.throwIfAborted()
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
+    if ((provider && !model) || (!provider && model)) throw new Error('显式模型参数 provider 与 model 必须同时提供')
     const dir = this.storyDir(storyId)
     const { events } = assertLedgerReadable(readLedger(dir), '语义整理')
     const passes = readPasses(dir)
     const cast = this.castNames(story)
     const knowledge = this.knowledgeView(storyId)
-    const config = semanticConfig({ ...this.semanticConfigFor(story), ...(override ?? {}) })
+    const explicitModel = provider && model ? { provider, model } : null
+    const config = semanticConfig({ ...this.semanticConfigFor(story), ...(override ?? {}), ...(explicitModel ?? {}) })
     // B3：渠道/回执摘要随语义批次进入提示；没有记录时模型不得凭空产生远程 H。
     // A01/A03：原始渠道状态交给 runner；runner 内部给提示词生成摘要，并把原始状态交给
     // gateCandidates 复验 channel-receipt 授权（两处不能混用同一形态）。
@@ -8395,7 +8397,17 @@ async function route(req, res, service) {
   const semanticPassMatch = /^\/stories\/([^/]+)\/semantic\/pass$/.exec(path)
   if (semanticPassMatch && method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-    sendJson(res, 200, await service.semanticPass(decodeURIComponent(semanticPassMatch[1]), { query: String(body.query ?? ''), trigger: body.trigger ?? null }))
+    const hasExplicitModel = (body.provider !== undefined && body.provider !== null && body.provider !== '') ||
+      (body.model !== undefined && body.model !== null && body.model !== '')
+    const input = { query: String(body.query ?? ''), trigger: body.trigger ?? null }
+    if (hasExplicitModel) {
+      if (typeof body.provider !== 'string' || typeof body.model !== 'string' || !body.provider.trim() || !body.model.trim()) {
+        throw new Error('显式模型参数 provider 与 model 必须同时提供非空字符串')
+      }
+      input.provider = body.provider.trim()
+      input.model = body.model.trim()
+    }
+    sendJson(res, 200, await service.semanticPass(decodeURIComponent(semanticPassMatch[1]), input))
     return
   }
 
