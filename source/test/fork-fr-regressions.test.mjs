@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { filterProposals, receiptCutoff } from '../fork-restore.js'
 import { NativeForkRegistry, FORK_REFUSAL, NativeForkRefusal } from '../native-fork.js'
 import { collectForkLineage, inspectLedgerBoundary } from '../history-prefix.js'
+import { RoleplayLabService } from '../index.js'
 
 // FR-02：嵌套 Fork 前缀同时含祖先会话（P）与直接父会话（C）的行。
 const prefix = [
@@ -123,4 +124,31 @@ test('FR-01 ledger boundary accepts ancestor rows under their own origin and rej
   const wrongInheritance = inspectLedgerBoundary(forgedInheritance, 'g', origins)
   assert.equal(wrongInheritance.ok, false)
   assert.ok(wrongInheritance.failures.some(f => f.kind === 'inherited-from-drift' && f.storyId === 'p'))
+})
+
+test('FR-04 archiveStory blocks an active M3-A native-fork child even without branchOf', async () => {
+  const makeService = (activeStories, effects = []) => ({
+    nativeForks: {
+      withWrite: operation => operation(),
+      list: () => [{ parentStoryId: 'p', childStoryId: 'c' }],
+    },
+    withStoryWrite: (_storyId, operation) => operation(),
+    withBindingWrite: operation => operation(),
+    storyMeta: () => ({ title: 'Parent' }),
+    storyEditPolicy: async () => ({ state: 'idle' }),
+    listStories: () => activeStories,
+    cancelJobsForLifecycle: () => { effects.push('cancel'); return [] },
+    writeStoryMeta: () => { effects.push('archive') },
+  })
+  const blocked = makeService([{ id: 'p' }, { id: 'c', nativeForkOf: 'p' }])
+  await assert.rejects(
+    () => RoleplayLabService.prototype.archiveStory.call(blocked, 'p', 'Parent'),
+    /子分支/,
+  )
+  assert.deepEqual(blocked.archivedStories ?? null, null)
+
+  const effects = []
+  const archived = await RoleplayLabService.prototype.archiveStory.call(makeService([{ id: 'p' }], effects), 'p', 'Parent')
+  assert.deepEqual(archived, { archived: true, storyId: 'p', cancelledJobs: [] })
+  assert.deepEqual(effects, ['cancel', 'archive'])
 })
