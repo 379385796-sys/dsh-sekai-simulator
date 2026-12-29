@@ -13,7 +13,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,7 +39,7 @@ import {
   readLedger,
   assertLedgerReadable,
   assertLedgerInitializable,
-  rebuildKnowledge,
+  assertProposalAcceptable,
   retractEvent,
   validateChange,
   stateDiffHunks, invertStateDiffHunks,
@@ -55,16 +55,41 @@ import { forkInheritDigest, writeSnapshotManifest } from './snapshot-identity.js
 
 // CA-01 性能：同一次前台装配会先经 cognitionViewForStory、再经 memoryDocsFor 调用
 // knowledgeView。只有本模块刚为这个 assembly 验证并写入的 payload 才可复用；普通
-// 调用方传入的 assembly.knowledge 仍逐项校验。复用前再核对账本/批次/知识文件戳，
-// 任一文件变化或缺失都回落到完整校验，不把跨轮缓存当成新鲜证明。
+// 调用方传入的 assembly.knowledge 不被当作可信视图（跨服务/跨故事的自证对象一律忽略）。
+// 复用前按 authority 源重新计算依赖指纹（卡/别名/宿主原文/账本/批次/配置/渠道）与
+// payload 内容摘要，任一变化都回落重建，不把跨轮缓存当成新鲜证明。
+// 另外，只有 promptPartsForStory 自己创建、且仍在同步装配窗口内的 assembly 才能在
+// 本窗口内复用同一份权威快照与已验证结果；装配返回/抛错即移除（外部、跨调用、
+// 跨异步、跨故事、跨服务实例的 assembly 一律按调用时刻重新计算权威快照）。
 const verifiedKnowledgeViews = new WeakMap()
-function fileStamp(path) {
-  try {
-    const stat = statSync(path)
-    return `${stat.size}:${stat.mtimeMs}`
-  } catch {
-    return null
+const knowledgeAssemblyScopes = new WeakMap()
+
+/** 键排序的稳定序列化：依赖指纹必须与对象字段插入顺序无关，数组顺序保持语义。 */
+function canonicalKnowledgeJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(item => canonicalKnowledgeJson(item === undefined ? null : item)).join(',')}]`
   }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value).filter(key => value[key] !== undefined).sort()
+    return `{${keys.map(key => `${JSON.stringify(key)}:${canonicalKnowledgeJson(value[key])}`).join(',')}}`
+  }
+  const text = JSON.stringify(value)
+  return text === undefined ? 'null' : text
+}
+
+/** 派生知识内容摘要（排除 rebuiltFrom 的派生时间/证明字段），防止只改事实却复用旧证明。 */
+function knowledgeContentDigest(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const { rebuiltFrom: _rebuiltFrom, ...content } = payload
+  return sha256(canonicalKnowledgeJson(content))
+}
+
+/** 给派生 payload 写入内容摘要；依赖指纹由调用方在重建前写入 rebuiltFrom.dependencies。 */
+function stampKnowledgePayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload
+  if (!payload.rebuiltFrom || typeof payload.rebuiltFrom !== 'object' || Array.isArray(payload.rebuiltFrom)) return payload
+  payload.rebuiltFrom.payloadDigest = knowledgeContentDigest(payload)
+  return payload
 }
 
 import { AssetStore, assetHeader, loadAsset, loadImageAsset, verifyAsset } from './assets.js'
@@ -108,12 +133,14 @@ import {
   DEACTIVATION_REFUSAL, DEACTIVATION_SCHEMA, DEACTIVATION_STATUS,
   deactivationReason, deactivationRecord, hasOpenTurn, lastTurnOf, planDeactivationFrames, revalidationReason, revalidationRecord,
 } from './deactivation.js'
-import { captureCommunicationRequest, bindCommunication } from './communication.js'
+import { captureCommunicationRequest, bindCommunication, COMMUNICATION_VERSION } from './communication.js'
+import { DIALOGUE_VERSION, EVIDENCE_SCOPE_VERSION } from './dialogue.js'
 import { SemanticAutopilot, appendQueueLog, autopilotConfig, syncQueueWatermark } from './semantic/autopilot.js'
 import { runSemanticPass } from './semantic/runner.js'
 import { messageText } from './semantic/resolve.js'
 import { semanticConfig, coveredSeq } from './semantic/scheduler.js'
-import { readPasses, readPassLog, passRevision, PASS_FILE, copySemanticCarry } from './semantic/pass.js'
+import { readPasses, readPassLog, passRevision, PASS_FILE, PASS_VERSION, copySemanticCarry } from './semantic/pass.js'
+import { AUTHORITY_CONTRACT_VERSION } from './semantic/authority.js'
 // M3-A：DSH 原生 Session Fork ↔ 领域故事的最小可靠绑定（纯逻辑，无宿主依赖）。
 import { NativeForkRegistry, DURABLE_BOUNDARY, FORK_BINDING_FILE, FORK_SOURCE_SEKAI } from './native-fork.js'
 import { restoreOfficialFork, inspectOfficialFork } from './fork-restore.js'
@@ -1350,6 +1377,8 @@ export class RoleplayLabService extends Service {
       dataDir: this.dataDir,
       readLedgerSeq: storyId => readLedger(this.storyDir(storyId)).lastSeq,
       getBinding: sessionId => this.getBinding(String(sessionId)),
+      // B05：崩溃窗口对账读取已绑定子故事的谱系元数据；仅用于证明残留属于同一 prepared 意图。
+      readForkStory: storyId => this.storyMeta(storyId),
       createForkStory: normalized => this.createNativeForkStory(normalized),
       listStoryFiles: storyId => {
         try { return readdirSync(this.storyDir(storyId)) } catch { return [] }
@@ -4505,6 +4534,9 @@ export class RoleplayLabService extends Service {
     const proposal = proposals.find(item => item.id === proposalId)
     if (!proposal) throw new Error(`候选不存在：${proposalId}`)
     if (proposal.status !== 'pending') throw new Error(`候选已处理：${proposal.status}`)
+    // Phase04 A05：写前校验。在任何状态、账本、元数据（pendingProposalAcceptance）
+    // 或来源记录写入之前，拒绝切点归属不可证明的继承候选采纳；拒绝关闭候选仍允许。
+    assertProposalAcceptable(proposal, decision)
 
     const pending = bundle.story.pendingProposalAcceptance
     if (pending && pending.proposalId !== proposalId && proposals.some(item => item.id === pending.proposalId && item.status === 'pending')) {
@@ -4593,90 +4625,212 @@ export class RoleplayLabService extends Service {
   }
 
   /**
-   * 派生知识新鲜度证明：版本、故事、账本水位、语义批次修订/开关与派生活动条数
-   * 全部与当前账本一致才算可证明新鲜。仅 truthy 对象或调用方自报字段不构成证明。
+   * 知识派生依赖指纹：一次读取全部权威来源（故事范围、卡/别名、宿主原文证据、账本、
+   * 语义批次、渠道状态、配置与合同版本），既用于重建入参，也用于新鲜度/缓存判定。
+   * 只有这里生成的指纹可作为证据；调用方自带的 dependencies/ledger/rebuiltFrom 一律忽略。
    */
-  knowledgeIsFresh(payload, { storyId, ledger, inScope, semanticEnabled }) {
+  knowledgeSnapshot(storyId) {
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    const dir = this.storyDir(storyId)
+    const ledger = assertLedgerInitializable(dir, '认知读取')
+    const passLog = readPassLog(dir)
+    const passes = Array.isArray(passLog?.passes) ? passLog.passes : []
+    const inScope = passes.filter(pass => Number(pass?.window?.toSeq) <= ledger.lastSeq)
+    const semanticConfig = this.semanticConfigFor(story)
+    const semanticEnabled = semanticConfig.enabled === true
+    // 人物卡与别名：storyCards 会校验开局资料哈希/结构。直接重建历史 fixture 可能带有
+    // 仅缺 raw 的旧 dynamic-cards 记录（旧 rebuild 也不解析动态卡），这里保留降级解析，
+    // 但把失败留给 memoryDocsFor（原 castNames 路径本就 fail-closed）；卡源摘要仍纳入依赖。
+    const castIds = this.castOf(story)
+    let cardsMap = null
+    let cardResolutionError = null
+    try { cardsMap = this.storyCards(story) } catch (error) { cardResolutionError = error }
+    const cast = castIds.map(id => {
+      const card = cardsMap?.get(id) ?? this.cards.get(id)
+      return {
+        id,
+        name: card?.name ?? id,
+        sha256: card?.sha256 ?? (typeof card?.raw === 'string' ? sha256(card.raw) : null),
+      }
+    })
+    let dynamicCardsDigest = null
+    try { dynamicCardsDigest = sha256(canonicalKnowledgeJson(readDynamicCards(this.dataDir, storyId) ?? [])) } catch { dynamicCardsDigest = null }
+    let openingDigest = null
+    if (story.openingHash) {
+      try { openingDigest = sha256(readFileSync(join(dir, OPENING_FILE), 'utf8')) } catch { openingDigest = null }
+    }
+    const aliases = Array.isArray(story.authorControl?.aliases)
+      ? story.authorControl.aliases.map(String).map(alias => alias.trim()).filter(Boolean)
+      : []
+    const sessionId = this.sessionForStory(storyId)
+    let nativeEvents = []
+    let hostEvidence
+    try {
+      const evidence = readHostSessionEvidence(this.ctx, sessionId)
+      nativeEvents = Array.isArray(evidence?.events) ? evidence.events : []
+      hostEvidence = {
+        status: 'available',
+        sessionId: String(evidence?.sessionId ?? sessionId ?? ''),
+        eventCount: nativeEvents.length,
+        // 宿主证据的内容摘要（不仅是结构指纹）：原文恢复/替换/修订都必须使派生与索引失效。
+        digest: sha256(canonicalKnowledgeJson(nativeEvents)),
+      }
+    } catch {
+      // 与落盘重建一致：无经核验正文时不替代文本；恢复可用后 digest 从 null 变为摘要即失效。
+      nativeEvents = []
+      hostEvidence = {
+        status: 'unavailable',
+        sessionId: sessionId == null ? null : String(sessionId),
+        eventCount: 0,
+        digest: null,
+      }
+    }
+    // A01：渠道回执授权需要原始渠道状态重新核验；读取失败只降级为“渠道授权不可用”，
+    // 不改变其它听觉/感知的派生。与 rebuildKnowledge 的落盘重建同参。
+    let channels = null
+    try { channels = loadChannels(dir) } catch { channels = null }
+    const channelsRevision = Number.isFinite(channels?.revision) ? channels.revision : null
+    const channelsDigest = channels ? sha256(canonicalKnowledgeJson(channels)) : null
+    const dependencies = {
+      derivationVersion: KNOWLEDGE_DERIVATION_VERSION,
+      scope: {
+        storyId,
+        branchId: story.branchId ?? null,
+        generation: Number.isInteger(story.generation) ? story.generation : 0,
+        openingHash: story.openingHash ?? null,
+      },
+      cardSources: { dynamicCards: dynamicCardsDigest, opening: openingDigest },
+      cast,
+      aliases,
+      ledger: {
+        lastSeq: ledger.lastSeq,
+        events: ledger.events.length,
+        digest: sha256(canonicalKnowledgeJson(ledger.events)),
+      },
+      semantic: {
+        passVersion: PASS_VERSION,
+        revision: passRevision(inScope),
+        inScope: inScope.length,
+        total: passes.length,
+        digest: sha256(canonicalKnowledgeJson({ passes, corrupt: passLog?.corrupt ?? [] })),
+      },
+      hostEvidence,
+      channels: { revision: channelsRevision, digest: channelsDigest },
+      config: { semanticEnabled, semantic: semanticConfig },
+      policy: {
+        knowledgeDerivation: KNOWLEDGE_DERIVATION_VERSION,
+        pass: PASS_VERSION,
+        authority: AUTHORITY_CONTRACT_VERSION,
+        communication: COMMUNICATION_VERSION,
+        dialogue: DIALOGUE_VERSION,
+        evidenceScope: EVIDENCE_SCOPE_VERSION,
+      },
+    }
+    const expected = { storyId, ledger, inScope, passes, semanticEnabled, dependencies, channelsRevision }
+    return {
+      story, dir, storyId, ledger, passes, inScope, semanticConfig, semanticEnabled,
+      cards: cardsMap, cardResolutionError, cast, aliases, nativeEvents, channels, channelsRevision,
+      hostEvidence, dependencies, expected,
+    }
+  }
+
+  /**
+   * 派生知识新鲜度证明：版本、故事、账本水位、语义批次修订/开关、渠道修订、
+   * 完整依赖指纹与 payload 内容摘要全部与当前权威快照一致才算可证明新鲜。
+   * 仅 truthy 对象或调用方自报字段不构成证明。
+   */
+  knowledgeIsFresh(payload, expected) {
+    if (!expected || typeof expected !== 'object') return false
+    const { storyId, ledger, inScope, semanticEnabled, dependencies, channelsRevision } = expected
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false
     if (!Array.isArray(payload.facts) || !Array.isArray(payload.perceptions) || !Array.isArray(payload.beliefs)) return false
     if (payload.derivationVersion !== KNOWLEDGE_DERIVATION_VERSION || payload.storyId !== storyId) return false
     const from = payload.rebuiltFrom
     if (!from || typeof from !== 'object' || Array.isArray(from)) return false
+    if (!ledger || !Array.isArray(ledger.events)) return false
+    if (!dependencies || typeof dependencies !== 'object' || Array.isArray(dependencies)) return false
+    if (!from.dependencies || typeof from.dependencies !== 'object' || Array.isArray(from.dependencies)) return false
+    if (typeof from.payloadDigest !== 'string' || from.payloadDigest !== knowledgeContentDigest(payload)) return false
+    if (canonicalKnowledgeJson(from.dependencies) !== canonicalKnowledgeJson(dependencies)) return false
     const activeCount = activeEvents(ledger.events.filter(event => Number.isInteger(event.seq) && event.seq <= ledger.lastSeq)).length
     return from.ledgerSeq === ledger.lastSeq &&
       (from.semanticRevision ?? null) === passRevision(inScope) &&
       (from.semanticEnabled ?? null) === semanticEnabled &&
       from.semanticPasses === inScope.length &&
-      from.events === activeCount
+      from.events === activeCount &&
+      (from.channelsRevision ?? null) === (channelsRevision ?? null)
   }
 
   /** 只读派生：与 rebuildStoryKnowledge 同源同参，但不写 knowledge.json（只读工具路径用）。 */
-  deriveStoryKnowledge(storyId, ledger, passes) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
-    let nativeEvents = []
-    try { nativeEvents = readHostSessionEvidence(this.ctx, this.sessionForStory(storyId)).events } catch {
-      // 与落盘重建一致：无经核验正文时不替代文本。
-    }
-    return deriveKnowledge(ledger.events, {
-      cards: this.castOf(story),
+  deriveStoryKnowledge(storyId, ledger = null, passes = null, snapshot = null) {
+    const snap = snapshot && snapshot.storyId === storyId ? snapshot : this.knowledgeSnapshot(storyId)
+    const payload = deriveKnowledge(snap.ledger.events, {
+      cards: snap.cast.map(card => card.id),
       storyId,
-      lastSeq: ledger.lastSeq,
+      lastSeq: snap.ledger.lastSeq,
       at: Date.now(),
-      semanticPasses: passes,
-      semanticEnabled: this.semanticConfigFor(story).enabled,
-      nativeEvents: nativeEvents ?? [],
+      semanticPasses: snap.passes,
+      semanticEnabled: snap.semanticEnabled,
+      nativeEvents: snap.nativeEvents,
+      channels: snap.channels,
+      dependencies: snap.dependencies,
     })
+    return stampKnowledgePayload(payload)
   }
 
-  knowledgeView(storyId, assembly = null, { persist = true } = {}) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
-    const dir = this.storyDir(storyId)
-    const fileStampFor = () => [LEDGER_FILE, 'semantic-passes.jsonl', KNOWLEDGE_FILE]
-      .map(name => fileStamp(join(dir, name)) ?? 'missing')
-      .join('|')
+  /**
+   * 同一装配的已验证 payload 可复用（暖路径）：必须由本实例写入、payload 身份未替换、
+   * 且按当前权威快照重新计算的明细/内容摘要仍新鲜；磁盘 stale 或 persist=false 也不影响
+   * 已在本实例验证过的装配。任意调用方传入的 assembly.knowledge 不凭自身字段自证。
+   */
+  _knowledgeViewWithSnapshot(storyId, assembly = null, { persist = true } = {}) {
+    // 仅 promptPartsForStory 注册的同步装配作用域可复用权威快照。作用域由本模块
+    // 私有 WeakMap 登记并在装配 finally 中移除，调用方无法凭传入对象自证。
+    const rawScope = assembly && typeof assembly === 'object' ? knowledgeAssemblyScopes.get(assembly) : null
+    const scope = rawScope && rawScope.active && rawScope.owner === this && rawScope.storyId === storyId ? rawScope : null
+    let snapshot
+    if (scope?.snapshot) {
+      snapshot = scope.snapshot
+    } else {
+      snapshot = this.knowledgeSnapshot(storyId)
+      if (scope) scope.snapshot = snapshot
+    }
+    const { expected } = snapshot
     const verified = assembly && typeof assembly === 'object' ? verifiedKnowledgeViews.get(assembly) : null
-    if (verified && verified.payload === assembly.knowledge && verified.stamp === fileStampFor()) {
-      return verified.payload
+    if (verified && verified.owner === this && verified.storyId === storyId && verified.payload === assembly.knowledge) {
+      // 同一同步装配窗口内，该 payload 已对同一份快照验证过；同步执行期间没有外部
+      // 交错写入，重复整份摘要校验没有新信息，直接复用已验证结果。
+      if (scope?.verifiedPayload === assembly.knowledge) return { payload: assembly.knowledge, snapshot }
+      if (this.knowledgeIsFresh(assembly.knowledge, expected)) {
+        if (scope) scope.verifiedPayload = assembly.knowledge
+        return { payload: assembly.knowledge, snapshot }
+      }
     }
-    // CA-01：新鲜度只能对当前账本证明。账本损坏或"历史账本缺失"都 fail-closed；
-    // 不信任调用方传入的 assembly.ledger / assembly.knowledge 自证。
-    const ledgerForKnowledge = assertLedgerInitializable(dir, '认知读取')
-    const passes = readPasses(dir)
-    const inScope = passes.filter(pass => Number(pass?.window?.toSeq) <= ledgerForKnowledge.lastSeq)
-    const semanticEnabled = this.semanticConfigFor(story).enabled
-    const expected = { storyId, ledger: ledgerForKnowledge, inScope, semanticEnabled }
-    const onDisk = readKnowledge(dir)
+    // CA-01：新鲜度只能对当前权威快照证明。账本损坏或"历史账本缺失"都 fail-closed。
+    const onDisk = readKnowledge(snapshot.dir)
     let payload = null
-    // 只接受"带合法新鲜度证明且与当前权威视图一致"的 assembly.knowledge；
-    // 伪造/过期的真值对象（例如 {} 或缺字段的旧结构）一律不当作视图。
-    if (this.knowledgeIsFresh(assembly?.knowledge, expected) &&
-        this.knowledgeIsFresh(onDisk, expected) &&
-        JSON.stringify(onDisk) === JSON.stringify(assembly.knowledge)) {
-      payload = assembly.knowledge
-    }
-    if (!payload) {
-      if (this.knowledgeIsFresh(onDisk, expected)) {
-        payload = onDisk
-      } else {
-        // 只迁移可丢弃的派生文件，不修改旧账本；分支也不能继续沿用父故事的视图标识。
-        // 语义批次不改变 ledgerSeq，所以新鲜度还要比对完整批次修订与实际派生配置。
-        payload = persist ? this.rebuildStoryKnowledge(storyId) : this.deriveStoryKnowledge(storyId, ledgerForKnowledge, passes)
-        if (!this.knowledgeIsFresh(payload, expected)) {
-          throw new Error('派生知识无法证明与当前账本一致，已拒绝使用陈旧或损坏的认知视图')
-        }
+    if (this.knowledgeIsFresh(onDisk, expected)) {
+      payload = onDisk
+    } else {
+      // 只迁移可丢弃的派生文件，不修改旧账本；分支也不能继续沿用父故事的视图标识。
+      // 语义批次不改变 ledgerSeq，所以新鲜度还要比对批次/宿主证据/卡/别名/配置等完整依赖。
+      payload = persist ? this.rebuildStoryKnowledge(storyId, snapshot) : this.deriveStoryKnowledge(storyId, snapshot.ledger, snapshot.passes, snapshot)
+      if (!this.knowledgeIsFresh(payload, expected)) {
+        throw new Error('派生知识无法证明与当前账本一致，已拒绝使用陈旧或损坏的认知视图')
       }
     }
-    if (assembly) {
-      assembly.passes = passes
+    if (assembly && typeof assembly === 'object') {
+      assembly.passes = snapshot.passes
       assembly.knowledge = payload
-      if (typeof assembly === 'object') {
-        const stamp = fileStampFor()
-        if (!stamp.endsWith('|missing')) verifiedKnowledgeViews.set(assembly, { payload, stamp })
-      }
+      verifiedKnowledgeViews.set(assembly, { owner: this, payload, storyId })
     }
-    return payload
+    if (scope) scope.verifiedPayload = payload
+    return { payload, snapshot }
+  }
+
+  knowledgeView(storyId, assembly = null, options = {}) {
+    return this._knowledgeViewWithSnapshot(storyId, assembly, options).payload
   }
 
   /** 低频语义整理的运行入口。这里不决定"有没有重要事件"，只执行已经写明的到期规则。 */
@@ -4802,13 +4956,10 @@ export class RoleplayLabService extends Service {
     const knowledge = this.knowledgeView(storyId)
     const config = semanticConfig({ ...this.semanticConfigFor(story), ...(override ?? {}) })
     // B3：渠道/回执摘要随语义批次进入提示；没有记录时模型不得凭空产生远程 H。
-    let channelRows = []
-    try {
-      const channelState = loadChannels(dir)
-      if (channelState) channelRows = channelBriefs(channelState, { limit: 24 })
-    } catch {
-      channelRows = []
-    }
+    // A01/A03：原始渠道状态交给 runner；runner 内部给提示词生成摘要，并把原始状态交给
+    // gateCandidates 复验 channel-receipt 授权（两处不能混用同一形态）。
+    let channelState = null
+    try { channelState = loadChannels(dir) } catch { channelState = null }
     const invoke = this.semanticCall ?? (request => this.defaultSemanticCall(request, config, { storyId }))
     const call = async request => {
       await this.assertBranchable(storyId)
@@ -4824,7 +4975,7 @@ export class RoleplayLabService extends Service {
       cast,
       aliases: story.authorControl?.aliases ?? [],
       facts: knowledge?.facts ?? [],
-      channels: channelRows,
+      channels: channelState,
       query,
       nativeEvents: this.nativeEventsForStory(storyId),
       call,
@@ -4892,6 +5043,7 @@ export class RoleplayLabService extends Service {
         const story = this.storyMeta(id)
         return story ? this.castNames(story) : []
       },
+      nativeEvents: id => this.nativeEventsForStory(id),
       // 只读观察点：与主链路同源校验/派生，不写盘；陈旧/损坏视图不降级为空事实冒充新鲜。
       knowledgeFacts: id => this.knowledgeView(id, null, { persist: false }).facts ?? [],
       semanticDefaults: id => this.semanticDefaultsFor(id),
@@ -4926,6 +5078,9 @@ export class RoleplayLabService extends Service {
     // 走与前台一致的 knowledgeView，缺失/过期时先重建，账本损坏时 fail-closed。
     const knowledge = this.knowledgeView(storyId)
     const config = this.semanticConfigFor(story)
+    // A01：后台批次同样携带原始渠道状态，channel-receipt 授权才能被门禁/消费端复验。
+    let channelState = null
+    try { channelState = loadChannels(storyDir) } catch { channelState = null }
     const invoke = this.semanticCall ?? (request => this.defaultSemanticCall(request, config, { storyId }))
     const call = async request => {
       await this.assertBranchable(storyId)
@@ -4941,6 +5096,7 @@ export class RoleplayLabService extends Service {
       cast,
       aliases: story.authorControl?.aliases ?? [],
       facts: knowledge?.facts ?? [],
+      channels: channelState,
       nativeEvents: this.nativeEventsForStory(storyId),
       call,
       config,
@@ -5059,14 +5215,11 @@ export class RoleplayLabService extends Service {
     }
   }
 
-  rebuildStoryKnowledge(storyId) {
-    const story = this.storyMeta(storyId)
-    if (!story) throw new Error('故事不存在')
-    let nativeEvents = []
-    try { nativeEvents = readHostSessionEvidence(this.ctx, this.sessionForStory(storyId)).events } catch {
-      // No verified body: long excerpts remain unavailable; never substitute text.
-    }
-    return rebuildKnowledge(this.storyDir(storyId), { cards: this.castOf(story), semanticEnabled: this.semanticConfigFor(story).enabled, nativeEvents })
+  rebuildStoryKnowledge(storyId, snapshot = null) {
+    const snap = snapshot && snapshot.storyId === storyId ? snapshot : this.knowledgeSnapshot(storyId)
+    const payload = this.deriveStoryKnowledge(storyId, snap.ledger, snap.passes, snap)
+    writeJsonFile(join(snap.dir, KNOWLEDGE_FILE), payload)
+    return payload
   }
 
   /** 工作台用的聚合视图：账本 + 候选 + 认知。 */
@@ -5119,42 +5272,50 @@ export class RoleplayLabService extends Service {
   memoryDocsFor(storyId, assembly = null, { persist = true } = {}) {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
-    const dir = this.storyDir(storyId)
-    const ledger = assertLedgerReadable(assembly?.ledger ?? readLedger(dir), '记忆读取')
-    const knowledge = this.knowledgeView(storyId, assembly, { persist })
-    const cast = this.castNames(story)
-    const sessionId = this.sessionForStory(storyId)
+    // 与知识视图共用同一份权威快照：账本/卡集/别名/宿主原文/渠道/批次/配置都来自它，
+    // 不读取 assembly.ledger / assembly.active 等调用方自带字段。
+    const { payload: knowledge, snapshot } = this._knowledgeViewWithSnapshot(storyId, assembly, { persist })
+    if (snapshot.cardResolutionError) throw snapshot.cardResolutionError
+    const ledger = snapshot.ledger
+    const cast = snapshot.cast.map(({ id, name }) => ({ id, name }))
+    const authorAliases = snapshot.aliases
     let authorInputTrust = new Map()
-    let nativeEvidence = null
     try {
-      nativeEvidence = readHostSessionEvidence(this.ctx, sessionId)
-      const nativeSession = this.evidenceSessions?.get(String(sessionId))?.deref()
+      if (snapshot.hostEvidence.status !== 'available') throw new Error('宿主原文证据不可用')
+      const nativeSession = this.evidenceSessions?.get(String(snapshot.hostEvidence.sessionId))?.deref()
       authorInputTrust = authorInputTrustFor({
         events: ledger.events,
-        nativeEvents: nativeEvidence.events,
-        sessionId,
+        nativeEvents: snapshot.nativeEvents,
+        sessionId: snapshot.hostEvidence.sessionId,
         visibleSeqs: nativeSession?.surface?.nodes ? [...nativeSession.surface.nodes] : null,
       })
     } catch {
       // 无宿主证据时保持空信任集：行动仍是正文记录，不升级为作者行动。
     }
     const playerCardId = story.playerCardId ?? null
-    // 叙事全文核验同样依赖宿主原文；仅把 trustedAuthorInputs 放入键会在
-    // 宿主证据从不可用恢复后继续复用缺失叙事文档的旧索引。快照指纹变化即失效。
-    const nativeEvidenceFingerprint = nativeEvidence?.fingerprint ?? null
-    const key = sha256(JSON.stringify({ events: ledger.events, knowledge: { ...knowledge, rebuiltFrom: undefined }, cast, authorControl: story.authorControl, playerCardId, trustedAuthorInputs: [...authorInputTrust.keys()].sort(), nativeEvidenceFingerprint, derivation: KNOWLEDGE_DERIVATION_VERSION, selection: MEMORY_SELECTION_VERSION, narrativeSelection: NARRATIVE_FACT_SELECTION_VERSION }))
+    // 记忆键同样绑定完整依赖指纹（含宿主原文内容摘要、账本、卡/别名、语义批次、渠道、
+    // 配置/政策与知识 payload 摘要）：原文恢复/卡或别名变化/撤回/批次变化都会失效。
+    const key = sha256(canonicalKnowledgeJson({
+      storyId,
+      dependencies: snapshot.dependencies,
+      knowledgeDigest: knowledge?.rebuiltFrom?.payloadDigest ?? knowledgeContentDigest(knowledge),
+      cast,
+      authorControl: story.authorControl ?? null,
+      playerCardId,
+      trustedAuthorInputs: [...authorInputTrust.keys()].sort(),
+      derivation: KNOWLEDGE_DERIVATION_VERSION,
+      selection: MEMORY_SELECTION_VERSION,
+      narrativeSelection: NARRATIVE_FACT_SELECTION_VERSION,
+    }))
     const cached = this.memoryCache.get(storyId)
     if (cached && cached.key === key) {
       this.memoryCache.delete(storyId)
       this.memoryCache.set(storyId, cached)
       return cached
     }
-    const authorAliases = story && story.authorControl && Array.isArray(story.authorControl.aliases)
-      ? story.authorControl.aliases.map(String).filter(alias => alias.trim() !== '')
-      : []
-    const active = assembly?.active ?? activeEvents(ledger.events)
+    const active = activeEvents(ledger.events)
     const built = buildMemoryIndex({ events: active, knowledge, cast, authorAliases, playerCardId, authorInputTrust })
-    const nativeEvents = nativeEvidence?.events ?? []
+    const nativeEvents = snapshot.nativeEvents
     // 历史叙事原文必须与结构化记忆使用同一份可见性元数据（秘密、撤回、未决绑定）。
     const narrative = buildNarrativeFactDocs({ events: active, cast, authorAliases, playerCardId, nativeEvents, knowledge })
     const entry = { key, docs: built.docs, quarantined: built.quarantined, index: new MemoryIndex(built.docs), narrativeDocs: narrative.docs, narrativeIndex: new MemoryIndex(narrative.docs), narrativeDiagnostics: narrative.diagnostics, cast }
@@ -7117,6 +7278,10 @@ export class RoleplayLabService extends Service {
     const evidenceLedger = assertLedgerReadable(readLedger(dir), '提示装配')
     // Shared only by synchronous reads in this assembly. Re-read before accepting evidence.
     const assembly = { ledger: evidenceLedger }
+    // 本装配的权威快照只在本次同步装配内复用；返回或抛错即失效。
+    const knowledgeScope = { owner: this, storyId, active: true, snapshot: null, verifiedPayload: null }
+    knowledgeAssemblyScopes.set(assembly, knowledgeScope)
+    try {
     const cardIds = Array.isArray(story.cardIds) && story.cardIds.length > 0
       ? story.cardIds
       : (story.cardId ? [story.cardId] : [])
@@ -7690,6 +7855,10 @@ export class RoleplayLabService extends Service {
       parts.meta.stage2ContextBudget = budgetChars
     }
     return parts
+    } finally {
+      knowledgeScope.active = false
+      knowledgeAssemblyScopes.delete(assembly)
+    }
   }
 
   /**
@@ -8484,7 +8653,6 @@ async function route(req, res, service) {
     const atSeq = Number(body.atSeq)
     if (!childEvents.slice(0, (child.inheritedEventCount ?? child.live?.inheritedEventCount)).some(event => event.seq === atSeq)) throw new Error('宿主分支切点不在子会话继承历史中。')
     const inspected = inspectOfficialFork(service, { ...body, parent, child, atSeq })
-    if (inspected.existing) { sendJson(res, 200, inspected); return }
     const adoptInput = {
       parentSessionId: body.parentSessionId, childSessionId: body.childSessionId,
       parentStoryId: inspected.parentStoryId ?? inspected.parentStory?.id,
@@ -8497,7 +8665,10 @@ async function route(req, res, service) {
       const currentChild = await sessionRecord(service.ctx, body.childSessionId)
       if (!currentParent || !currentChild) throw new Error('官方分支来源无法再次核验。')
       const checked = inspectOfficialFork(service, { ...body, parent: currentParent, child: currentChild, atSeq })
-      if (!['ready', 'confirmation-required'].includes(checked.status)) throw new Error('官方分支来源或恢复证据已变化。')
+      if (inspected.existing) {
+        // B05：binding 已写而 registry 未落盘的崩溃窗口，只有最新宿主快照仍能证明同一恢复记录时才允许补写 claim；不得静默返回成功。
+        if (checked.status !== 'restored' || checked.existing !== true || checked.storyId !== inspected.storyId || checked.parentStoryId !== inspected.parentStoryId || checked.atSeq !== atSeq) throw new Error('官方分支来源或恢复证据已变化。')
+      } else if (!['ready', 'confirmation-required'].includes(checked.status)) throw new Error('官方分支来源或恢复证据已变化。')
       // Bind verification and restoration to this same fresh host snapshot.
       // Never restore the discovery-time objects after validating newer ones.
       adoptInput.parentStoryId = checked.parentStoryId ?? checked.parentStory?.id

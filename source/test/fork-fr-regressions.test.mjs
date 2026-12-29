@@ -11,26 +11,46 @@ import { decideProposal, listProposals } from '../store.js'
 
 // FR-02：嵌套 Fork 前缀同时含祖先会话（P）与直接父会话（C）的行。
 const prefix = [
-  { seq: 1, kind: 'turn', storyId: 'story-p', evidence: { sessionId: 'P-sess', messageSeq: 4, turnSeq: 6 } },
-  { seq: 2, kind: 'turn', storyId: 'story-c', evidence: { sessionId: 'C-sess', messageSeq: 7, turnSeq: 9 } },
+  { seq: 1, kind: 'turn', storyId: 'story-p', recordedAt: 100, evidence: { sessionId: 'P-sess', messageSeq: 4, turnSeq: 6 } },
+  { seq: 2, kind: 'turn', storyId: 'story-c', recordedAt: 200, evidence: { sessionId: 'C-sess', messageSeq: 7, turnSeq: 9 } },
 ]
 
 test('FR-02 nested fork keeps pending proposals from ancestor and direct-parent sessions', () => {
   const rows = [
-    { kind: 'proposal', id: 'p-0001', storyId: 'story-p', evidence: { sessionId: 'P-sess', messageSeq: 4 } },
-    { kind: 'proposal', id: 'p-0002', storyId: 'story-c', evidence: { sessionId: 'C-sess', messageSeq: 7 } },
+    { kind: 'proposal', id: 'p-0001', storyId: 'story-p', createdAt: 50, evidence: { sessionId: 'P-sess', messageSeq: 4 } },
+    { kind: 'proposal', id: 'p-0002', storyId: 'story-c', createdAt: 60, evidence: { sessionId: 'C-sess', messageSeq: 7 } },
     { kind: 'proposal', id: 'p-0003', storyId: 'story-c', evidence: { sessionId: 'C-sess', messageSeq: 11 } },
     { kind: 'proposal', id: 'p-0004', storyId: 'story-c', evidence: { quote: 'auto settled without session' } },
-    { kind: 'decision', id: 'd-1', proposalId: 'p-0001', decision: 'reject' },
-    { kind: 'decision', id: 'd-2', proposalId: 'p-0002', decision: 'reject' },
-    { kind: 'decision', id: 'd-3', proposalId: 'p-0003', decision: 'reject' },
-    { kind: 'decision', id: 'd-4', proposalId: 'p-0004', decision: 'reject' },
+    { kind: 'decision', id: 'd-1', proposalId: 'p-0001', decision: 'reject', decidedAt: 70 },
+    { kind: 'decision', id: 'd-2', proposalId: 'p-0002', decision: 'reject', decidedAt: 80 },
+    { kind: 'decision', id: 'd-3', proposalId: 'p-0003', decision: 'reject', decidedAt: 90 },
+    { kind: 'decision', id: 'd-4', proposalId: 'p-0004', decision: 'reject', decidedAt: 95 },
   ]
   const kept = filterProposals(rows, prefix, 'C-sess')
   assert.deepEqual(kept.map(row => row.id ?? row.proposalId), ['p-0001', 'p-0002', 'p-0004', 'd-1', 'd-2', 'd-4'])
   const unprovable = kept.find(row => row.id === 'p-0004')
   assert.deepEqual(unprovable.forkInheritance, { timing: 'unprovable', reason: 'missing-session-message-sequence', parentSessionId: 'C-sess' })
   assert.equal(kept.some(row => row.id === 'p-0003'), false, 'proposal after the nested cutoff must stay dropped')
+  // Phase04 A05：缺时序证据的旧裁决不继承；提案本身可证在切点前时保留为 pending。
+  const legacyPrefix = prefix.map(({ recordedAt, ...event }) => event)
+  const legacyRows = rows.slice(0, 4).map(row => {
+    const { createdAt, ...rest } = row
+    return createdAt === undefined ? rest : { ...rest, createdAt }
+  })
+  const legacyKept = filterProposals([
+    ...legacyRows,
+    { kind: 'decision', id: 'd-1', proposalId: 'p-0001', decision: 'reject' },
+    { kind: 'decision', id: 'd-2', proposalId: 'p-0002', decision: 'reject' },
+    { kind: 'decision', id: 'd-4', proposalId: 'p-0004', decision: 'reject' },
+  ], legacyPrefix, 'C-sess')
+  assert.deepEqual(legacyKept.map(row => row.id ?? row.kind), ['p-0001', 'p-0002', 'p-0004'])
+  // 缺 decidedAt 的旧决策即使前缀有入账时间也不能继承。
+  const noDecisionTime = filterProposals([
+    ...rows.slice(0, 2),
+    { kind: 'decision', id: 'd-1', proposalId: 'p-0001', decision: 'reject' },
+    { kind: 'decision', id: 'd-2', proposalId: 'p-0002', decision: 'reject' },
+  ], prefix, 'C-sess')
+  assert.deepEqual(noDecisionTime.map(row => row.id ?? row.kind), ['p-0001', 'p-0002'])
   // 已采纳候选（前缀 sourceProposal 引用）即使没有 session 归属也保留。
   const adopted = filterProposals([{ kind: 'proposal', id: 'p-0009', evidence: {} }], [...prefix, { seq: 3, kind: 'author', storyId: 'story-c', sourceProposal: 'p-0009', evidence: { sessionId: 'C-sess', messageSeq: 7 } }], 'C-sess')
   assert.deepEqual(adopted.map(row => row.id), ['p-0009'])

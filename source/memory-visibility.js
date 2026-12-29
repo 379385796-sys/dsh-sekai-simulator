@@ -18,7 +18,7 @@
  *
  * 不变量：不改原始账本、不全局删除历史、不把 belief/heard 升级为事实。
  */
-import { conservativeOverlap, linkTextToFact, partialOverlap, retractionOverlap, stableFactId, weakOverlap } from './evidence-link.js'
+import { conservativeOverlapFromShape, contrastGroupIndexes, linkFragments, linkTerms, normalizeLinkText, overlapShapeFromPrepared, overlapUnits, partialOverlapFromShape, retractionOverlapFromShape, stableFactId, weakOverlapFromShape } from './evidence-link.js'
 import { PRESENCE_STATUS, presenceNames, resolvePresence } from './stage2/presence.js'
 
 export const MEMORY_VISIBILITY_VERSION = 'secret-scope/2'
@@ -86,6 +86,7 @@ export function resolveMemoryAudience({ story = null, scene = null, cast = [] } 
  * 在受限视角下同样不外显，避免「借主观信念/转述原话把秘密带进共享帧」。
  */
 export function attachSecretVisibility(docs, knowledge, { cast = [] } = {}) {
+  const lower = value => normalizeLinkText(value).toLowerCase()
   const castNames = (Array.isArray(cast) ? cast : []).map(card => String(card?.name ?? '')).filter(Boolean)
   const facts = Array.isArray(knowledge?.facts) ? knowledge.facts : []
   const retracted = Array.isArray(knowledge?.retractedFacts) ? knowledge.retractedFacts : []
@@ -93,15 +94,40 @@ export function attachSecretVisibility(docs, knowledge, { cast = [] } = {}) {
     fact && Array.isArray(fact.secretFrom) && fact.secretFrom.length > 0 &&
     String(fact.proposition ?? '').trim() !== '' && norm(fact.proposition).length >= 3)
   if (secrets.length === 0 && retracted.length === 0) return docs
+
+  // 角色名单元只与 cast 有关：在文档循环外预计算一次。
+  const excludedUnits = new Set()
+  for (const name of castNames) {
+    for (const unit of overlapUnits(name)) excludedUnits.add(unit)
+  }
+
   // 旧账本事实可能没有持久化 stableId；仍按归一化命题重算，避免审计稳定 ID 与文本关联都失效。
   const stableIdOf = fact => {
     if (fact?.stableId) return String(fact.stableId)
     return String(fact?.proposition ?? '').trim() === '' ? null : stableFactId(fact.proposition)
   }
-  const knownStableIds = new Set([
-    ...facts.map(stableIdOf),
-    ...retracted.map(stableIdOf),
-  ].filter(Boolean))
+  // 每条事实只准备一次：内容单元、角色名排除后的单元、链接词/片段、证据事件集合。
+  const prepareFact = fact => {
+    const proposition = String(fact?.proposition ?? '')
+    const rawUnits = overlapUnits(proposition)
+    return {
+      fact,
+      stableId: stableIdOf(fact),
+      proposition: fact.proposition,
+      eventIds: new Set([
+        ...(Array.isArray(fact?.evidence?.eventIds) ? fact.evidence.eventIds : []),
+        ...(Array.isArray(fact?.evidence?.retractEventIds) ? fact.evidence.retractEventIds : []),
+      ].map(String)),
+      rawUnits,
+      filteredUnits: rawUnits.filter(unit => !excludedUnits.has(unit)),
+      terms: linkTerms(fact),
+      fragments: linkFragments(fact),
+    }
+  }
+  const knownStableIds = new Set([...facts.map(stableIdOf), ...retracted.map(stableIdOf)].filter(Boolean))
+  const secretPrep = secrets.map(prepareFact)
+  const retractedPrep = retracted.map(prepareFact)
+
   // R2：记录每个 watch 词项被多少条受限事实共用，用于标记弱关联证据。
   const watchCounts = new Map()
   for (const fact of secrets) {
@@ -115,8 +141,14 @@ export function attachSecretVisibility(docs, knowledge, { cast = [] } = {}) {
     const haystack = [
       doc.text, doc.proposition, ...(Array.isArray(doc.semanticPropositions) ? doc.semanticPropositions : []),
     ].filter(Boolean).join('\n')
+    const flat = lower(haystack)
+    // 文本侧词元与对照组成员每文档只算一次，而不是每 (文档, 事实) 对重算。
+    const textUnits = new Set(overlapUnits(flat))
+    const textGroupsPresent = contrastGroupIndexes(textUnits)
     const auditStableIds = Array.isArray(doc.auditStableIds) ? doc.auditStableIds.map(String) : []
+    const auditStableIdSet = new Set(auditStableIds)
     const auditFactIds = Array.isArray(doc.auditFactIds) ? doc.auditFactIds.map(String) : []
+    const auditFactIdSet = new Set(auditFactIds)
     // 输出审计已判定为“猜测/转述”的引语，在记忆帧里保留为主观表述而不是越权披露。
     // 只按稳定 ID 关联；没有审计证据的文档仍按命题/watch 文本关联。
     const hedgedStableIds = new Set((Array.isArray(doc.auditRefs) ? doc.auditRefs : [])
@@ -124,19 +156,48 @@ export function attachSecretVisibility(docs, knowledge, { cast = [] } = {}) {
       .map(ref => String(ref.stableId)))
     const undetermined = []
     const bindings = []
+    let bindingKeys = null
+    // 同一个 (文档, 事实) 的 overlapShape 被保守/部分/弱关联共享，只计算一次。
+    const shapeCache = new Map()
+    const defaultShapeOf = f => {
+      if (!shapeCache.has(f)) shapeCache.set(f, overlapShapeFromPrepared(f.rawUnits, textUnits, textGroupsPresent))
+      return shapeCache.get(f)
+    }
+    const linkOf = f => {
+      if (flat === '') return { status: 'none' }
+      const term = f.terms.find(item => flat.includes(item.key))
+      if (term) return { status: 'bound', basis: term.basis, term: term.term, key: term.key }
+      const fragment = f.fragments.find(item => flat.includes(item.key))
+      if (fragment) return { status: 'undetermined', basis: 'fragment', term: fragment.term, key: fragment.key }
+      return { status: 'none' }
+    }
+    const weakOf = f => {
+      const shape = f.rawUnits.length >= 4
+        ? defaultShapeOf(f)
+        : overlapShapeFromPrepared(f.rawUnits, textUnits, textGroupsPresent, { minFactUnits: 1 })
+      return weakOverlapFromShape(shape, excludedUnits)
+    }
+    const retractionOf = f => {
+      if (f.filteredUnits.length === 0) return null
+      const shape = overlapShapeFromPrepared(f.rawUnits, textUnits, textGroupsPresent, { minFactUnits: 1, requireNumeric: false })
+      return retractionOverlapFromShape(shape, f.filteredUnits, excludedUnits)
+    }
     // 只诊断“仅凭宽泛 watch 才能关联”的情况：正文含完整命题时仍是强证据，不加歧义标记。
-    const ambiguityOf = fact => {
-      const link = linkTextToFact(haystack, fact)
+    const ambiguityOf = f => {
+      const link = linkOf(f)
       if (link.status !== 'bound' || link.basis !== 'watch') return null
       const key = norm(link.term)
       if (key.length <= 2) return { term: link.term, reason: 'watch-term-too-broad' }
       if ((watchCounts.get(key) ?? 0) > 1) return { term: link.term, reason: 'watch-shared-by-multiple-facts' }
       return null
     }
-    const bind = (fact, basis, term, isRetracted) => {
-      const factStableId = stableIdOf(fact)
+    const bind = (f, basis, term, isRetracted) => {
+      const fact = f.fact
+      const factStableId = f.stableId
       const key = `${factStableId ?? fact.id}|${isRetracted ? 'retracted' : 'active'}`
-      if (bindings.some(item => item.key === key)) return
+      if (bindingKeys === null) bindingKeys = new Set()
+      if (bindingKeys.has(key)) return
+      bindingKeys.add(key)
       const binding = {
         key,
         factId: fact.id,
@@ -152,7 +213,7 @@ export function attachSecretVisibility(docs, knowledge, { cast = [] } = {}) {
         subjective: !isRetracted && factStableId ? hedgedStableIds.has(String(factStableId)) : false,
       }
       if (!isRetracted) {
-        const ambiguity = ambiguityOf(fact)
+        const ambiguity = ambiguityOf(f)
         if (ambiguity) Object.assign(binding, { ambiguous: true, ambiguity: ambiguity.reason, ambiguousTerm: ambiguity.term })
       }
       bindings.push(binding)
@@ -160,82 +221,76 @@ export function attachSecretVisibility(docs, knowledge, { cast = [] } = {}) {
     const docEventIds = new Set([
       doc.evidenceId, doc.eventId, ...(Array.isArray(doc.sourceEventIds) ? doc.sourceEventIds : []),
     ].filter(Boolean).map(String))
-    const eventIdsOf = fact => new Set([
-      ...(Array.isArray(fact?.evidence?.eventIds) ? fact.evidence.eventIds : []),
-      ...(Array.isArray(fact?.evidence?.retractEventIds) ? fact.evidence.retractEventIds : []),
-    ].map(String))
-    for (const fact of secrets) {
+    for (const f of secretPrep) {
+      const fact = f.fact
       // 1) 账本里已有明确来源的说话人审计：整段文档继承该事实的权限约束。
       //    只接受稳定 ID 的审计；旧审计只有序号 ID，跨重建可能错配，不绑定。
-      const factStableId = stableIdOf(fact)
-      if (factStableId && auditStableIds.includes(factStableId)) {
-        bind(fact, 'speaker-audit', 'stable-id', false)
+      if (f.stableId && auditStableIdSet.has(f.stableId)) {
+        bind(f, 'speaker-audit', 'stable-id', false)
         continue
       }
       // 2) 文档直接由该事实的证据事件派生：事件 ID 是比词面更强的绑定。
       //    作者事件、正文事件、事实索引文档都保留 evidenceId/sourceEventIds。
-      const factEventIds = eventIdsOf(fact)
-      if ([...docEventIds].some(eventId => factEventIds.has(eventId))) {
-        bind(fact, 'event-id', 'event-id', false)
+      if ([...docEventIds].some(eventId => f.eventIds.has(eventId))) {
+        bind(f, 'event-id', 'event-id', false)
         continue
       }
-      const link = linkTextToFact(haystack, fact)
-      if (link.status === 'bound') bind(fact, link.basis, link.term, false)
+      const link = linkOf(f)
+      if (link.status === 'bound') bind(f, link.basis, link.term, false)
       else {
         // 旁白改写/摘要复述：完整命题未逐字出现时，只接受高覆盖的保守重合。
         // fragment-only 仍不升级为绑定，避免“4721”这类片段把整段误绑为秘密。
-        const conservative = conservativeOverlap(haystack, fact)
-        if (conservative) bind(fact, conservative.basis, conservative.term, false)
+        const conservative = conservativeOverlapFromShape(defaultShapeOf(f))
+        if (conservative) bind(f, conservative.basis, conservative.term, false)
         else if (link.status === 'undetermined') {
-          undetermined.push({ factId: fact.id, stableId: factStableId, term: link.term, reason: 'fragment-only-match' })
-        } else if (auditFactIds.includes(String(fact.id))) {
-          undetermined.push({ factId: fact.id, stableId: factStableId, reason: 'audit-fact-id-without-stable-id' })
+          undetermined.push({ factId: fact.id, stableId: f.stableId, term: link.term, reason: 'fragment-only-match' })
+        } else if (auditFactIdSet.has(String(fact.id))) {
+          undetermined.push({ factId: fact.id, stableId: f.stableId, reason: 'audit-fact-id-without-stable-id' })
         } else {
-          const partial = partialOverlap(haystack, fact)
-          if (partial) undetermined.push({ factId: fact.id, stableId: factStableId, term: partial.term, reason: 'partial-overlap' })
+          const partial = partialOverlapFromShape(defaultShapeOf(f))
+          if (partial) undetermined.push({ factId: fact.id, stableId: f.stableId, term: partial.term, reason: 'partial-overlap' })
           else {
-            const weak = weakOverlap(haystack, fact, { names: castNames })
-            if (weak) undetermined.push({ factId: fact.id, stableId: factStableId, term: weak.term, reason: 'weak-overlap' })
+            const weak = weakOf(f)
+            if (weak) undetermined.push({ factId: fact.id, stableId: f.stableId, term: weak.term, reason: 'weak-overlap' })
           }
         }
       }
     }
-    for (const fact of retracted) {
-      const factStableId = stableIdOf(fact)
-      if (factStableId && auditStableIds.includes(factStableId)) {
-        bind(fact, 'speaker-audit', 'stable-id', true)
+    for (const f of retractedPrep) {
+      const fact = f.fact
+      if (f.stableId && auditStableIdSet.has(f.stableId)) {
+        bind(f, 'speaker-audit', 'stable-id', true)
         continue
       }
       // 撤回目标事件 ID 直接命中旧正文：不依赖“撤回时补 watch”。
-      const factEventIds = eventIdsOf(fact)
-      if ([...docEventIds].some(eventId => factEventIds.has(eventId))) {
-        bind(fact, 'event-id', 'event-id', true)
+      if ([...docEventIds].some(eventId => f.eventIds.has(eventId))) {
+        bind(f, 'event-id', 'event-id', true)
         continue
       }
-      const link = linkTextToFact(haystack, fact)
-      if (link.status === 'bound') bind(fact, link.basis, link.term, true)
+      const link = linkOf(f)
+      if (link.status === 'bound') bind(f, link.basis, link.term, true)
       else {
         // 旧账本/无 watch 的撤回：用比 active secret 更保守的短事实关联；
         // 未决时 fail-closed，仍不把旧正文无条件当作公开内容。
-        const overlap = retractionOverlap(haystack, fact, { names: castNames })
+        const overlap = retractionOf(f)
         if (overlap?.status === 'bound') {
-          bind(fact, overlap.basis, overlap.term, true)
+          bind(f, overlap.basis, overlap.term, true)
           continue
         }
         if (overlap?.status === 'undetermined') {
-          undetermined.push({ factId: fact.id, stableId: factStableId, term: overlap.term, reason: 'retraction-overlap-undetermined', retracted: true })
+          undetermined.push({ factId: fact.id, stableId: f.stableId, term: overlap.term, reason: 'retraction-overlap-undetermined', retracted: true })
           continue
         }
-        const conservative = conservativeOverlap(haystack, fact)
-        if (conservative) bind(fact, conservative.basis, conservative.term, true)
+        const conservative = conservativeOverlapFromShape(defaultShapeOf(f))
+        if (conservative) bind(f, conservative.basis, conservative.term, true)
         else if (link.status === 'undetermined') {
-          undetermined.push({ factId: fact.id, stableId: factStableId, term: link.term, reason: 'fragment-only-match', retracted: true })
+          undetermined.push({ factId: fact.id, stableId: f.stableId, term: link.term, reason: 'fragment-only-match', retracted: true })
         } else {
-          const partial = partialOverlap(haystack, fact)
-          if (partial) undetermined.push({ factId: fact.id, stableId: factStableId, term: partial.term, reason: 'partial-overlap', retracted: true })
+          const partial = partialOverlapFromShape(defaultShapeOf(f))
+          if (partial) undetermined.push({ factId: fact.id, stableId: f.stableId, term: partial.term, reason: 'partial-overlap', retracted: true })
           else {
-            const weak = weakOverlap(haystack, fact, { names: castNames })
-            if (weak) undetermined.push({ factId: fact.id, stableId: factStableId, term: weak.term, reason: 'weak-overlap', retracted: true })
+            const weak = weakOf(f)
+            if (weak) undetermined.push({ factId: fact.id, stableId: f.stableId, term: weak.term, reason: 'weak-overlap', retracted: true })
           }
         }
       }

@@ -46,6 +46,9 @@
 > [!NOTE]
 > **v1.1.2 — Simulation Optimization（正式发行）：** 基于 v1.1.1，面向 DeepSeek Harness Desktop **0.4.0-rc.1 / Windows**，保留同一生产规则、世界附录、Formal / Pure 模式不可变与数据兼容边界。发行三件套见 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2)（本仓库 `release/` 保留同版）：`local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt` 与 `release-lock-1.1.2.json`；实际字节数与 SHA-256 以这些文件为准。v1.1.1、v1.1.0 及更早版本的 Tag、Release 与资产保持冻结。改动、验证范围与已知边界见 [CHANGELOG.md](CHANGELOG.md) v1.1.2 节。
 
+> [!IMPORTANT]
+> **v1.1.3 — 发行候选（尚未发行，无 GitHub Release / tag）：** 当前工作树与 `package.json` 已更新为 v1.1.3，面向 DeepSeek Harness Desktop **0.4.0-rc.1 / Windows**，在 v1.1.2 正式源码之上包含 Phase 04 修复与发行工程增强（测试门禁可审计计数、包体白名单与隐私扫描、`SOURCE_CORRESPONDENCE` 对应关系）。v1.1.3 尚未正式发行；在最终验证完成并发布前，请继续安装下方 v1.1.2 正式包。v1.1.2 及更早版本的 Tag、Release 与 `release/` 中资产保持冻结；v1.1.3 的变更、验证结果与已知边界以 [CHANGELOG.md](CHANGELOG.md) v1.1.3 节为准。
+
 ---
 
 <p align="center">

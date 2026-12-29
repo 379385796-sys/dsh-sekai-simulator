@@ -291,8 +291,42 @@ export class NativeForkRegistry {
     return publicRecord(record)
   }
 
+  /**
+   * B05 崩溃窗口对账：`bind` 已写、registry 仍为 prepared 时，仅当已绑定故事自身的
+   * 谱系元数据逐项证明属于本次 intent/父会话/切点/持久边界，才把它视为同一次认领的残留。
+   * 任一字段不可信或文件审计不通过都返回 null，由调用方按正常 `E_CHILD_ALREADY_BOUND` 拒绝。
+   */
+  inspectPreparedResidual(record, input, childSessionId, binding) {
+    try {
+      const storyId = String(binding?.storyId ?? '')
+      if (!record || record.status !== 'prepared' || !isSafeId(storyId)) return null
+      if (typeof this.deps.readForkStory !== 'function') return null
+      const story = this.deps.readForkStory(storyId)
+      const lineage = story?.nativeFork
+      if (!lineage || typeof lineage !== 'object') return null
+      const boundary = normalizeDurableBoundary(input)
+      const proven = story.id === storyId
+        && story.nativeForkOf === record.parentStoryId
+        && lineage.intentId === record.intentId
+        && lineage.sourceKind === FORK_SOURCE_SEKAI
+        && lineage.parentSessionId === record.parentSessionId
+        && lineage.childSessionId === childSessionId
+        && lineage.atSeq === record.atSeq
+        && lineage.inheritedEventCount === boundary.inheritedEventCount
+        && lineage.seedLength === boundary.seedLength
+        && lineage.durableBoundary === DURABLE_BOUNDARY
+        && lineage.ledgerBoundaryMapped === false
+        && lineage.ledgerWatermarkAtFork === record.ledgerWatermarkAtFork
+      if (!proven) return null
+      const audit = this.auditChildStory(storyId, record.parentStoryId, childSessionId)
+      return { storyId, files: audit.files }
+    } catch {
+      return null
+    }
+  }
+
   /** 全部前置校验；不产生任何副作用。 */
-  validateClaim(input = {}) {
+  validateClaim(input = {}, options = {}) {
     assertNoCutoffMapping(input)
     const intentId = String(input.intentId ?? '')
     if (intentId === '') throw new NativeForkRefusal(FORK_REFUSAL.INVALID_INTENT, '缺少 intentId（SEKAI 主动发起的凭证）')
@@ -313,14 +347,18 @@ export class NativeForkRegistry {
     if (!isSafeId(childSessionId)) throw new NativeForkRefusal(FORK_REFUSAL.INVALID_SESSION_IDENTITY, '缺少合法的 childSessionId')
     if (childSessionId === record.parentSessionId) throw new NativeForkRefusal(FORK_REFUSAL.INVALID_SESSION_IDENTITY, 'childSessionId 必须不同于 parentSessionId')
     if (this.byChildSession.has(childSessionId)) throw new NativeForkRefusal(FORK_REFUSAL.ALREADY_CLAIMED, '该子会话已被认领过', { childSessionId })
+    let residual = null
     if (typeof this.deps.getBinding !== 'function' || this.deps.getBinding(childSessionId)) {
-      throw new NativeForkRefusal(FORK_REFUSAL.CHILD_ALREADY_BOUND, '子会话已有绑定，拒绝覆盖', { childSessionId })
+      // 只有 claim 重试且已绑定故事可证明是同一 prepared 意图的残留时才允许对账；其它占用一律拒绝覆盖。
+      const binding = typeof this.deps.getBinding === 'function' ? this.deps.getBinding(childSessionId) : null
+      if (binding && options.allowResidual === true) residual = this.inspectPreparedResidual(record, input, childSessionId, binding)
+      if (!residual) throw new NativeForkRefusal(FORK_REFUSAL.CHILD_ALREADY_BOUND, '子会话已有绑定，拒绝覆盖', { childSessionId })
     }
     const boundary = normalizeDurableBoundary(input)
     if (typeof this.deps.listStoryFiles !== 'function') {
       throw new NativeForkRefusal(FORK_REFUSAL.MISSING_FILE_AUDIT, '未接线：无法审计新分支目录，禁止认领')
     }
-    return { record, childSessionId, boundary }
+    return { record, childSessionId, boundary, residual }
   }
 
   /** 审计新分支目录：必须独立、零继承父的可变状态。 */
@@ -355,13 +393,22 @@ export class NativeForkRegistry {
   }
 
   async claimRecord(input, verify) {
-    const { record, childSessionId, boundary } = this.validateClaim(input)
+    const { record, childSessionId, boundary, residual } = this.validateClaim(input, { allowResidual: Boolean(verify) })
     if (verify) {
       await verify(record, childSessionId, boundary)
       if (this.deps.getBinding(record.parentSessionId)?.storyId !== record.parentStoryId) {
         throw new NativeForkRefusal(FORK_REFUSAL.PARENT_SESSION_UNBOUND, '父会话绑定已变更，无法认领此 Fork')
       }
-      this.validateClaim(input)
+      if (residual) {
+        // 宿主前缀与父绑定已再次核验；旧残留必须仍是同一故事且谱系未变，否则拒绝补写。
+        const currentBinding = this.deps.getBinding(childSessionId)
+        const current = currentBinding ? this.inspectPreparedResidual(record, input, childSessionId, currentBinding) : null
+        if (!current || current.storyId !== residual.storyId) {
+          throw new NativeForkRefusal(FORK_REFUSAL.CHILD_ALREADY_BOUND, '子会话绑定在重试校验期间发生变化，拒绝覆盖', { childSessionId })
+        }
+      } else {
+        this.validateClaim(input)
+      }
     }
     if (typeof this.deps.createForkStory !== 'function') throw new NativeForkRefusal(FORK_REFUSAL.INVALID_INTENT, '未接线：缺少独立故事创建器')
     if (typeof this.deps.bind !== 'function') throw new NativeForkRefusal(FORK_REFUSAL.INVALID_INTENT, '未接线：缺少绑定写入器')
@@ -377,6 +424,9 @@ export class NativeForkRegistry {
     }
     const childStoryId = String(await this.deps.createForkStory(normalized) ?? '')
     if (!isSafeId(childStoryId)) throw new NativeForkRefusal(FORK_REFUSAL.NON_INDEPENDENT_STORY, '独立故事创建器未返回合法 storyId')
+    if (residual && childStoryId !== residual.storyId) {
+      throw new NativeForkRefusal(FORK_REFUSAL.NON_INDEPENDENT_STORY, '已绑定残留故事与本次认领目标不一致，拒绝替代', { childStoryId, expected: residual.storyId })
+    }
     const audit = this.auditChildStory(childStoryId, record.parentStoryId, childSessionId)
     const claimed = {
       ...record,

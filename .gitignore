@@ -16,3 +16,6 @@ _stage6_work/
 release/*beta.*.tgz
 release/*beta.*.json
 .pack-*/
+.release-audit/
+audit/
+logs/

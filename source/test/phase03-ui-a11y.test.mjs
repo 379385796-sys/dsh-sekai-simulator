@@ -29,6 +29,7 @@ class FakeElement {
     this.readOnly = false
     this.textContent = ''
     this.tabIndex = DEFAULT_TAB_INDEX[this.tagName] ?? -1
+    this.open = false
     this.__handlers = {}
     this.__props = {}
   }
@@ -86,6 +87,17 @@ class FakeElement {
     this.ownerDocument.activeElement = this
   }
 
+  // 原生 <dialog> 的最小模态行为：打开/关闭状态（焦点陷阱与 Esc 由处理器覆盖）。
+  showModal() {
+    this.open = true
+    this.setAttribute('open', '')
+  }
+
+  close() {
+    this.open = false
+    this.removeAttribute('open')
+  }
+
   getClientRects() {
     return this.style.display === 'none' || this.style.visibility === 'hidden' ? [] : [{}]
   }
@@ -125,6 +137,13 @@ class FakeElement {
     return null
   }
 
+  appendChild(child) {
+    child.parentElement = this
+    child.parentNode = this
+    this.children.push(child)
+    return child
+  }
+
   querySelectorAll(selector) {
     const found = []
     const visit = element => {
@@ -143,7 +162,21 @@ class FakeElement {
 class FakeDocument {
   constructor() {
     this.body = new FakeElement('body', this)
+    this.head = new FakeElement('head', this)
     this.activeElement = null
+  }
+  createElement(tag) { return new FakeElement(tag, this) }
+  getElementById(id) {
+    let found = null
+    const visit = element => {
+      for (const child of element.children) {
+        if (child.id === id) found = child
+        else visit(child)
+      }
+    }
+    visit(this.body)
+    visit(this.head)
+    return found
   }
   querySelector(selector) { return this.body.querySelector(selector) }
   querySelectorAll(selector) { return this.body.querySelectorAll(selector) }
@@ -423,7 +456,7 @@ function loadClient({ fetchImpl, reducedMotion = true } = {}) {
   // 只做测试侧导出，不改生产行为；锚点缺失时测试立即失败。
   const instrumented = source.replace(
     '    exports.apply = apply\n',
-    '    exports.apply = apply\n    exports.__test = { StorySetupSheet, ForkClaimBanner, openStorySetup, closeStorySetup, subscribeSetupSheet }\n',
+    '    exports.apply = apply\n    exports.__test = { StorySetupSheet, ForkClaimBanner, openStorySetup, closeStorySetup, subscribeSetupSheet, ensureStoryStyle, STORY_NATIVE_CSS, confirmLayerCss, maintenanceCss, WorkbenchDialog, MaintenancePanel }\n',
   )
   assert.ok(instrumented.includes('exports.__test = { StorySetupSheet'), 'test anchor: __test exports')
   runInNewContext(instrumented, {
@@ -729,4 +762,174 @@ test('F-UI-08 residual: all FileReader paths turn ProgressEvent failures into re
 test('F-UI-01 residual: legacy session-read failure copy no longer claims native conversation deletion', () => {
   assert.equal(/可归档、仅删 SEKAI 资料或删除故事及原生对话/.test(source), false, 'legacy session-read copy no longer promises deleting the native conversation')
   assert.ok(/无法读取该故事的原生会话（宿主日志缺失或损坏：' \+ raw \+ '）。故事资料仍可管理：可归档或仅删 SEKAI 自有数据，不删除原生会话；无法读取的会话不会被当作已删除。/.test(source), 'legacy copy matches the fail-closed deletion boundary')
+})
+
+// B11 回归：故事设定面板的脏数据确认层是独立 portal，必须随 ensureStoryStyle()
+// 注入自己的主题变量、遮罩、卡片和按钮样式（旧管理界面的 maintenanceCss 不会
+// 出现在宿主会话页里）；同时 inert 必须用布尔 true，否则宿主 React 会丢弃该属性。
+test('B11/F-UI-05 regression: discard confirmation CSS ships with ensureStoryStyle and shares one block with maintenance CSS', async () => {
+  const ui = loadClient({ fetchImpl: baseFetch(readyDraft()) })
+  const { ensureStoryStyle, STORY_NATIVE_CSS, confirmLayerCss, maintenanceCss } = ui.client.__test
+  assert.equal(typeof ensureStoryStyle, 'function')
+  assert.equal(typeof confirmLayerCss, 'string')
+  assert.ok(confirmLayerCss.length > 500, 'confirmation CSS block is a real stylesheet, not a stub')
+
+  ensureStoryStyle()
+  ensureStoryStyle()
+  const styles = ui.document.head.querySelectorAll('style')
+  assert.equal(styles.length, 1, 'ensureStoryStyle injects exactly one style element')
+  const style = styles[0]
+  assert.equal(style.id, 'sekai-stage4-style')
+  const injected = style.textContent
+
+  // 每一条都是真实浏览器里缺失过的规则：position static/无遮罩/卡片透明/原生按钮。
+  for (const needle of [
+    '.sekai-confirm-layer {',
+    'position: fixed; inset: 0; z-index: 20;',
+    'background: rgb(15 17 21 / 24%);',
+    '.sekai-confirm-card {',
+    'width: min(440px, 100%);',
+    'background: var(--sekai-raised);',
+    '.sekai-confirm-card .rplab-btn {',
+    '.sekai-confirm-card .rplab-btn.danger {',
+    '.sekai-confirm-card .rplab-btn.primary {',
+    '.sekai-confirm-layer :focus-visible {',
+    '@media (max-width: 560px) {',
+    '@media (max-width: 390px) {',
+    'prefers-reduced-motion: reduce',
+  ]) {
+    assert.ok(injected.includes(needle), 'ensureStoryStyle injects confirmation rule: ' + needle)
+  }
+  // 主题变量必须由确认层自己声明（不再依赖 .rplab-overlay 祖先）。
+  for (const variable of ['--sekai-text: var(--dsw-alias-label-primary', '--sekai-raised: var(--dsw-alias-bg-layer-2', '--sekai-error: var(--dsw-alias-state-error-primary', '--sekai-hairline: color-mix']) {
+    const at = injected.indexOf(variable)
+    assert.ok(at > 0, 'confirm layer declares ' + variable)
+    const layerAt = injected.indexOf('.sekai-confirm-layer {')
+    assert.ok(at > layerAt && at < injected.indexOf('}', at), 'theme token ' + variable + ' is declared inside .sekai-confirm-layer')
+  }
+  // 旧管理界面的 maintenanceCss 与新面板注入的是同一个块，避免出现两套会漂移的规则。
+  assert.ok(STORY_NATIVE_CSS.includes(confirmLayerCss), 'STORY_NATIVE_CSS embeds confirmLayerCss')
+  assert.ok(maintenanceCss.includes(confirmLayerCss), 'maintenanceCss embeds the same confirmLayerCss')
+  assert.equal((maintenanceCss.match(/\.sekai-confirm-card \.rplab-btn\.danger \{/g) || []).length, 1, 'confirm rules are not duplicated inside maintenanceCss')
+  assert.equal((injected.match(/\.sekai-confirm-card \.rplab-btn\.danger \{/g) || []).length, 1, 'confirm rules are not duplicated inside the injected story style')
+
+  const root = component(ui, 'StorySetupSheet', { sessionId: 'sess-inert-prop', initialTab: 'background' })
+  await flush(ui.runtime, root)
+  const sheet = ui.document.querySelector('.sekai-sheet')
+  const area = sheet.querySelector('textarea')
+  area.__handlers.onChange({ target: { value: 'B11 脏数据' } })
+  await flush(ui.runtime, root)
+  pressKey(sheet, 'Escape')
+  await flush(ui.runtime, root)
+  assert.ok(ui.document.querySelector('.sekai-confirm-card'), 'dirty Escape opens the confirmation')
+  assert.equal(sheet.__props.inert, true, 'sheet is given boolean inert=true (empty string is dropped by host React)')
+  assert.equal(sheet.inert, true)
+  assert.equal(sheet.getAttribute('inert'), '', 'inert attribute is present on the underlying section')
+  assert.equal(sheet.getAttribute('aria-hidden'), 'true')
+  assert.equal((source.match(/inert: confirmDiscard \? '' : undefined/g) || []).length, 0, 'no legacy empty-string inert prop remains')
+  assert.match(source, /inert: confirmDiscard \? true : undefined/, 'inert uses the boolean-true prop form')
+
+  const cancel = ui.document.querySelector('.sekai-confirm-card').querySelectorAll('button').find(button => button.textContent === '取消')
+  cancel.__handlers.onClick({ preventDefault() {} })
+  runTimers(ui)
+  await flush(ui.runtime, root)
+  assert.equal(sheet.__props.inert, undefined, 'inert prop is removed again when the confirmation closes')
+  assert.equal(sheet.hasAttribute('inert'), false)
+})
+
+// B11 真实界面回归：从宿主设置页打开“故事数据维护”时，宿主的设置浮层在对话框打开后
+// 才把焦点收回到自己的触发按钮；焦点落到对话框外后浏览器会把 activeElement 退到 BODY。
+// 对话框在首帧后补一次初始焦点（仅当焦点不在对话框内），并且不得抢走对话框内已有的焦点。
+
+function maintenanceFetch({ failActive = false, failArchived = false } = {}) {
+  const state = { failActive, failArchived }
+  state.fetch = async url => {
+    if (url === '/x-rp-lab/stories') {
+      if (state.failActive) return fail(500, 'B11 注入：故事列表读取失败（测试）')
+      return ok({ stories: [] })
+    }
+    if (url === '/x-rp-lab/stories?state=archived') {
+      if (state.failArchived) return fail(500, 'B11 注入：已封存故事读取失败（测试）')
+      return ok({ stories: [] })
+    }
+    if (url === '/x-rp-lab/rules/readiness') return ok({ readiness: { valid: true, canDeploy: false, upgradeAvailable: false } })
+    return ok({})
+  }
+  return state
+}
+
+test('B11 maintenance dialog: initial focus is re-asserted after the host steals it to the background', async () => {
+  const fetchState = maintenanceFetch()
+  const ui = loadClient({ fetchImpl: fetchState.fetch })
+  const root = component(ui, 'WorkbenchDialog', { target: { maintenance: true } })
+  await flush(ui.runtime, root)
+  const dialog = ui.document.querySelector('dialog.sekai-maint-overlay')
+  assert.ok(dialog, 'maintenance dialog is mounted')
+  assert.equal(dialog.open, true, 'native showModal() keeps the dialog open')
+  const close = dialog.querySelector('.rplab-close')
+  assert.ok(close, 'dialog has a 关闭 button')
+  assert.equal(ui.document.activeElement, close, 'first paint focuses the 关闭 button')
+
+  // 真实浏览器里宿主在对话框获得初始焦点约 15ms 后把焦点收回设置触发器；焦点离开模态后
+  // Chrome 将 activeElement 落到 BODY。这里直接模拟“焦点已在对话框外”。
+  ui.document.activeElement = ui.trigger
+  runTimers(ui)
+  assert.equal(ui.document.activeElement, close, 'delayed retry moves focus back to 关闭 when focus ended up outside the dialog')
+  runTimers(ui)
+  assert.equal(ui.document.activeElement, close, 'no further retry fires after the single guarded retry')
+})
+
+test('B11 maintenance dialog: the delayed retry never steals focus that is already inside the dialog', async () => {
+  const fetchState = maintenanceFetch()
+  const ui = loadClient({ fetchImpl: fetchState.fetch })
+  const root = component(ui, 'WorkbenchDialog', { target: { maintenance: true } })
+  await flush(ui.runtime, root)
+  const dialog = ui.document.querySelector('dialog.sekai-maint-overlay')
+  const close = dialog.querySelector('.rplab-close')
+  const refresh = dialog.querySelectorAll('button').find(button => button.textContent.includes('刷新'))
+  assert.ok(refresh, 'maintenance panel rendered its 刷新 button')
+  assert.equal(ui.document.activeElement, close)
+  refresh.focus()
+  assert.equal(ui.document.activeElement, refresh, 'focus moved inside the dialog')
+  ui.timers.pending.size && runTimers(ui)
+  assert.equal(ui.document.activeElement, refresh, 'retry leaves focus alone when it is already inside the dialog')
+})
+
+test('B11 maintenance dialog: closing the dialog cancels the pending focus retry and restores focus to the opener', async () => {
+  const fetchState = maintenanceFetch()
+  const ui = loadClient({ fetchImpl: fetchState.fetch })
+  const root = component(ui, 'WorkbenchDialog', { target: { maintenance: true } })
+  await flush(ui.runtime, root)
+  const dialog = ui.document.querySelector('dialog.sekai-maint-overlay')
+  assert.equal(ui.document.activeElement, dialog.querySelector('.rplab-close'))
+  ui.document.activeElement = ui.trigger
+  ui.runtime.render(null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(dialog.open, false, 'cleanup closes the native dialog')
+  assert.equal(ui.timers.pending.size, 0, 'pending focus retry timer is cleared on unmount')
+  assert.equal(ui.document.activeElement, ui.trigger, 'focus returns to the still-connected opener')
+})
+
+test('B11 maintenance load failure: the empty state is announced as an alert and retry recovers', async () => {
+  const fetchState = maintenanceFetch({ failActive: true })
+  const ui = loadClient({ fetchImpl: fetchState.fetch })
+  const root = component(ui, 'MaintenancePanel', {})
+  await flush(ui.runtime, root)
+  const stateEl = ui.document.querySelector('.sekai-maint-state')
+  assert.ok(stateEl, 'load failure renders the maintenance state block')
+  assert.equal(stateEl.getAttribute('role'), 'alert', 'load-failure empty state is exposed as role=alert')
+  assert.match(stateEl.textContent, /暂时无法读取故事数据/, 'alert text explains the failure')
+  assert.match(stateEl.textContent, /重新读取/, 'automatic retry button stays in the state block')
+
+  fetchState.failActive = false
+  const retry = ui.document.querySelectorAll('button').find(button => button.textContent.includes('重新读取'))
+  assert.ok(retry, 'retry button exists')
+  retry.__handlers.onClick({ preventDefault() {} })
+  await flush(ui.runtime, root)
+  assert.equal(ui.document.querySelector('.sekai-maint-state[role="alert"]'), null, 'the alert state disappears after a successful retry')
+  const afterState = ui.document.querySelector('.sekai-maint-state')
+  assert.ok(afterState, 'the empty list state reuses the state block without the alert role')
+  assert.equal(afterState.getAttribute('role'), null, 'the non-error empty state is not announced as an alert')
+  assert.doesNotMatch(afterState.textContent, /暂时无法读取故事数据/, 'the failure message is gone after a successful retry')
+  assert.match(afterState.textContent, /没有需要维护的故事/, 'empty list state is shown after a successful retry')
 })

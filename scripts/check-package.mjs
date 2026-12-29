@@ -4,18 +4,22 @@
 //   node scripts/check-package.mjs                     # 检查仓库包结构
 //   node scripts/check-package.mjs --dependencies-only # 仅检查依赖声明/锁文件/已安装环境一致性
 //   node scripts/check-package.mjs --tarball x.tgz     # 额外检查发行包内容
-import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, join, relative, isAbsolute } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { checkDependencyAlignment } from './check-dependencies.mjs';
+import { scanReleaseEntries, envSecretValues, PUBLIC_HISTORICAL_IDS } from './release-scan.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const failures = [];
 const notes = [];
 const ok = (msg) => notes.push(`  ok   ${msg}`);
 const fail = (msg) => failures.push(msg);
+let auditReport = null;
+const dependencyResolution = {};
 
 function readJson(rel) {
   const abs = join(root, rel);
@@ -65,6 +69,55 @@ else ok('peerDependencies 含 cordis / dsh-llm / dsh-home-paths');
 for (const required of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES/zod-LICENSE', 'production-rules/manifest.json', 'production-world/manifest.json']) {
   if (!existsSync(join(root, required))) fail(`发布/回退必需文件缺失：${required}`);
   else ok(`存在 ${required}`);
+}
+
+// 1a) 依赖实际解析、许可证与第三方声明（A06）
+const requireFromRoot = createRequire(join(root, 'package.json'));
+try {
+  const zodPkgPath = requireFromRoot.resolve('zod/package.json');
+  const zodPkg = JSON.parse(readFileSync(zodPkgPath, 'utf8'));
+  if (zodPkg.version !== pkg.dependencies?.zod) fail(`zod 实际安装版本 ${zodPkg.version} != 声明 ${pkg.dependencies?.zod}`);
+  else ok(`依赖实际解析：zod@${zodPkg.version} -> ${relative(root, zodPkgPath)}`);
+  const zod = await import('zod');
+  const schema = zod.z.object({ label: zod.z.string().min(1), count: zod.z.number().int().nonnegative() });
+  const good = schema.safeParse({ label: 'sekai', count: 2 });
+  const bad = schema.safeParse({ label: '', count: -1 });
+  if (!good.success || bad.success) fail('zod 运行时行为校验失败（实际解析到的依赖不可用）');
+  else ok('zod 运行时实际导入并执行 object/string/number 校验通过');
+  dependencyResolution.zod = { version: zodPkg.version, path: relative(root, zodPkgPath), kind: 'dependency', runtimeChecked: true };
+} catch (error) {
+  fail(`无法实际解析/导入 zod：${error instanceof Error ? error.message : String(error)}`);
+}
+for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
+  try {
+    const peerPath = requireFromRoot.resolve(`${name}/package.json`);
+    const peerPkg = JSON.parse(readFileSync(peerPath, 'utf8'));
+    if (peerPkg.version !== range) fail(`宿主 peer ${name} 实际安装 ${peerPkg.version}，与声明 ${range} 不一致`);
+    dependencyResolution[name] = { version: peerPkg.version, path: relative(root, peerPath), kind: 'peer' };
+  } catch (error) {
+    fail(`宿主 peer ${name} 无法实际解析（需安装宿主 ${pkg.engines.dsh} 对应依赖）：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+if (Object.keys(dependencyResolution).length) ok(`依赖/宿主 peer 实际解析 ${Object.keys(dependencyResolution).length} 项：${Object.entries(dependencyResolution).map(([name, info]) => `${name}@${info.version}`).join(', ')}`);
+
+const licenseText = readFileSync(join(root, 'LICENSE'), 'utf8');
+if (!/^MIT License\r?\n/.test(licenseText) || !licenseText.includes('Permission is hereby granted')) fail('LICENSE 不是完整 MIT 许可文本');
+else if (!/Copyright \(c\) 2026 /.test(licenseText)) fail('LICENSE 缺少 2026 版权行');
+else ok('LICENSE 为 MIT 许可（Copyright (c) 2026）');
+const notices = readFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+if (!notices.includes('zod') || !notices.includes('THIRD_PARTY_LICENSES/zod-LICENSE')) fail('THIRD_PARTY_NOTICES.md 未声明 zod 或 THIRD_PARTY_LICENSES/zod-LICENSE');
+for (const [name, version] of Object.entries(pkg.dependencies ?? {})) {
+  if (!notices.includes(`\`${name}\``) || !notices.includes(`| ${version} |`)) fail(`THIRD_PARTY_NOTICES.md 未记录依赖 ${name}@${version}`);
+}
+const bundledLicensePath = join(root, 'THIRD_PARTY_LICENSES', 'zod-LICENSE');
+if (!existsSync(bundledLicensePath)) fail('缺少 THIRD_PARTY_LICENSES/zod-LICENSE');
+else {
+  const bundled = readFileSync(bundledLicensePath);
+  const installedLicense = ['LICENSE', 'LICENSE.md', 'LICENSE.txt'].map((name) => join(root, 'node_modules', 'zod', name)).find((file) => existsSync(file));
+  if (!installedLicense) fail('node_modules/zod 缺少许可证文件，无法核对第三方许可');
+  else if (!bundled.equals(readFileSync(installedLicense))) fail('THIRD_PARTY_LICENSES/zod-LICENSE 与已安装 zod 的 LICENSE 不一致');
+  else if (!/^MIT License/.test(bundled.toString('utf8'))) fail('THIRD_PARTY_LICENSES/zod-LICENSE 不是 MIT 文本');
+  else ok(`THIRD_PARTY_LICENSES/zod-LICENSE 与已安装 zod@${dependencyResolution.zod?.version ?? '?'} 的 LICENSE 逐字节一致（${bundled.length} B）`);
 }
 
 // 2) 入口与 exports 目标必须存在
@@ -373,6 +426,39 @@ if (tarballFlag > 0) {
     if (nonWhitelisted.length) fail(`tarball 含白名单外文件（${nonWhitelisted.length} 项）：${nonWhitelisted.slice(0, 12).join(', ')}${nonWhitelisted.length > 12 ? ' …' : ''}`);
     if (!entries.some((name) => name === 'package/production-rules/formal.runtime.txt') || !entries.some((name) => name === 'package/production-rules/pure.runtime.txt') || !entries.some((name) => name === 'package/production-rules/scene-seed.runtime.txt')) fail('tarball 缺少编译运行规则文件');
     ok(`tarball 内容 ${entries.length} 项，关键文件齐全，全部在白名单内，无测试/夹具/诊断/历史材料`);
+    // 包体身份、版本标识与文档一致性（A06）
+    let packagedIdentity = null;
+    try {
+      packagedIdentity = JSON.parse(contents.get('package/package.json')?.toString('utf8') ?? 'null');
+    } catch (error) {
+      fail(`tarball package/package.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (packagedIdentity) {
+      if (packagedIdentity.name !== pkg.name) fail(`tarball 包名 ${packagedIdentity.name} != ${pkg.name}`);
+      if (packagedIdentity.version !== pkg.version) fail(`tarball 版本 ${packagedIdentity.version} != 仓库 package.json ${pkg.version}`);
+      else ok(`tarball 包体身份 ${packagedIdentity.name}@${packagedIdentity.version}`);
+      for (const field of ['dependencies', 'peerDependencies', 'engines', 'type', 'main', 'exports', 'dsh', 'files', 'license', 'icon']) {
+        if (JSON.stringify(packagedIdentity[field]) !== JSON.stringify(pkg[field])) fail(`tarball package.json 字段 ${field} 与仓库 package.json 不一致`);
+      }
+    }
+    const tarChangelog = contents.get('package/CHANGELOG.md')?.toString('utf8') ?? '';
+    const tarReadme = contents.get('package/README.md')?.toString('utf8') ?? '';
+    const tarInstall = contents.get('package/docs/INSTALL.zh-CN.md')?.toString('utf8') ?? '';
+    const versionPattern = new RegExp(`^## +v${pkg.version.replace(/\./g, '\\.')}(?:\\s|$)`, 'm');
+    if (!versionPattern.test(tarChangelog)) fail(`tarball CHANGELOG.md 缺少 "## v${pkg.version}" 章节标题`);
+    else ok(`tarball CHANGELOG.md 含 v${pkg.version} 章节`);
+    if (!tarReadme.includes(`v${pkg.version}`)) fail(`tarball README.md 未标明当前版本 v${pkg.version}`);
+    else ok(`tarball README.md 标明 v${pkg.version}`);
+    if (!tarInstall.includes(`v${pkg.version}`)) fail(`tarball docs/INSTALL.zh-CN.md 未标明当前版本 v${pkg.version}`);
+    else ok(`tarball docs/INSTALL.zh-CN.md 标明 v${pkg.version}`);
+    // 隐私/凭据/未授权历史 ID 扫描：仅允许 v1.1.2 已公开 CHANGELOG 中的 2 个历史故事 ID（4 个标识）
+    const scan = scanReleaseEntries(contents, { extraSecretValues: envSecretValues() });
+    if (scan.hits.length) {
+      for (const hit of scan.hits.slice(0, 20)) fail(`tarball 隐私/凭据扫描命中 [${hit.kind}/${hit.rule}] ${hit.path}:${hit.line} -> ${hit.value}`);
+      if (scan.hits.length > 20) fail(`tarball 隐私/凭据扫描另有 ${scan.hits.length - 20} 处命中未列出`);
+    } else {
+      ok(`tarball 隐私扫描：${scan.scannedEntries} 个文本条目，私有路径/凭据/未授权历史 ID 0 命中（白名单历史 ID ${scan.allowed.length} 处，仅限 v1.1.2 已公开 CHANGELOG）`);
+    }
     // 合成测试人物卡不得以任何文本形式入包（包括改名的 Phase 1 合成卡）。
     for (const [name, bytes] of contents) {
       if (!/\.(?:md|txt|json|yml)$/.test(name)) continue;
@@ -397,7 +483,29 @@ if (tarballFlag > 0) {
     ok(`tarball ${contents.size} 个普通文件逐字节核对：${compared} 个完全一致${normalized ? `，${normalized} 个 pack 末尾换行规范化` : ''}`);
     const sha = createHash('sha256').update(readFileSync(tgz)).digest('hex');
     ok(`tarball sha256 ${sha}`);
+    auditReport = {
+      schema: 'sekai-package-audit/1',
+      tarball: tgz.replace(/\\/g, '/').split('/').pop(),
+      tarballBytes: readFileSync(tgz).length,
+      tarballSha256: sha,
+      package: { name: pkg.name, version: pkg.version },
+      entries: entries.length,
+      regularFiles: contents.size,
+      compared,
+      normalized,
+      nonWhitelisted,
+      privacy: { scannedTextEntries: scan.scannedEntries, hits: scan.hits, allowedHistoricalIds: scan.allowed, whitelistSource: 'v1.1.2 published tarball package/CHANGELOG.md' },
+      dependencyResolution,
+      license: { project: 'MIT', bundledThirdParty: ['zod', 'THIRD_PARTY_LICENSES/zod-LICENSE'] },
+    };
   }
+}
+
+const auditOutFlag = process.argv.indexOf('--audit-out');
+if (auditOutFlag > 0 && auditReport) {
+  const outPath = resolve(process.argv[auditOutFlag + 1] ?? '');
+  writeFileSync(outPath, JSON.stringify({ ...auditReport, failures }, null, 2) + '\n', 'utf8');
+  ok(`审计结果已写入 ${outPath}`);
 }
 
 report();

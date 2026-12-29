@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeBoundEvent, authorFactEvent, CARDS } from '../../probes/lib/bound.mjs'
@@ -130,15 +130,42 @@ test('P3-03 旧版队列缺少 failureFrontierSeq 时，新轮次仍须解锁已
     host, config: { every: 3, cooldownBaseMs: 60000, maxAttempts: 2, resumeDelayMs: 0, idleGraceMs: 0, batchAgeMs: 0 },
   })
   addTurn(0); addTurn(1)
+  // 模拟 Phase 02 之前真正持久化的原始 JSON：只有旧字段，没有后来新增的
+  // failureFrontierSeq/failureDigest/adaptiveFrontierSeq/adaptiveDigest。
+  // 不能用 `{ ...emptyQueue(), ... }`：那会显式写入 null，属于"字段存在但为空"的新格式，
+  // 并不代表旧队列真正缺字段（§8.1 夹具必须测真实缺字段/旧原始 JSON）。
   const oldQueue = {
-    ...emptyQueue(STORY), failureStreak: 2, batchStartSeq: 1, watermarkSeq: 0,
-    batchStartedAt: 0, lastAttemptAt: 0,
+    schema: 'sekai-semantic-queue/1',
+    storyId: STORY,
+    revision: 1,
+    watermarkSeq: 0,
+    jobs: [],
+    failureStreak: 2,
+    batchStartSeq: 1,
+    batchStartedAt: 0,
+    lastAttemptAt: 0,
+    stats: { scheduled: 0, ran: 0, failed: 2, stale: 0, skippedDuplicate: 0, interrupted: 0 },
+    updatedAt: 0,
   }
-  // 模拟 Phase 02 之前持久化的队列：有 failureStreak，没有 failureFrontierSeq。
-  writeFileSync(join(dir, 'semantic-queue.json'), JSON.stringify(oldQueue), 'utf8')
-  assert.equal(readQueue(dir).failureFrontierSeq, null)
+  const rawOldQueue = JSON.stringify(oldQueue)
+  for (const field of ['failureFrontierSeq', 'failureDigest', 'adaptiveFrontierSeq', 'adaptiveDigest']) {
+    assert.equal(rawOldQueue.includes(field), false, `legacy fixture must truly omit ${field}`)
+  }
+  writeFileSync(join(dir, 'semantic-queue.json'), rawOldQueue, 'utf8')
+  const loaded = readQueue(dir)
+  assert.equal(loaded.failureFrontierSeq, undefined, 'truly missing legacy field stays undefined (not spread-in null)')
+  assert.equal(loaded.failureDigest, undefined)
+  assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(readFileSync(join(dir, 'semantic-queue.json'), 'utf8')), 'failureFrontierSeq'), false)
   const result = autopilot.noteTurn(STORY, addTurn(2))
   assert.notEqual(result.status, 'abandoned', 'new turn must unlock a legacy queue whose streaked budget has no frontier')
+  assert.equal(result.status, 'queued')
+
+  // 新格式显式 null（字段已存在、边界为 null）不属于旧队列缺字段，不得解锁已耗尽预算。
+  writeFileSync(join(dir, 'semantic-queue.json'), JSON.stringify({ ...oldQueue, failureFrontierSeq: null, failureDigest: null }), 'utf8')
+  const fresh = readQueue(dir)
+  assert.equal(fresh.failureFrontierSeq, null)
+  const still = autopilot.enqueue(STORY, { kind: 'batch-window', reason: 'explicit-null-budget', windowOnly: true })
+  assert.equal(still.status, 'abandoned', 'explicit null frontier must not masquerade as a legacy missing field')
 })
 
 test('P3-04 引语之后同句的“写下这句话”不得把已经说出口的台词判成书面文本', () => {

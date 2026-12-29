@@ -487,9 +487,19 @@ test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而�
   await autopilot.drain()
   assert.equal(attempted.length, 5)
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
+  // A03：预算终态绑定当前 pending 形状；同一 pending 再触发仍 abandoned，
+  // 但新回合/新证据改变形状后只开启一轮新的有界缩窗预算，再次耗尽即停止。
   story.addTurn(8)
+  assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'queued')
+  const stoppedAgain = await advanceUntil(t, autopilot, () => attempted.length === 10
+    && readQueue(story.dir).jobs.at(-1)?.status === 'abandoned', { step: 5, maxTicks: 4000 })
+  assert.ok(stoppedAgain, '新回合只解锁一轮新的有限预算，再次耗尽后回到 abandoned')
+  assert.deepEqual(attempted.slice(5), [8, 4, 2, 1, 1])
+  t.mock.timers.tick(10_000)
+  await autopilot.drain()
+  assert.equal(readQueue(story.dir).jobs.at(-1).status, 'abandoned')
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
-  assert.equal(attempted.length, 5)
+  assert.equal(attempted.length, 10)
 })
 
 test('模型返回后窗口被撤回：批次记 stale，不推进水位，也不产生 H', async () => {

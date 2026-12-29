@@ -820,6 +820,8 @@ test('deriveKnowledge: 采纳的 H 与确定性听闻合并去重，撤回来源
   const end = start + '明天改走东侧路线，通知码是石径九。'.length
   const accepted = [{
     characterId: 'ye', speakerId: 'xu', speakerName: '许诚', proposition: text.slice(start, end),
+    // A01：新门禁 accepted 行携带契约版本、引文与 proofBasis；消费端据此复验。
+    quote: text.slice(start, end), proofBasis: 'physical-presence', authorityContract: 'sekai-authority/1',
     start, end, reception: 'full', recognizer: 'semantic-subagent/1', sourceTier: resolved.tier,
     textHash: resolved.textHash, eventId: fixture.event.id, eventSeq: 2, sceneVersion: 1, batchId: 'sp-1-2',
     attributionBasis: 'direct-address', attributionStrength: 'strong', permissionAuthority: 'direct-address',

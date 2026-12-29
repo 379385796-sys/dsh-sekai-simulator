@@ -20,6 +20,10 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { deriveCommunication } from './communication.js'
+import { assessHeardAuthority } from './semantic/authority.js'
+import { quoteOccurrence } from './semantic/gate.js'
+import { resolveEventText } from './semantic/resolve.js'
+import { loadChannels } from './stage2/channels.js'
 import { passRevision, readPasses, verifyPass } from './semantic/pass.js'
 import { pendingWindow } from './semantic/scheduler.js'
 import { stableFactId } from './evidence-link.js'
@@ -28,8 +32,8 @@ export const SCHEMA = 1
 export const LEDGER_FILE = 'ledger.jsonl'
 export const PROPOSALS_FILE = 'proposals.jsonl'
 export const KNOWLEDGE_FILE = 'knowledge.json'
-/** 仅派生视图的版本；账本 schema 与事件权限不变。 */
-export const KNOWLEDGE_DERIVATION_VERSION = 7
+/** 仅派生视图的版本；账本 schema 与事件权限不变。8：A01 听闻授权契约（旧缓存需重建）。 */
+export const KNOWLEDGE_DERIVATION_VERSION = 8
 
 /** 账本允许的事件类型。 */
 export const EVENT_KINDS = ['turn', 'event', 'author', 'scene', 'knowledge', 'relation', 'retract']
@@ -585,19 +589,32 @@ export function listProposals(storyDir) {
   return { proposals, corrupt }
 }
 
+/**
+ * Phase04 A05：Fork 继承候选的写前校验。切点归属不可证明（或只带未知时序标记）
+ * 的继承候选不得转正为 author 事件；拒绝（关闭候选）是安全的，仍允许。
+ * 该检查只读、无副作用，store 与 service 都在任何状态/账本/元数据/来源写入前调用它。
+ */
+export function assertProposalAcceptable(proposal, decision = 'accept') {
+  if (decision !== 'accept') return
+  const marker = proposal?.forkInheritance
+  if (marker && marker.timing !== 'pre-cut') {
+    const error = new Error('该候选继承自 Fork 切点不可证明的时段，不能直接采纳；请在子故事中重新生成候选，或拒绝以关闭该候选。')
+    error.code = 'E_FORK_INHERITANCE_UNPROVABLE'
+    error.detail = { proposalId: proposal?.id ?? null, forkInheritance: marker }
+    throw error
+  }
+}
+
 export function decideProposal(storyDir, proposalId, { decision, note = '', editedChanges = null } = {}) {
   if (decision !== 'accept' && decision !== 'reject') throw new Error(`未知裁决：${decision}`)
   const { proposals } = listProposals(storyDir)
   const proposal = proposals.find(item => item.id === proposalId)
   if (!proposal) throw new Error(`候选不存在：${proposalId}`)
   if (proposal.status !== 'pending') throw new Error(`候选已处理：${proposal.status}`)
-  // Phase03：Fork 时无法证明位于切点之前的继承候选必须保持未决，不能直接
-  // 采纳成子故事的 author 事件。保留原行供审计与作者重新生成，但拒绝转正。
-  if (proposal.forkInheritance?.timing === 'unprovable') {
-    const error = new Error('该候选继承自 Fork 切点不可证明的时段，不能直接采纳；请在子故事中重新生成候选。')
-    error.code = 'E_FORK_INHERITANCE_UNPROVABLE'
-    throw error
-  }
+  // Phase03/04：Fork 时无法证明位于切点之前的继承候选必须保持未决，不能直接
+  // 采纳成子故事的 author 事件。保留原行供审计与作者重新生成，但拒绝转正；
+  // 拒绝只写一条 decision 行关闭候选，不改状态/账本/知识，是安全出口。
+  assertProposalAcceptable(proposal, decision)
   const changes = Array.isArray(editedChanges) && editedChanges.length > 0 ? editedChanges : proposal.changes
   if (decision === 'accept') changes.forEach(validateChange)
   const row = {
@@ -872,33 +889,28 @@ export function readKnowledge(storyDir) {
  * 规则：事实只能来自已生效事件；人物可见性只能来自事件里的 knowledgeEffects；
  * 秘密范围只能来自作者条目的 secretFrom。没有来源的认知条目不会凭空出现（IN6）。
  */
-export function rebuildKnowledge(storyDir, { cards = [], semanticEnabled = true, nativeEvents = [] } = {}) {
+export function rebuildKnowledge(storyDir, { cards = [], semanticEnabled = true, nativeEvents = [], dependencies = null, channelsOverride = undefined } = {}) {
   const { events, lastSeq } = assertLedgerInitializable(storyDir, '重建知识')
   const semanticPasses = readPasses(storyDir)
-  const payload = deriveKnowledge(events, { cards, storyId: basename(storyDir), lastSeq, at: Date.now(), semanticPasses, semanticEnabled, nativeEvents })
+  // A01：渠道回执授权需要原始渠道状态做只读复验；缺失时渠道授权 fail-closed，不影响其它来源。
+  // A04：index 可传入与指纹同一份的渠道快照；显式 null 表示无渠道授权，不得回退为重新加载。
+  let channels = null
+  if (channelsOverride !== undefined) channels = channelsOverride
+  else {
+    try { channels = loadChannels(storyDir) } catch { channels = null }
+  }
+  const payload = deriveKnowledge(events, { cards, storyId: basename(storyDir), lastSeq, at: Date.now(), semanticPasses, semanticEnabled, nativeEvents, channels, dependencies })
   writeJsonAtomic(join(storyDir, KNOWLEDGE_FILE), payload)
   return payload
 }
 
 // H（听闻原话）只是“人物听到过某句话”的记录，不等于人物知道该命题，也不等于作者授权公开。
-// 只有高权威的明确传播证据（确定性点名/告知/问答，或作者登记的渠道回执）才能在 reception=full 时
-// 解除作者对某人的 secretFrom 限制；physical-presence、model-only 与弱启发式只能记录，不能解除。
-const EXPLICIT_HEARING_BASES = new Set([
-  'direct-address', 'told', 'named-reception', 'explicit-question-answer', 'named-vocative',
-  'channel-receipt', 'author-confirmed', 'explicit', 'author',
-])
-
-function hearingBasis(heard) {
-  return String(heard?.attributionBasis ?? heard?.permissionAuthority ?? heard?.authorizationBasis ?? heard?.evidenceClass ?? '').trim().toLowerCase()
-}
-
-function hearingReleasesAuthorRestriction(heard) {
-  if (String(heard?.reception ?? 'full') !== 'full') return false
-  if (heard && Object.prototype.hasOwnProperty.call(heard, 'permissionAuthority')) {
-    return Boolean(heard.permissionAuthority) && String(heard.permissionAuthority).trim().toLowerCase() !== 'none'
-  }
-  // 兼容 v1.1.2 确定性 dialogue 记录：它们只带 attributionBasis，没有 permissionAuthority。
-  return EXPLICIT_HEARING_BASES.has(hearingBasis(heard))
+// A01：授权裁决统一由 semantic/authority.js 的有限契约完成（见该文件与 CHANGELOG Phase04）。
+//  - 新门禁 accepted 行必须携带 authorityContract；旧批次语义行保留为听闻/感知，但不解除 secretFrom。
+//  - 确定性 dialogue 记录按显式 attributionBasis + full 接收继续兼容 v1.1.2。
+//  - 未知权限值、弱归属、partial 接收、来源/引文/渠道回执不符等一律 fail-closed。
+function hearingAuthorityVerdict(heard, context) {
+  return assessHeardAuthority(heard, context)
 }
 
 function hearingIdentity(heard) {
@@ -908,13 +920,42 @@ function hearingIdentity(heard) {
   return `${heard?.speakerId ?? heard?.speakerName ?? ''}`
 }
 
-function resolveHeardAttribution(allHeard, diagnostics) {
+/** B04：同一来源（事件 + occurrence 锚点）的身份；用于去重、heardBy 与感知聚合。 */
+function hearingSourceKey(heard) {
+  const occurrence = heard?.quoteOccurrence
+  if (occurrence && Number.isInteger(occurrence.start) && Number.isInteger(occurrence.end)) {
+    return `${heard?.eventId ?? ''}|occ:${occurrence.start}:${occurrence.end}`
+  }
+  if (Number.isFinite(heard?.start) && Number.isFinite(heard?.end)) {
+    return `${heard?.eventId ?? ''}|span:${heard.start}:${heard.end}`
+  }
+  return `${heard?.eventId ?? ''}|prop:${normalizeProposition(heard?.proposition)}`
+}
+
+/** 来源时间/位置顺序：事件序号 → 起点 → 终点 → 事件 ID；保证与批次重放顺序无关。 */
+function hearingSourceOrder(a, b) {
+  const seqA = Number(a?.eventSeq ?? a?.seq ?? 0)
+  const seqB = Number(b?.eventSeq ?? b?.seq ?? 0)
+  if (seqA !== seqB) return seqA - seqB
+  const startA = Number(a?.quoteOccurrence?.start ?? a?.start ?? 0)
+  const startB = Number(b?.quoteOccurrence?.start ?? b?.start ?? 0)
+  if (startA !== startB) return startA - startB
+  const endA = Number(a?.quoteOccurrence?.end ?? a?.end ?? 0)
+  const endB = Number(b?.quoteOccurrence?.end ?? b?.end ?? 0)
+  if (endA !== endB) return endA - endB
+  return String(a?.eventId ?? '').localeCompare(String(b?.eventId ?? ''))
+}
+
+function resolveHeardAttribution(allHeard, diagnostics, occurrenceOf = null) {
   const groups = new Map()
   for (const heard of allHeard) {
-    const span = Number.isFinite(heard?.start) && Number.isFinite(heard?.end)
-      ? `${heard.start}:${heard.end}`
-      : `prop:${normalizeProposition(heard?.proposition)}`
-    const key = `${heard?.eventId ?? ''}|${span}`
+    const occurrence = occurrenceOf ? occurrenceOf(heard) : null
+    if (occurrence && Number.isInteger(occurrence.start) && Number.isInteger(occurrence.end)) {
+      heard.quoteOccurrence = { start: occurrence.start, end: occurrence.end }
+    }
+    // B01：同一发言 occurrence（事件 + 最内层引号内容区间）分组；full、子串 partial
+    // 与重锚 span 落在同一锚点，嵌套/重复引号各自独立，不同事件的同一文本不互判冲突。
+    const key = hearingSourceKey(heard)
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(heard)
   }
@@ -948,8 +989,12 @@ function resolveHeardAttribution(allHeard, diagnostics) {
   return kept
 }
 
-/** Pure rebuild for bounded evidence views; never reads or writes a story directory. */
-export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = events.at(-1)?.seq ?? 0, at = null, semanticPasses = [], semanticEnabled = true, nativeEvents = [] } = {}) {
+/**
+ * Pure rebuild for bounded evidence views; never reads or writes a story directory.
+ * channels 为渠道状态原始对象（loadChannels 的返回值）；仅用于复验 channel-receipt 授权，
+ * 缺失时不授予渠道授权（fail-closed），其余听闻与感知不受影响。
+ */
+export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = events.at(-1)?.seq ?? 0, at = null, semanticPasses = [], semanticEnabled = true, nativeEvents = [], channels = null, dependencies = null } = {}) {
   if (!Number.isInteger(lastSeq) || lastSeq < 0) throw new Error('Knowledge requires a nonnegative sequence boundary')
   const active = activeEvents(events.filter(event=>Number.isInteger(event.seq)&&event.seq<=lastSeq))
   const known = new Set(asArray(cards).map(card => (card && typeof card === 'object' ? card.id : card)).map(String))
@@ -987,8 +1032,12 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
         speakerId: item.speakerId,
         speakerName: item.speakerName,
         proposition: item.proposition,
+        quote: item.quote ?? null,
         start: item.start,
         end: item.end,
+        // B01：门禁核验过的 occurrence 锚点；旧批次缺失时由 resolveHeardAttribution
+        // 从已核验正文与 canonical span 重新计算（不信任模型原始 span）。
+        quoteOccurrence: item.quoteOccurrence ?? null,
         via: 'heard',
         reception: item.reception ?? 'full',
         recognizer: item.recognizer,
@@ -1012,10 +1061,37 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
         speakerAttributionRule: item.speakerAttributionRule ?? null,
         evidenceClass: item.evidenceClass ?? null,
         permissionAuthority: item.permissionAuthority ?? null,
+        authorityContract: item.authorityContract ?? null,
+        textHash: item.textHash ?? null,
       })
     }
   }
-  const resolvedHeard = resolveHeardAttribution(heard, diagnostics)
+  // B01：把跨批次行统一到“原文 occurrence 锚点”。确定性 dialogue 行不带锚点时，
+  // 用与门禁相同的全文核验 + 最内层引号扫描补齐；正文无法核验则退回 exact span。
+  const activeEventById = new Map(active.map(event => [event.id, event]))
+  const fullTextByEvent = new Map()
+  const occurrenceOf = item => {
+    const own = item?.quoteOccurrence
+    if (own && Number.isInteger(own.start) && Number.isInteger(own.end) && own.start >= 0 && own.end > own.start) {
+      return { start: own.start, end: own.end }
+    }
+    if (!Number.isInteger(item?.start) || !Number.isInteger(item?.end) || item.start < 0 || item.end <= item.start) return null
+    const event = activeEventById.get(item?.eventId)
+    if (!event) return null
+    if (!fullTextByEvent.has(event.id)) {
+      let text = null
+      try {
+        const resolved = resolveEventText(event, { nativeEvents })
+        if (resolved?.verified === true && resolved.tier !== 'excerpt-only' && typeof resolved.text === 'string') text = resolved.text
+      } catch {
+        text = null
+      }
+      fullTextByEvent.set(event.id, text)
+    }
+    const text = fullTextByEvent.get(event.id)
+    return typeof text === 'string' && text !== '' ? quoteOccurrence(text, item.start, item.end) : null
+  }
+  const resolvedHeard = resolveHeardAttribution(heard, diagnostics, occurrenceOf)
   heard.length = 0
   heard.push(...resolvedHeard)
 
@@ -1112,6 +1188,8 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
   const list = []
   const perceptions = []
   const factIdByProposition = new Map()
+  // B04：听闻授权裁决结果按来源对象缓存，供 heardBy 去重与感知代表行/当前访问复算共用。
+  const authorityByHeard = new Map()
   for (const fact of facts.values()) {
     index += 1
     fact.id = `k-${String(index).padStart(4, '0')}`
@@ -1123,19 +1201,57 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
       const own = observations.filter(item => item.fact === fact && item.cardId === cardId)
       const secret = secretDeclarations.filter(item => item.fact === fact && item.cardId === cardId).at(-1)
       const heardOwn=heard.filter(h=>h.characterId===cardId&&normalizeProposition(h.proposition)===normalizeProposition(fact.proposition))
-      // 只有明确、完整接收的听闻（或作者/正文的明确获知记录）才能解除作者对人物的不知情声明。
-      // 其余 H 仍保留在 perceptions 中（currentAccess=false），但不能把 secretFrom 洗掉。
-      const releasingHeard = heardOwn.filter(hearingReleasesAuthorRestriction)
+      // A01：只有通过有限授权契约裁决的听闻才能解除作者对人物的不知情声明；
+      // 旧批次语义行、未知/弱/伪造授权、partial 接收与来源不符的听闻仍保留在 perceptions/heardBy
+      // （currentAccess 为 false），但不能把 secretFrom 洗掉。
+      // 作者在当前秘密之后重新设密（secret.seq >= 听闻事件 seq）同样不会被解除。
+      const authorityContext = item => ({ event: activeById.get(item.eventId) ?? null, nativeEvents, channels })
+      const authorityVerdicts = new Map(heardOwn.map(item => [item, hearingAuthorityVerdict(item, authorityContext(item))]))
+      for (const item of heardOwn) authorityByHeard.set(item, authorityVerdicts.get(item))
+      const releasingHeard = heardOwn.filter(item => authorityVerdicts.get(item).release === true)
       const latestKnownSeq = [...own.map(item=>item.seq),...releasingHeard.map(item=>item.eventSeq)].reduce((max,seq)=>Math.max(max,seq),-1)
       const blocked = secret && secret.seq >= latestKnownSeq
       if (blocked) {
         fact.secretFrom.push(cardId)
         if (own.length) conflicts.push({ factId: fact.id, characterId: cardId, reason: secret.seq === latestKnownSeq ? 'same-event-known-unknown' : 'later-explicit-unknown', secretEventId: secret.eventId, knowledgeEventIds: own.map(item => item.eventId) })
         else if (heardOwn.length) diagnostics.push({ reason: 'hearing-restricted-by-author', factId: fact.id, characterId: cardId, eventIds: heardOwn.map(item => item.eventId) })
+        // 只记录“声称有授权却被拒绝”的语义行，便于审计伪造/旧批次/弱证据；普通非授权听闻不刷诊断。
+        for (const item of heardOwn) {
+          const declared = item.origin === 'semantic' ? String(item.permissionAuthority ?? '').trim() : ''
+          if (declared && declared !== 'none' && authorityVerdicts.get(item).release !== true) {
+            diagnostics.push({ reason: 'hearing-authority-rejected', factId: fact.id, characterId: cardId, eventId: item.eventId, authority: declared, authorityReason: authorityVerdicts.get(item).reason })
+          }
+        }
       }
       const effective = blocked ? [] : own.filter(item => !secret || item.seq > secret.seq)
       const effectiveHeard=blocked?[]:heardOwn.filter(h=>!secret||h.eventSeq>secret.seq)
-      if(effectiveHeard.length)(fact.heardBy??=[]).push(...effectiveHeard)
+      // B04：同一 occurrence 的重复批次/重复来源只保留一条 heardBy 来源；接收等级取
+      // 最强的 full；若其中有可解除限制的来源，以该来源作为代表（字段来自它而非首行）。
+      if (effectiveHeard.length) {
+        const bySource = new Map()
+        for (const item of effectiveHeard) {
+          const sourceKey = hearingSourceKey(item)
+          const itemRelease = authorityByHeard.get(item)?.release === true
+          const itemFull = (item.reception ?? 'full') === 'full'
+          let entry = bySource.get(sourceKey)
+          if (!entry) {
+            entry = { rep: item, releasing: itemRelease, full: itemFull }
+            bySource.set(sourceKey, entry)
+            continue
+          }
+          const repFull = (entry.rep.reception ?? 'full') === 'full'
+          entry.full = entry.full || itemFull
+          if (itemRelease && !entry.releasing) {
+            entry.rep = item
+            entry.releasing = true
+          } else if (!entry.releasing && !repFull && itemFull) {
+            entry.rep = item
+          }
+        }
+        ;(fact.heardBy ??= []).push(...[...bySource.values()]
+          .map(entry => ({ ...entry.rep, reception: entry.full ? 'full' : (entry.rep.reception ?? 'full') }))
+          .sort(hearingSourceOrder))
+      }
       for (const item of effective) {
         const existing = fact.knownBy.find(entry => entry.cardId === cardId && entry.source === item.source)
         if (existing) {
@@ -1269,23 +1385,73 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
 
   // H is remembered speech, not B or F. Repeated independent sources survive
   // independently; a withdrawn fact does not erase the remembered quotation.
-  for(const h of heard){
-    const fact=list.find(f=>normalizeProposition(f.proposition)===normalizeProposition(h.proposition))
-    const key=`${h.characterId}|${h.speakerId}|${h.proposition}`
-    const existing=perceptions.find(p=>p.via==='heard'&&p.key===key)
-    if(existing){
-      if(!existing.eventIds.includes(h.eventId))existing.eventIds.push(h.eventId);
-      existing.sources.push(h);
-      // 同一引语可能有多次来源：完整接收不应被后续 partial 覆盖，partial 也不能被首条来源掩盖。
-      if((existing.reception??'full')!=='full'&&(h.reception??'full')==='full')existing.reception='full';
-      continue
+  // B04：同一 “听者|说话人|命题” 仍聚合为一个感知，但不再用先到的首行做代表：
+  //  1) 同一 occurrence 的重复批次/重复来源先去重（保留 release/full 行）；
+  //  2) sources 按事件时间排序，eventIds 同步去重排序；
+  //  3) reception 取所有来源中最强接收（full 不被后续 partial 覆盖）；
+  //  4) 代表行优先取可解除限制的 full 来源，否则取 full 来源，再取最新来源；
+  //     eventId/eventSeq 与代表行一致，memory 的 seq/evidence 链接因此对齐；
+  //  5) currentAccess 用事实最终 secretFrom 重新计算，不继承首行权限。
+  const heardGroups = new Map()
+  for (const h of heard) {
+    const key = `${h.characterId}|${h.speakerId}|${h.proposition}`
+    if (!heardGroups.has(key)) heardGroups.set(key, [])
+    heardGroups.get(key).push(h)
+  }
+  for (const [key, rows] of heardGroups) {
+    const bySource = new Map()
+    for (const h of rows) {
+      const sourceKey = hearingSourceKey(h)
+      const itemRelease = authorityByHeard.get(h)?.release === true
+      const itemFull = (h.reception ?? 'full') === 'full'
+      let entry = bySource.get(sourceKey)
+      if (!entry) {
+        entry = { rep: h, releasing: itemRelease, full: itemFull }
+        bySource.set(sourceKey, entry)
+        continue
+      }
+      const repFull = (entry.rep.reception ?? 'full') === 'full'
+      entry.full = entry.full || itemFull
+      if (itemRelease && !entry.releasing) {
+        entry.rep = h
+        entry.releasing = true
+      } else if (!entry.releasing && !repFull && itemFull) {
+        entry.rep = h
+      }
     }
-    perceptions.push({...h,key,factId:fact?.id??null,sources:[h],currentAccess:!fact||!(fact.secretFrom??[]).includes(h.characterId)})
+    const entries = [...bySource.values()].sort((a, b) => hearingSourceOrder(a.rep, b.rep))
+    const sources = entries.map(entry => ({
+      ...entry.rep,
+      reception: entry.full ? 'full' : (entry.rep.reception ?? 'full'),
+    }))
+    const anyFull = sources.some(item => (item.reception ?? 'full') === 'full')
+    const releasing = entries.filter(entry => entry.releasing).map(entry => entry.rep)
+    const fullReps = entries.filter(entry => (entry.rep.reception ?? 'full') === 'full').map(entry => entry.rep)
+    const representative = (releasing.length ? releasing : (fullReps.length ? fullReps : entries.map(entry => entry.rep))).at(-1)
+    const fact = list.find(f => normalizeProposition(f.proposition) === normalizeProposition(representative.proposition))
+    const eventIds = []
+    for (const item of sources) {
+      for (const id of [item.eventId, ...asArray(item.eventIds)]) {
+        if (id && !eventIds.includes(id)) eventIds.push(id)
+      }
+    }
+    perceptions.push({
+      ...representative,
+      key,
+      factId: fact?.id ?? null,
+      reception: anyFull ? 'full' : 'partial',
+      eventId: representative.eventId,
+      eventSeq: representative.eventSeq ?? representative.seq ?? null,
+      seq: representative.eventSeq ?? representative.seq ?? null,
+      eventIds,
+      sources,
+      currentAccess: !fact || !(fact.secretFrom ?? []).includes(representative.characterId),
+    })
   }
 
   // 未整理的轮次窗口：认知视图用它把"作者声明其不知道"降级为"待核验"，
   // 而不是在下一轮推演里继续宣称人物一无所知。
-  const pendingSemantic = semanticEnabled ? pendingWindow(active.filter(event => event.kind === 'turn'), inScopePasses) : null
+  const pendingSemantic = semanticEnabled ? pendingWindow(active.filter(event => event.kind === 'turn'), inScopePasses, { nativeEvents }) : null
   const payload = {
     schema: SCHEMA,
     derivationVersion: KNOWLEDGE_DERIVATION_VERSION,
@@ -1299,6 +1465,10 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
       // 损坏/移除，也会在切换语义开关时沿用旧 pendingSemantic。
       semanticRevision: passRevision(inScopePasses),
       semanticEnabled: semanticEnabled === true,
+      // A04：派生输入依赖指纹（cards/aliases/native evidence 等）原样写入，由 index 校验。
+      ...(dependencies != null ? { dependencies } : {}),
+      // A01：渠道回执状态变化会影响授权结论（仅兼容/调试；主指纹见 dependencies）。
+      channelsRevision: Number.isFinite(channels?.revision) ? channels.revision : null,
     },
     pendingSemantic,
     facts: list,

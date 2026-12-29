@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { appendPass } from '../semantic/pass.js'
+import { sha256 } from '../semantic/resolve.js'
 import { deriveKnowledge } from '../store.js'
 import { buildMemoryIndex } from '../memory.js'
 
@@ -17,20 +18,23 @@ function authorEvent() {
   }
 }
 
-function turnEvent(id, seq, textHash = `hash-${id}`) {
+function turnEvent(id, seq, body = P) {
   return {
     id, seq, kind: 'turn', authority: 'prose', status: 'committed', derivation: 'deterministic',
-    evidence: { textHash }, facts: [], knowledgeEffects: [],
+    // 与真实绑定事件一致：evidence 的引文/字符数/哈希自洽，消费端才能复验原文与区间。
+    evidence: { quote: body, textChars: body.length, textHash: sha256(body) }, facts: [], knowledgeEffects: [],
   }
 }
 
 function accepted(event, overrides = {}) {
+  const quote = overrides.quote ?? event.evidence.quote
   return {
-    characterId: 'ye', speakerId: 'xu', speakerName: '许诚', proposition: P,
-    start: 0, end: P.length, reception: 'full', recognizer: 'semantic-subagent/1',
+    characterId: 'ye', speakerId: 'xu', speakerName: '许诚', proposition: quote, quote,
+    start: 0, end: quote.length, reception: 'full', recognizer: 'semantic-subagent/1',
     textHash: event.evidence.textHash, eventId: event.id, eventSeq: event.seq,
     addressedTo: [], attributionBasis: 'physical-presence', attributionStrength: 'strong',
-    evidenceClass: 'physical-presence', permissionAuthority: 'none', ...overrides,
+    evidenceClass: 'physical-presence', permissionAuthority: 'none',
+    proofBasis: 'physical-presence', authorityContract: 'sekai-authority/1', ...overrides,
   }
 }
 
@@ -43,7 +47,7 @@ function passFor(dir, events, acceptedItems, batchId = 'batch-1') {
   })
 }
 
-function knowledgeWith(acceptedOverrides = {}, { reception = 'full', prefix = 'explicit' } = {}) {
+function knowledgeWith(acceptedOverrides = {}, { reception = 'full', prefix = 'explicit', channels = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sekai-p02-heard-'))
   const turn = turnEvent('t1', 2)
   const pass = passFor(dir, [authorEvent(), turn], [accepted(turn, {
@@ -55,7 +59,7 @@ function knowledgeWith(acceptedOverrides = {}, { reception = 'full', prefix = 'e
     permissionAuthority: prefix,
     ...acceptedOverrides,
   })])
-  return deriveKnowledge([authorEvent(), turn], { cards: CAST, semanticPasses: [pass] })
+  return deriveKnowledge([authorEvent(), turn], { cards: CAST, semanticPasses: [pass], channels })
 }
 
 test('F-08 仅在场听闻不解除作者不知情声明，历史 H 与来源仍保留', () => {
@@ -83,7 +87,20 @@ test('F-08 partial 明确点名也不能解除作者不知情声明', () => {
 })
 
 test('F-08 渠道回执完整接收可解除；弱归属不能', () => {
-  const receipt = knowledgeWith({ attributionBasis: 'channel-receipt', permissionAuthority: 'channel-receipt', evidenceClass: 'channel-receipt' })
+  const channels = {
+    version: 1, storyId: 's', revision: 1,
+    channels: [{
+      id: 'ch1', kind: 'message', label: '与叶宁的消息',
+      messages: [{
+        id: 'm1', eventId: 't1', speakerId: 'xu', quote: P, content: P, recipientIds: ['ye'],
+        receipts: { ye: { status: 'read', atSeq: 2 } },
+      }],
+    }],
+  }
+  const receipt = knowledgeWith({
+    attributionBasis: 'channel-receipt', permissionAuthority: 'channel-receipt', evidenceClass: 'channel-receipt',
+    proofBasis: 'channel-receipt', channelId: 'ch1', messageId: 'm1', channelKind: 'message', channelDelivery: 'read',
+  }, { channels })
   assert.equal(receipt.facts[0].secretFrom.includes('ye'), false)
   const weak = knowledgeWith({ attributionBasis: 'direct-address', permissionAuthority: 'none', attributionStrength: 'weak', evidenceClass: 'weak-heuristic' })
   assert.ok(weak.facts[0].secretFrom.includes('ye'))

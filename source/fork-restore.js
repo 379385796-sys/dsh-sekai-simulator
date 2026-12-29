@@ -41,42 +41,79 @@ export function ledgerPrefixAt(ledgerEvents = [], cutoffMessageSeq, parentSessio
 }
 
 /**
- * FR-02：候选/裁决的继承不只按直接父会话的切点匹配。
- * 前缀账本里可能同时包含直接父会话与更早祖先会话（嵌套 Fork）的行，
- * 因此以「来源会话 + messageSeq」对的形式收集前缀中所有已证明的切点；
- * 候选的来源可以是继承链上任一祖先会话，只要该对出现在前缀里。
- * 已采纳候选继续按 sourceProposal 精确匹配。
- * 缺少会话/消息归属（如 settle-request 自动结算候选）无法证明位于切点之前：
- * 不静默丢弃，保留原行并显式标注 forkInheritance（timing=unprovable），由调用方/作者判断。
+ * FR-02 / Phase04 A05：候选与裁决的继承必须分别证明「位于切点之前」。
+ *
+ * 候选：前缀账本里可能同时包含直接父会话与更早祖先会话（嵌套 Fork）的行，
+ * 以「来源会话 + messageSeq」对收集前缀中所有已证明的切点；候选的来源会话
+ * 可以是继承链上任一祖先会话，只要该对出现在前缀里。已采纳候选继续按
+ * sourceProposal 精确匹配（提交事件本身就在前缀中，故提案必然先于切点存在）。
+ * 缺少会话/消息归属（如 settle-request 自动结算候选）无法证明存在时间：
+ * 不静默丢弃，保留原行并显式标注 forkInheritance（timing=unprovable），
+ * 由调用方/作者处理（不可采纳，可安全拒绝关闭）。
+ *
+ * 裁决/备注：提案在切点前存在，不等于它的裁决也发生在切点前。父故事可能
+ * 在切点之后才确认/拒绝一个切点前就存在的候选；这类未来裁决与备注不得进入
+ * 子故事。判定只使用切点前缀证据，绝不读取父故事当前状态/当前候选日志：
+ *  - accept：必须同时满足 (a) 前缀账本中存在指向该候选的 sourceProposal
+ *    提交事件（作者确认已入账；事实本身已在子故事前缀里），(b) 裁决行有可靠
+ *    时序。仅有提交事件不足以证明裁决行/备注写在切点前：崩溃可能在提交事件
+ *    之后、decision 行之前中断，作者在切点后才补完并写入备注；
+ *  - reject：拒绝不产生账本事件，只能依赖可靠时序；
+ *  - 时序证明：decidedAt 必须严格早于前缀账本最后一个入账时间（切点事件记录
+ *    时间），且不早于候选的 createdAt；缺 decidedAt 或前缀无 recordedAt 的
+ *    旧数据一律视为不可证，不继承裁决（提案本身仍按存在时间决定去留）。
+ * 不继承裁决时保留其可证明存在于切点前的提案行（保持 pending），由子故事
+ * 独立裁决；无法证明存在时间的提案仍标 unprovable。
  */
-export function filterProposals(rows, prefixLedger, parentSessionId) {
+export function filterProposals(rows, prefixLedger = [], parentSessionId = '') {
   const cutoffs = new Set()
-  const ids = new Set()
-  for (const event of prefixLedger) {
+  const confirmedIds = new Set()
+  let cutoffRecordedAt = null
+  for (const event of prefixLedger ?? []) {
     const sessionId = event?.evidence?.sessionId
     const messageSeq = Number(event?.evidence?.messageSeq)
     if (typeof sessionId === 'string' && sessionId !== '' && Number.isInteger(messageSeq)) cutoffs.add(`${sessionId}:${messageSeq}`)
-    if (event.sourceProposal) ids.add(event.sourceProposal)
+    if (typeof event?.sourceProposal === 'string' && event.sourceProposal !== '') confirmedIds.add(event.sourceProposal)
+    const recordedAt = Number(event?.recordedAt)
+    if (Number.isFinite(recordedAt) && recordedAt > 0) cutoffRecordedAt = cutoffRecordedAt === null ? recordedAt : Math.max(cutoffRecordedAt, recordedAt)
   }
+  const list = Array.isArray(rows) ? rows : []
+  const keptProposals = new Map()
   const retained = []
-  const retainedProposalIds = new Set()
-  for (const row of rows) {
-    if (row?.kind === 'proposal') {
-      let keep = false
-      let unprovable = false
-      if (ids.has(row.id)) keep = true
-      else {
-        const sessionId = row?.evidence?.sessionId
-        const messageSeq = row?.evidence?.messageSeq
-        if (typeof sessionId === 'string' && sessionId !== '' && Number.isInteger(messageSeq)) keep = cutoffs.has(`${sessionId}:${messageSeq}`)
-        else { keep = true; unprovable = true }
-      }
-      if (!keep) continue
-      retained.push(unprovable ? { ...row, forkInheritance: { timing: 'unprovable', reason: 'missing-session-message-sequence', parentSessionId } } : row)
-      retainedProposalIds.add(row.id)
-    } else if (row?.kind === 'decision' && (ids.has(row.proposalId) || retainedProposalIds.has(row.proposalId))) {
-      retained.push(row)
+  for (const row of list) {
+    if (row?.kind !== 'proposal') continue
+    let keep = false
+    let unprovable = false
+    if (confirmedIds.has(row.id)) keep = true
+    else {
+      const sessionId = row?.evidence?.sessionId
+      const messageSeq = row?.evidence?.messageSeq
+      if (typeof sessionId === 'string' && sessionId !== '' && Number.isInteger(messageSeq)) keep = cutoffs.has(`${sessionId}:${messageSeq}`)
+      else { keep = true; unprovable = true }
     }
+    if (!keep) continue
+    const entry = unprovable
+      ? { ...row, forkInheritance: { timing: 'unprovable', reason: 'missing-session-message-sequence', parentSessionId } }
+      : row
+    retained.push(entry)
+    keptProposals.set(row.id, row)
+  }
+  for (const row of list) {
+    if (row?.kind !== 'decision') continue
+    const proposal = keptProposals.get(row.proposalId)
+    if (!proposal) continue
+    const decidedAt = Number(row.decidedAt)
+    const hasCreatedAt = proposal.createdAt !== undefined && proposal.createdAt !== null
+    const createdAt = hasCreatedAt ? Number(proposal.createdAt) : null
+    const timingProven = Number.isFinite(decidedAt) && decidedAt > 0
+      && cutoffRecordedAt !== null
+      && decidedAt < cutoffRecordedAt
+      && (!hasCreatedAt || (Number.isFinite(createdAt) && createdAt <= decidedAt))
+    let proven = false
+    if (row.decision === 'accept') proven = confirmedIds.has(row.proposalId) && timingProven
+    else if (row.decision === 'reject') proven = timingProven
+    if (!proven) continue
+    retained.push(row)
   }
   return retained
 }
@@ -125,12 +162,21 @@ export function inspectOfficialFork(service, input = {}) {
   if (!parentSessionId || !childSessionId || parentSessionId === childSessionId || !Number.isInteger(atSeq) || atSeq < 0) throw new Error('官方分支缺少父子会话或有效切点。')
   const binding = service.getBinding(parentSessionId)
   if (!binding?.storyId) throw new Error('父会话不属于已绑定的 SEKAI 故事。')
+  // B05：无论新认领还是已绑定重放，都先核对父故事与父会话当前绑定一致，并用当前宿主快照证明精确前缀与切点；不能只信旧 marker 早返回。
+  const requestedParentStoryId = input.parentStoryId ?? binding.storyId
+  if (requestedParentStoryId !== binding.storyId) throw new Error('官方分支请求的父故事与父会话当前绑定不一致。')
+  if (!parent || !child || child.session?.isSeeded !== true) throw new Error('官方父子会话或 seeded 切点无法核验。')
+  if (child.session.parentSession !== undefined && child.session.parentSession !== parentSessionId) throw new Error('子会话声明的父会话不匹配。')
+  const parentEvents = parent.events ?? parent.live?.snapshotEvents()
+  const childEvents = child.events ?? child.live?.snapshotEvents()
+  const count = child.inheritedEventCount ?? child.live?.inheritedEventCount
+  if (!Array.isArray(parentEvents) || !Array.isArray(childEvents) || !Number.isInteger(count) || count !== atSeq + 1) throw new Error('宿主分支切点与继承事件数不一致。')
+  if (childEvents[count]?.type !== 'session/end-seed' || childEvents[count]?.data?.inherited !== true || !isDeepStrictEqual(parentEvents.slice(0, count), childEvents.slice(0, count))) throw new Error('宿主无法证明子会话继承父会话的精确前缀。')
   if (service.getBinding(childSessionId)) {
     const existingBinding = service.getBinding(childSessionId)
     const story = json(join(service.storyDir(existingBinding.storyId), 'story.json'))
     const marker = json(join(service.storyDir(existingBinding.storyId), 'fork-restore.json'))
     // FR-05：重放短路必须核对请求参数与既有恢复/绑定/谱系三方一致，不能只凭 childSessionId 返回成功。
-    const requestedParentStoryId = input.parentStoryId ?? binding.storyId
     const replayMatches = marker?.parentSessionId === parentSessionId
       && marker?.atSeq === atSeq
       && marker?.childSessionId === childSessionId
@@ -143,13 +189,6 @@ export function inspectOfficialFork(service, input = {}) {
   }
   const parentStory = service.storyMeta(binding.storyId)
   if (!parentStory) throw new Error('父故事不存在或已归档。')
-  if (!parent || !child || child.session?.isSeeded !== true) throw new Error('官方父子会话或 seeded 切点无法核验。')
-  if (child.session.parentSession !== undefined && child.session.parentSession !== parentSessionId) throw new Error('子会话声明的父会话不匹配。')
-  const parentEvents = parent.events ?? parent.live?.snapshotEvents()
-  const childEvents = child.events ?? child.live?.snapshotEvents()
-  const count = child.inheritedEventCount ?? child.live?.inheritedEventCount
-  if (!Array.isArray(parentEvents) || !Array.isArray(childEvents) || !Number.isInteger(count) || count !== atSeq + 1) throw new Error('宿主分支切点与继承事件数不一致。')
-  if (childEvents[count]?.type !== 'session/end-seed' || childEvents[count]?.data?.inherited !== true || !isDeepStrictEqual(parentEvents.slice(0, count), childEvents.slice(0, count))) throw new Error('宿主无法证明子会话继承父会话的精确前缀。')
   const openTurn = childEvents.slice(count + 1).some(event => event.type === 'turn/end' && event.data?.reason?.kind === 'forked')
   if (openTurn && input.confirmOpenCut !== true) return { status: 'confirmation-required', parentStoryId: parentStory.id, childSessionId, atSeq, missing: ['open-cut'], note: '切点位于未完成轮次，宿主合成 forked 结束事件不会入账为完整正文。' }
   if (openTurn) throw new Error('切点位于未完成轮次，当前版本不能以完整历史快照恢复；请在回合结束后创建分支。')

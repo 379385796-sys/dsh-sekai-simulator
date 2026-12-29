@@ -13,6 +13,9 @@
  */
 import { PRESENCE_STATUS, presenceNames, resolvePresence } from '../stage2/presence.js'
 import { verifyPass } from './pass.js'
+import { resolveEventText } from './resolve.js'
+import { verifyBinding } from './gate.js'
+import { createHash } from 'node:crypto'
 
 export const ASK_PATTERN = /追问|发问|质问|反问|再问|核实|确认一下|质疑|打听|怎么走|哪条路|再说一遍/
 export const isAuthorAsk = value => ASK_PATTERN.test(String(value ?? ''))
@@ -72,64 +75,177 @@ export function coveredSeq(passes = []) {
     .reduce((max, pass) => Math.max(max, Number(pass?.window?.toSeq) || 0), 0)
 }
 
-// 已被尝试但拿不到可核验原文/绑定失败的轮次，最多自动重试两次；之后归为
-// deferred：不再计入 pending（不触发、不挡住后续轮次，也不产生无界自动重试）。
-// 手动整理和通过 verifyPass 的真实 ran 覆盖仍可继续推进。
+// 已被尝试但拿不到可核验原文/绑定失败的轮次，同一来源指纹最多自动重试两次；
+// 之后归为 deferred-unverifiable：不再计入 pending（不触发、不挡住后续轮次，
+// 也不产生无界自动重试）。原文/绑定证据恢复（来源指纹变化）后只重置一次有界计数，
+// 重新进入待整理；手动整理和通过 verifyPass 的真实 ran 覆盖仍可继续推进。
 export const EXCLUDED_RETRY_LIMIT = 2
 
+const sha256 = value => createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex')
+
+/** 键序稳定的 JSON 序列化：同一来源在任何进程/调用顺序下得到同一指纹。 */
+function stableStringify(value) {
+  if (value === undefined) return 'undefined'
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(item => stableStringify(item)).join(',')}]`
+  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`
+}
+
+function bindingVerdictOf(event) {
+  try {
+    const verdict = verifyBinding(event)
+    return { ok: verdict?.ok === true, reason: verdict?.ok === true ? null : (verdict?.reason ?? 'binding-invalid') }
+  } catch {
+    return { ok: false, reason: 'binding-check-failed' }
+  }
+}
+
 /**
- * 覆盖率只由通过 verifyPass 的 ran 批次 window.eventIds 决定。
- * 最大序号水位仅作诊断；否则窗口中间一个未处理轮次会被更大的 toSeq 永久吞掉。
- * 旧版已校验批次缺少 eventIds 时才退回 [fromSeq, toSeq] 区间，保持历史兼容。
- *
- * @returns {{pending:object[],deferred:object[],coveredIds:Set<string>,exclusion:Map<string,{count:number,reason:string|null,tier:string|null}>,coveredSeq:number}}
+ * 事件来源指纹：结构化 evidence + 当前可核验性（tier/verified/chars/reason）+
+ * 绑定校验结果。原文从 excerpt-only 恢复为 ledger-full/native-full，或绑定字段被修复
+ * （包括 nativeEvents 后续补齐），指纹都会变化；相同证据与可用性下指纹稳定，
+ * 调度器据此区分"同一坏来源的有界重试"与"新证据到达后的有界重新解锁"。
  */
-export function coverageState(events = [], passes = [], { excludedRetryLimit = EXCLUDED_RETRY_LIMIT } = {}) {
+export function eventSourceFingerprint(event, { nativeEvents = [] } = {}) {
+  const resolved = resolveEventText(event, { nativeEvents })
+  return sha256(stableStringify({
+    storyId: event?.storyId ?? null,
+    kind: event?.kind ?? null,
+    seq: Number.isFinite(Number(event?.seq)) ? Number(event.seq) : null,
+    evidence: event?.evidence ?? null,
+    resolution: {
+      tier: resolved.tier ?? null,
+      verified: resolved.verified === true,
+      chars: resolved.chars ?? null,
+      textHash: resolved.textHash ?? null,
+      reason: resolved.reason ?? null,
+    },
+    binding: bindingVerdictOf(event),
+  }))
+}
+
+/** 历史尝试里记录的指纹；缺少指纹的旧记录返回 null（保守计入当前指纹）。 */
+export function recordedFingerprint(item) {
+  const value = item?.fingerprint ?? item?.sourceFingerprint
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+/**
+ * 覆盖率只由通过 verifyPass 的 ran 批次 window.eventIds 决定；全排除尝试记录
+ * （status='excluded'）与其它非 ran 记录不推进覆盖。最大序号水位仅作诊断。
+ *
+ * 旧版已校验批次只有在 window 真正缺少 eventIds 字段时才按 [fromSeq, toSeq]
+ * 区间兼容，并扣除该批次明确 excluded 的事件；eventIds=[] / null / 非法值都不
+ * 得等价为覆盖整个区间。
+ *
+ * 尝试按 eventId + 来源指纹聚合：同一指纹达 excludedRetryLimit 后归入
+ * deferred-unverifiable；同一事件出现不同指纹时只重置一次有界计数。
+ *
+ * @returns {{pending:object[],deferred:object[],coveredIds:Set<string>,exclusion:Map<string,{count:number,reason:string|null,tier:string|null,fingerprint:string|null,limit:number|null,status:string}>,coveredSeq:number,states:Map<string,string>}}
+ */
+export function coverageState(events = [], passes = [], { excludedRetryLimit = EXCLUDED_RETRY_LIMIT, nativeEvents = [] } = {}) {
   const coveredIds = new Set()
   const legacyRanges = []
   const exclusion = new Map()
+  const verified = []
   for (const pass of passes ?? []) {
     if (!verifyPass(pass).ok) continue
-    if ((pass.status ?? 'ran') === 'ran') {
-      const eventIds = pass.window?.eventIds
-      if (Array.isArray(eventIds) && eventIds.length > 0) {
+    verified.push(pass)
+    const status = pass.status ?? 'ran'
+    const window = pass.window
+    if (status === 'ran') {
+      const eventIds = window?.eventIds
+      if (Array.isArray(eventIds)) {
+        // 显式列表（包括空列表）就是全部完成证据；空列表绝不等价于区间覆盖。
         for (const id of eventIds) if (typeof id === 'string' && id !== '') coveredIds.add(id)
-      } else {
-        const from = Number(pass.window?.fromSeq)
-        const to = Number(pass.window?.toSeq)
-        if (Number.isInteger(from) && Number.isInteger(to) && to >= from) legacyRanges.push([from, to])
+      } else if (eventIds === undefined && window && !Object.prototype.hasOwnProperty.call(window, 'eventIds')) {
+        // 真正缺少字段的旧版批次：区间是唯一历史完成证据，但必须扣除该批明确排除的事件。
+        const from = Number(window.fromSeq)
+        const to = Number(window.toSeq)
+        if (Number.isInteger(from) && Number.isInteger(to) && to >= from) {
+          const excludedIds = new Set((Array.isArray(pass.excluded) ? pass.excluded : []).map(item => item?.eventId).filter(id => typeof id === 'string'))
+          legacyRanges.push({ from, to, excludedIds })
+        }
       }
     }
-    // 只有已校验批次里的 excluded 才是真实尝试；损坏/伪造记录不能把轮次标为不可用。
+  }
+  // 已校验批次里的 excluded 才是真实尝试；按日志顺序聚合 eventId + 来源指纹。
+  for (const pass of verified) {
     for (const item of Array.isArray(pass.excluded) ? pass.excluded : []) {
       const id = item?.eventId
       if (typeof id !== 'string' || id === '') continue
+      const fp = recordedFingerprint(item)
       const previous = exclusion.get(id)
-      if (previous) previous.count += 1
-      else exclusion.set(id, { count: 1, reason: item.reason ?? null, tier: item.tier ?? null })
+      if (!previous) {
+        exclusion.set(id, { count: 1, reason: item.reason ?? null, tier: item.tier ?? null, fingerprint: fp, limit: null, status: 'pending' })
+        continue
+      }
+      const current = previous.fingerprint
+      if (fp !== null && current !== null && fp !== current) {
+        // 新证据/新指纹：只重置到本次尝试，保留有界重试。
+        previous.count = 1
+        previous.fingerprint = fp
+      } else {
+        previous.count += 1
+        if (current === null && fp !== null) previous.fingerprint = fp
+      }
+      previous.reason = item.reason ?? previous.reason ?? null
+      previous.tier = item.tier ?? previous.tier ?? null
     }
   }
   // 被撤回的轮次不再"待整理"：否则撤回会让同一窗口永远到期，批次反复 stale。
   const retracted = new Set(events.filter(event => event.kind === 'retract').map(event => event.supersedes))
   const pending = []
   const deferred = []
+  const states = new Map()
   for (const event of events) {
     if (event?.kind !== 'turn' || (event.status ?? 'committed') !== 'committed' || retracted.has(event.id)) continue
     const seq = Number(event.seq)
-    const legacyCovered = legacyRanges.some(([from, to]) => seq >= from && seq <= to)
+    const legacyCovered = legacyRanges.some(range => seq >= range.from && seq <= range.to && !range.excludedIds.has(event.id))
     if (legacyCovered) coveredIds.add(event.id)
-    if (coveredIds.has(event.id)) continue
-    const attempts = exclusion.get(event.id)?.count ?? 0
-    if (Number.isFinite(excludedRetryLimit) && attempts >= excludedRetryLimit) {
-      deferred.push(event)
+    if (coveredIds.has(event.id)) {
+      states.set(event.id, 'completed')
+      const entry = exclusion.get(event.id)
+      if (entry) { entry.status = 'completed'; entry.limit = excludedRetryLimit === Infinity ? null : excludedRetryLimit }
       continue
     }
+    const fingerprint = eventSourceFingerprint(event, { nativeEvents })
+    let entry = exclusion.get(event.id)
+    if (entry) {
+      // 旧记录没有指纹时保守计入当前来源；有指纹但当前来源已变化时，只按当前指纹的
+      // 有界计数判断（此前指纹的尝试不阻塞新证据）。
+      const effective = entry.fingerprint === null || entry.fingerprint === fingerprint ? entry.count : 0
+      entry.effectiveCount = effective
+      entry.currentFingerprint = fingerprint
+      entry.limit = excludedRetryLimit === Infinity ? null : excludedRetryLimit
+      entry.status = 'temporarily-unavailable'
+      if (Number.isFinite(excludedRetryLimit) && effective >= excludedRetryLimit) {
+        entry.status = 'deferred-unverifiable'
+        deferred.push(event)
+        states.set(event.id, 'deferred-unverifiable')
+        continue
+      }
+    }
+    if (!entry) {
+      // 未尝试过的轮次没有 exclusion 条目；诊断 Map 不凭空造失败记录。
+    }
     pending.push(event)
+    states.set(event.id, entry ? 'temporarily-unavailable' : 'pending')
+  }
+  // 已撤回/已不活跃事件的历史尝试保留在 exclusion 供审计；不参与当前状态判断。
+  for (const [id, entry] of exclusion) {
+    if (!states.has(id)) {
+      entry.limit = excludedRetryLimit === Infinity ? null : excludedRetryLimit
+      entry.status = 'inactive'
+    } else if (entry.fingerprint !== null && entry.fingerprint !== entry.currentFingerprint && entry.status !== 'completed') {
+      // 当前指纹与历史记录不同：暴露"已因新证据重置"的诊断，不计入 deferred。
+      entry.resetForNewFingerprint = true
+    }
   }
   const bySeq = (a, b) => Number(a.seq) - Number(b.seq)
   pending.sort(bySeq)
   deferred.sort(bySeq)
-  return { pending, deferred, coveredIds, exclusion, coveredSeq: coveredSeq(passes) }
+  return { pending, deferred, coveredIds, exclusion, coveredSeq: coveredSeq(passes), states }
 }
 
 export function pendingTurns(events = [], passes = [], options = {}) {
@@ -156,8 +272,8 @@ function presentOf(event) {
  * @param {object[]} input.facts 认知视图 facts（用于 unknown 重叠）
  * @param {Array<{id:string,name:string}>} input.cast 人物名单（名字与 id 的映射）
  */
-export function planBatch({ events = [], passes = [], config = semanticConfig(), query = '', facts = [], cast = [], allowTriggers = true }) {
-  const pending = pendingTurns(events, passes)
+export function planBatch({ events = [], passes = [], config = semanticConfig(), query = '', facts = [], cast = [], allowTriggers = true, nativeEvents = [] }) {
+  const pending = pendingTurns(events, passes, { nativeEvents })
   if (!config.enabled) return { due: false, reason: 'disabled', pending: pending.length, window: null }
   if (pending.length === 0) return { due: false, reason: 'no-pending', pending: 0, window: null }
   const window = pending.slice(0, config.maxTurnsPerBatch)
@@ -199,20 +315,41 @@ export function planBatch({ events = [], passes = [], config = semanticConfig(),
   return { due: false, reason: 'below-window-no-trigger-hit', pending: pending.length, window: null }
 }
 
-/** 给认知视图用的"待核验窗口"。不推断任何获知。 */
-export function pendingWindow(events = [], passes = [], { limit = 12 } = {}) {
-  const pending = pendingTurns(events, passes)
-  if (pending.length === 0) return null
+/**
+ * 给认知视图用的"待核验窗口"。不推断任何获知。
+ *
+ * pending 是尚未核验且仍在正常欠账里的轮次；deferred 是已尝试但同一来源指纹下
+ * 原文/绑定不可验证的轮次。两者都不能被展示成"作者声明其不知道（该角色未获知）"：
+ * presentNames 是两者的并集，另以 deferred 明细区分"尚不可验证"与普通待核验。
+ */
+export function pendingWindow(events = [], passes = [], { limit = 12, nativeEvents = [] } = {}) {
+  const coverage = coverageState(events, passes, { nativeEvents })
+  const pending = coverage.pending
+  const deferred = coverage.deferred
+  if (pending.length === 0 && deferred.length === 0) return null
   const window = pending.slice(-limit)
+  const deferredWindow = deferred.slice(-limit)
   const characters = new Set()
   for (const turn of window) for (const name of presentOf(turn)) characters.add(name)
+  const deferredCharacters = new Set()
+  for (const turn of deferredWindow) for (const name of presentOf(turn)) deferredCharacters.add(name)
+  const windowOf = list => list.length === 0 ? null : {
+    fromSeq: Number(list[0].seq),
+    toSeq: Number(list.at(-1).seq),
+    fromTurn: list[0].evidence?.communication?.request?.turn ?? null,
+    toTurn: list.at(-1).evidence?.communication?.request?.turn ?? null,
+    eventIds: list.map(event => event.id),
+  }
   return {
-    fromSeq: Number(window[0].seq),
-    toSeq: Number(window.at(-1).seq),
-    fromTurn: window[0].evidence?.communication?.request?.turn ?? null,
-    toTurn: window.at(-1).evidence?.communication?.request?.turn ?? null,
-    eventIds: window.map(event => event.id),
-    presentNames: [...characters],
+    ...(windowOf(window) ?? { fromSeq: null, toSeq: null, fromTurn: null, toTurn: null, eventIds: [] }),
+    presentNames: [...new Set([...characters, ...deferredCharacters])],
     count: pending.length,
+    deferredCount: deferred.length,
+    deferred: deferredWindow.length === 0 ? null : {
+      ...windowOf(deferredWindow),
+      presentNames: [...deferredCharacters],
+      count: deferred.length,
+    },
+    unverifiedCount: pending.length + deferred.length,
   }
 }

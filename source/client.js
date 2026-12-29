@@ -361,16 +361,62 @@ window.__ModuleLoader__.load({
     // native alias colors (with local fallbacks for the aliases DSH leaves
     // empty) so light/dark themes, focus rings and disabled states follow the
     // host instead of introducing a second visual system.
-    const maintenanceCss = `
-      .rplab-launcher.sekai-settings-page,
-      .sekai-maint-overlay,
-      .sekai-confirm-layer {
+    const maintenanceTokens = `
         --sekai-hairline: color-mix(in srgb, var(--sekai-text) 11%, transparent);
         --sekai-hairline-strong: color-mix(in srgb, var(--sekai-text) 19%, transparent);
         --sekai-soft: color-mix(in srgb, var(--sekai-text) 3.5%, var(--sekai-surface));
         --sekai-raised: var(--dsw-alias-bg-layer-2, var(--sekai-surface));
         --sekai-positive: color-mix(in srgb, var(--sekai-success) 72%, var(--sekai-text));
         --sekai-ease: cubic-bezier(.22, .8, .24, 1);
+    `
+    // B11/F-UI-05: the discard confirmation is portaled next to the story setup
+    // sheet, where neither controlsCss nor maintenanceCss is present. Keep its
+    // tokens, button base and responsive rules in one block embedded by both the
+    // legacy maintenance surfaces and STORY_NATIVE_CSS (ensureStoryStyle).
+    const confirmLayerCss = `
+      .sekai-confirm-layer {
+        ${themeAliases}
+        ${maintenanceTokens}
+        color: var(--sekai-text); font-family: var(--dsh-font-family-text, inherit); line-height: 1.5;
+      }
+      .sekai-confirm-layer :focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--sekai-accent)); outline-offset: 2px; }
+      .sekai-confirm-card .rplab-btn { color: var(--sekai-text); background: var(--sekai-surface); border: 1px solid var(--sekai-border); border-radius: var(--sekai-radius); padding: 6px 10px; font: inherit; font-size: 13px; min-height: 30px; box-shadow: none; cursor: pointer; }
+      .sekai-confirm-card .rplab-btn:hover:not(:disabled) { background: var(--sekai-hover); color: var(--sekai-text); }
+      .sekai-confirm-card .rplab-btn:disabled { opacity: .5; cursor: default; }
+      .sekai-confirm-layer { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(15 17 21 / 24%); opacity: 0; transition: opacity 160ms ease; }
+      .sekai-confirm-layer.is-open { opacity: 1; }
+      .sekai-confirm-layer.is-closing { opacity: 0; pointer-events: none; }
+      :where([data-ds-dark-theme]) .sekai-confirm-layer { background: rgb(0 0 0 / 45%); }
+      .sekai-confirm-card { box-sizing: border-box; width: min(440px, 100%); display: grid; gap: 14px; padding: 22px; border: 1px solid var(--sekai-hairline); border-radius: 16px; background: var(--sekai-raised); box-shadow: 0 18px 50px rgb(15 17 21 / 22%), 0 2px 8px rgb(15 17 21 / 8%); opacity: 0; transform: translateY(8px) scale(.98); transition: opacity 180ms ease, transform 200ms var(--sekai-ease); }
+      .sekai-confirm-layer.is-open .sekai-confirm-card { opacity: 1; transform: none; }
+      .sekai-confirm-layer.is-closing .sekai-confirm-card { opacity: 0; transform: translateY(4px) scale(.99); }
+      :where([data-ds-dark-theme]) .sekai-confirm-card { box-shadow: 0 22px 60px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 5%); }
+      .sekai-confirm-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; border: 1px solid var(--sekai-hairline); background: var(--sekai-soft); color: var(--sekai-text); }
+      .sekai-confirm-icon.is-danger { color: var(--sekai-error); background: color-mix(in srgb, var(--sekai-error) 8%, var(--sekai-surface)); border-color: color-mix(in srgb, var(--sekai-error) 24%, transparent); }
+      .sekai-confirm-copy { display: grid; gap: 6px; }
+      .sekai-confirm-card h2 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+      .sekai-confirm-card p { margin: 0; color: var(--sekai-muted); font-size: 13px; line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .sekai-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+      .sekai-confirm-card .rplab-btn { min-width: 68px; padding: 7px 14px; border-radius: 10px; }
+      .sekai-confirm-card .rplab-btn.primary { background: var(--sekai-accent); border-color: var(--sekai-accent); color: var(--sekai-surface); font-weight: 600; }
+      .sekai-confirm-card .rplab-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-accent) 86%, var(--sekai-surface)); border-color: var(--sekai-accent); color: var(--sekai-surface); }
+      .sekai-confirm-card .rplab-btn.danger { background: color-mix(in srgb, var(--sekai-error) 86%, #000); border-color: transparent; color: #fff; font-weight: 600; }
+      .sekai-confirm-card .rplab-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-error) 94%, #000); color: #fff; }
+      @media (max-width: 560px) {
+        .sekai-confirm-layer { padding: 16px; }
+        .sekai-confirm-card { padding: 18px; }
+      }
+      @media (max-width: 390px) {
+        .sekai-confirm-actions .rplab-btn { flex: 1 1 auto; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .sekai-confirm-layer, .sekai-confirm-card { transition: none !important; transform: none !important; }
+      }
+    `
+    const maintenanceCss = `
+      .rplab-launcher.sekai-settings-page,
+      .sekai-maint-overlay {
+        ${maintenanceTokens}
       }
       .sekai-icon { flex: none; display: block; }
       .rplab-launcher.sekai-settings-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: 100%; max-width: 680px; padding: 2px 0 8px; animation: sekai-settings-enter 280ms var(--sekai-ease) both; }
@@ -469,25 +515,7 @@ window.__ModuleLoader__.load({
       .sekai-maint-state.is-loading { flex-direction: row; justify-content: flex-start; padding: 26px 4px; font-size: 12.5px; }
       .sekai-spinner { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1.8px solid color-mix(in srgb, var(--sekai-text) 16%, transparent); border-top-color: var(--sekai-text); animation: sekai-spin 800ms linear infinite; }
 
-      .sekai-confirm-layer { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(15 17 21 / 24%); opacity: 0; transition: opacity 160ms ease; }
-      .sekai-confirm-layer.is-open { opacity: 1; }
-      .sekai-confirm-layer.is-closing { opacity: 0; pointer-events: none; }
-      :where([data-ds-dark-theme]) .sekai-confirm-layer { background: rgb(0 0 0 / 45%); }
-      .sekai-confirm-card { box-sizing: border-box; width: min(440px, 100%); display: grid; gap: 14px; padding: 22px; border: 1px solid var(--sekai-hairline); border-radius: 16px; background: var(--sekai-raised); box-shadow: 0 18px 50px rgb(15 17 21 / 22%), 0 2px 8px rgb(15 17 21 / 8%); opacity: 0; transform: translateY(8px) scale(.98); transition: opacity 180ms ease, transform 200ms var(--sekai-ease); }
-      .sekai-confirm-layer.is-open .sekai-confirm-card { opacity: 1; transform: none; }
-      .sekai-confirm-layer.is-closing .sekai-confirm-card { opacity: 0; transform: translateY(4px) scale(.99); }
-      :where([data-ds-dark-theme]) .sekai-confirm-card { box-shadow: 0 22px 60px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 5%); }
-      .sekai-confirm-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; border: 1px solid var(--sekai-hairline); background: var(--sekai-soft); color: var(--sekai-text); }
-      .sekai-confirm-icon.is-danger { color: var(--sekai-error); background: color-mix(in srgb, var(--sekai-error) 8%, var(--sekai-surface)); border-color: color-mix(in srgb, var(--sekai-error) 24%, transparent); }
-      .sekai-confirm-copy { display: grid; gap: 6px; }
-      .sekai-confirm-card h2 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
-      .sekai-confirm-card p { margin: 0; color: var(--sekai-muted); font-size: 13px; line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
-      .sekai-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
-      .sekai-confirm-card .rplab-btn { min-width: 68px; padding: 7px 14px; border-radius: 10px; }
-      .sekai-confirm-card .rplab-btn.primary { background: var(--sekai-accent); border-color: var(--sekai-accent); color: var(--sekai-surface); font-weight: 600; }
-      .sekai-confirm-card .rplab-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-accent) 86%, var(--sekai-surface)); border-color: var(--sekai-accent); color: var(--sekai-surface); }
-      .sekai-confirm-card .rplab-btn.danger { background: color-mix(in srgb, var(--sekai-error) 86%, #000); border-color: transparent; color: #fff; font-weight: 600; }
-      .sekai-confirm-card .rplab-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-error) 94%, #000); color: #fff; }
+      ${confirmLayerCss}
 
       @keyframes sekai-settings-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
       @keyframes sekai-row-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -507,20 +535,17 @@ window.__ModuleLoader__.load({
         .sekai-maint-toolbar { flex-wrap: wrap; }
         .sekai-maint-list li { flex-direction: column; align-items: stretch; gap: 10px; }
         .sekai-maint-overlay .sekai-purge { align-self: flex-start; }
-        .sekai-confirm-layer { padding: 16px; }
-        .sekai-confirm-card { padding: 18px; }
       }
       @media (max-width: 390px) {
         .sekai-settings-hero { gap: 10px; }
         .sekai-settings-mark { width: 36px; height: 36px; border-radius: 10px; }
         .sekai-settings-page .rplab-launcher-title { font-size: 20px; }
-        .sekai-confirm-actions .rplab-btn { flex: 1 1 auto; }
       }
       @media (prefers-reduced-motion: reduce) {
         .rplab-launcher.sekai-settings-page, .sekai-maint-list li, .sekai-maint-feedback { animation: none !important; }
         dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay,
         dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay::backdrop,
-        .sekai-confirm-layer, .sekai-confirm-card, .sekai-settings-open .sekai-icon { transition: none !important; transform: none !important; }
+        .sekai-settings-open .sekai-icon { transition: none !important; transform: none !important; }
         .sekai-spinner, .sekai-maint-refresh .sekai-icon.is-spinning { animation: none !important; }
       }
     `
@@ -4705,9 +4730,20 @@ window.__ModuleLoader__.load({
         const previous = document.activeElement
         dialog.showModal()
         closeButton.current.focus()
-        const frame = window.requestAnimationFrame(() => setEntered(true))
+        // B11/F-UI: opening the maintenance dialog from the host settings overlay races
+        // with the host restoring focus to its own trigger after the overlay closes, which
+        // can drop activeElement on BODY. Re-assert the initial focus once after first paint
+        // (and once after the host restore has settled) only if focus is not inside the modal.
+        const keepInitialFocus = () => {
+          if (!closeButton.current || !dialog.open) return
+          const active = document.activeElement
+          if (!active || active === document.body || !dialog.contains(active)) closeButton.current.focus()
+        }
+        const frame = window.requestAnimationFrame(() => { setEntered(true); keepInitialFocus() })
+        const focusRetry = window.setTimeout(keepInitialFocus, 180)
         return () => {
           window.cancelAnimationFrame(frame)
+          window.clearTimeout(focusRetry)
           if (closeTimer.current) window.clearTimeout(closeTimer.current)
           if (dialog.open) dialog.close()
           if (previous?.isConnected && !previous.closest('[role="dialog"]')) previous.focus()
@@ -4836,7 +4872,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'rplab-btn', onClick: () => { void load() }, disabled: busy }, '重试'))),
         !rows && loading && h('div', { className: 'sekai-maint-state is-loading', role: 'status', 'aria-live': 'polite' },
           h('span', { className: 'sekai-spinner', 'aria-hidden': 'true' }), '正在读取故事数据…'),
-        !rows && !loading && h('div', { className: 'sekai-maint-state' },
+        !rows && !loading && h('div', { className: 'sekai-maint-state', role: 'alert' },
           h('span', { className: 'sekai-state-icon' }, h(SekaiIcon, { name: 'alert', size: 20 })),
           h('strong', null, '暂时无法读取故事数据'),
           h('p', null, loadError || feedback?.text || '请稍后重试；如果问题持续出现，请检查 SEKAI 服务状态。'),
@@ -5447,6 +5483,8 @@ window.__ModuleLoader__.load({
       @keyframes sekai-panel-in { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } }
       @media (max-width:640px) { .sekai-sheet-backdrop { padding:10px; } .sekai-sheet { max-height:92vh; border-radius:13px; } .sekai-sheet-header { padding:16px 16px 10px; } .sekai-sheet-tabs { padding:0 12px; } .sekai-sheet-body { padding:14px 16px 10px; } .sekai-sheet-foot { flex-wrap:wrap; padding:10px 16px 12px; } .sekai-sheet-title-input { flex-basis:100%; max-width:none; } .sekai-sheet-actions { margin-left:auto; } }
       @media (prefers-reduced-motion: reduce) { .sekai-hero-brand, .sekai-story-dock, .sekai-dock-mode button, .sekai-dock-chip, .sekai-sheet, .sekai-sheet-backdrop, .sekai-sheet-panel, .sekai-sheet-close, .sekai-sheet-chip, .sekai-sheet-primary, .sekai-dock-start, .sekai-sheet-tabs button, .sekai-sheet-drop-zone { animation:none !important; transition:none !important; } }
+      /* F-UI-05: ActionConfirmation is portaled beside .sekai-sheet, so its own styles must ship with ensureStoryStyle(). */
+      ${confirmLayerCss}
     `
     function ensureStoryStyle() {
       if (typeof document === 'undefined' || document.getElementById('sekai-stage4-style')) return
@@ -6043,7 +6081,7 @@ window.__ModuleLoader__.load({
         tab === 'sources' && textArea('materialDirectives', '人物、资料与读取要求', '资料只作为参考，不会自动成为剧情事实；可直接写明工作区内文件路径，读取受宿主权限与资料授权边界约束。', '描述需要参考的人物、资料及读取要求。'))
 
       return h('div', { ref: backdropRef, className: 'sekai-sheet-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) requestClose() } },
-        h('section', { ref: sheetRef, tabIndex: -1, className: 'sekai-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': '故事设定', inert: confirmDiscard ? '' : undefined, 'aria-hidden': confirmDiscard ? 'true' : undefined, onKeyDown: onSheetKeyDown },
+        h('section', { ref: sheetRef, tabIndex: -1, className: 'sekai-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': '故事设定', inert: confirmDiscard ? true : undefined, 'aria-hidden': confirmDiscard ? 'true' : undefined, onKeyDown: onSheetKeyDown },
           h('header', { className: 'sekai-sheet-header' },
             h('div', { className: 'sekai-sheet-heading' },
               h(StudioMark, { size: 20 }),

@@ -9,8 +9,9 @@
  *
  * 它不判断"这句话是否属实"，也不产生世界事实：H 只是"某人听到了这句原话"。
  */
-import { communicationHash } from '../communication.js'
-import { locateQuotes, hearingAssessment } from '../dialogue.js'
+import { communicationHash, requestStateFrame } from '../communication.js'
+import { locateQuotes, hearingAssessment, quoteScope, receptionOf } from '../dialogue.js'
+import { AUTHORITY_CONTRACT_VERSION } from './authority.js'
 import { MAX_QUOTE_CHARS, RECOGNIZER } from './protocol.js'
 import { channelProof } from '../stage2/channels.js'
 
@@ -88,6 +89,33 @@ function trimQuoteMarks(value, start, end) {
 function enclosingQuote(text, start, end) {
   const located = locateQuotes(text)
   return located.quotes.find(quote => quote.start <= start && end <= quote.end) ?? null
+}
+
+/**
+ * B01 发言 occurrence 锚点：原始正文中包住 [start,end) 的最内层引号框（content 区间）。
+ * 与 enclosingQuote（只看顶层引号）不同，嵌套引语各自形成独立锚点；同一引语的
+ * full 整句、子串 partial 与重锚后的 span 都落在同一个锚点上，而重复出现的引语
+ * 因位置不同不会被合并。只依赖原文与程序核验后的 canonical span，不信任模型。
+ */
+export function quoteOccurrence(text, start, end) {
+  const source = String(text ?? '')
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > source.length) return null
+  const pairs = new Map([['“', '”'], ['‘', '’'], ['「', '」'], ['『', '』'], ['"', '"']])
+  const stack = []
+  let best = null
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i]
+    if (stack.length && ch === stack.at(-1).close) {
+      const frame = stack.pop()
+      if (frame.open + 1 <= start && end <= i) {
+        const span = i - (frame.open + 1)
+        if (!best || span < best.span) best = { start: frame.open + 1, end: i, span }
+      }
+    } else if (pairs.has(ch)) {
+      stack.push({ open: i, close: pairs.get(ch) })
+    }
+  }
+  return best ? { start: best.start, end: best.end } : null
 }
 
 const normalize = value => String(value ?? '').replace(/[\s，。、；：？！,.;:?!“”‘’"'「」『』]/g, '')
@@ -324,7 +352,16 @@ function localSpeaker(body, start, end, cast) {
     if (inside.length === 0) return true
     if (inside.length > 1) return false
     const index = between.indexOf(inside[0])
-    return ADDRESSEE_PREFIX.test(between.slice(0, index))
+    const prefix = between.slice(0, index)
+    // A02：说话人与受话人之间允许位置状语（“隔着墙对叶宁说”“在门外向叶宁
+    // 说”）。剥去位置状语后仍须由既有 ADDRESSEE_PREFIX 判定受话谓词，不另
+    // 扩受话词表；中间只有这一名他者时才采信，不把“许诚看见叶宁说”误归
+    // 为直接受话。
+    const locativeLead = (text, i) => i > 0 && i < text.length
+      && /^(?:[^，,。！？!?；;\n]{0,4}?在|隔着)[^，,。！？!?；;\n]{1,8}$/.test(text.slice(0, i))
+      && ADDRESSEE_PREFIX.test(text.slice(i))
+    const locative = [...prefix].some((_, i) => locativeLead(prefix, i))
+    return (ADDRESSEE_PREFIX.test(prefix) || locative)
       && ADDRESSEE_SUFFIX.test(between.slice(index + inside[0].length))
   }
   // 逗号后的最后一个主语分句决定是否换人。具名主语可直接换人；代词/“有人”
@@ -741,7 +778,7 @@ function writtenClause(clause) {
   if (ELECTRONIC_PRESENT.test(tail) || ELECTRONIC_CONTENT.test(tail) || ELECTRONIC_OPENED.test(tail) || SCREEN_DISPLAY.test(tail)) return true
   return false
 }
-function nonSpokenText(narration, start, end) {
+function nonSpokenText(narration, start, end, scope = null) {
   const before = narration.slice(0, start)
   const clauseStart = Math.max(
     before.lastIndexOf('，'), before.lastIndexOf(','), before.lastIndexOf('；'), before.lastIndexOf(';'),
@@ -758,8 +795,10 @@ function nonSpokenText(narration, start, end) {
   if (writtenClause(preClause) || electronicLead) {
     return { where: 'before', evidence: electronicLead ? before.slice(leadStart).trim() : preClause.trim() }
   }
-  const after = narration.slice(end).replace(/^[\s，,、：:。.;；!?！?“”‘’"'「」『』]+/, '')
-  const postClause = after.split(/[，,。！？!?；;\n]/)[0] ?? ''
+  // 书面证据也以同一引语的证据范围为界：后续事件（随后/准备/移动）之后的
+  // 书写描述不能反向把当前口头引语判成书面文本。
+  const usablePost = scope?.post?.find(item => item.usable)
+  const postClause = usablePost ? narration.slice(usablePost.start, usablePost.end) : ''
   // P3-04：引语前的同一分句已明确是口头说出（如“对叶宁说：”）时，引语后
   // 紧接着叙述“他在纸上写下这句话”不能反过来把已经说出口的台词判成书面文本。
   // 仍保留真正的书面引语（引语前为“写着/纸上写着”，或后置书面谓词而没有口头引导）。
@@ -773,9 +812,14 @@ function nonSpokenText(narration, start, end) {
 // 明确面向众人的群体受话（direct-address）、说给…听、引语以听者称呼开头
 // （named-vocative）、同句明确写听者听见/听着（named-reception）。仅同场、
 // 模型推断、弱归属线索都不产生这些依据；调用方再叠加 strong 归属/渠道回执要求。
-function addresseeBasis(sentence, quote, hearer) {
-  if (!sentence || !hearer?.name) return null
+function addresseeBasis(scope, body, quote, hearer) {
+  if (!scope || !body || !hearer?.name) return null
   const name = escapeRegex(hearer.name)
+  // 受话证据只取当前引语的引介分句与同句可用后续分句；后续事件（“随后告诉
+  // 叶宁另一件事”“他准备告诉叶宁”）不构成当前引语的受话授权。
+  const intro = body.slice(scope.sentenceRoot, scope.quote.open)
+  const post = scope.post.filter(item => item.usable).map(item => body.slice(item.start, item.end))
+  const sentence = [intro, ...post].join(' ')
   // F-07 复查：同一分句中被否定的“告诉/对…说”不是受话证据。否则
   // “许诚说：‘…’但他没有告诉叶宁”会把 told 当成权限依据，错误解除作者限制。
   // 只检查紧邻受话谓词的否定前缀；“没有犹豫地告诉”这类副词修饰不算否定。
@@ -794,8 +838,9 @@ function addresseeBasis(sentence, quote, hearer) {
   if (positive(new RegExp(`(?:说|讲|念|读)给${name}听`))) return 'direct-address'
   if (positive(/(?:对|向|朝|冲|跟|同|和|与)(?:着|了)?(?:大家|众人|所有人|在场(?:的)?(?:人|众人)?|他们|她们|两人|三人|几人)/)) return 'direct-address'
   if (new RegExp(`^${name}[，,：:！!]`).test(String(quote ?? '').trimStart())) return 'named-vocative'
-  const reception = new RegExp(`${name}([^，,。！？!?；;\\n]{0,6}?)(?:听见|听到|听着|听了|听进|听在)`).exec(sentence)
-  if (reception && !/没|未|不|无/.test(reception[1])) return 'named-reception'
+  // 明确接收与确定性听闻路径共享同一判定：同引语/同句/同一听者，且覆盖
+  // “听得一清二楚”等常见同义表达；否定、只听到一半、其他声音不算。
+  if (receptionOf(scope, hearer.name)) return 'named-reception'
   return null
 }
 
@@ -854,19 +899,28 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
       spanSource = 'program-reanchored'
     }
     if (quote.length > MAX_QUOTE_CHARS) { reject('quote-too-long'); continue }
-    if (!enclosingQuote(body, start, end)) { reject('not-a-quoted-utterance'); continue }
+    const occurrence = quoteOccurrence(body, start, end)
+    if (!enclosingQuote(body, start, end) || !occurrence) { reject('not-a-quoted-utterance'); continue }
     const narration = narrationOutsideQuotes(body)
-    const sentence = sentenceAround(narration, start)
+    // 共享证据范围（A02）：只把同一引语的归属句与同句可用分句用于时态、思想、
+    // 书写、受话与听闻判断；“随后/准备/移动”等后续事件不能反向裁决当前引语。
+    const scope = quoteScope(body, start, end)
+    if (!scope) { reject('not-a-quoted-utterance'); continue }
+    const utteranceIntro = body.slice(scope.sentenceRoot, scope.quote.open)
+    const usablePost = scope.post.filter(item => item.usable).map(item => body.slice(item.start, item.end))
+    const utteranceText = [utteranceIntro, ...usablePost].join(' ')
     // F-01：书面/印刷/电子文本不是口头说出。只在紧邻引语的确定性书写呈现证据
     // 下拒绝；朗读、念出、说给…听仍按口头 H 处理。
-    const written = nonSpokenText(narration, start, end)
+    const written = nonSpokenText(narration, start, end, scope)
     if (written) {
       reject('non-spoken-text', { nonSpokenEvidence: written.evidence, nonSpokenWhere: written.where })
       continue
     }
-    if (NONACTUAL.test(sentence)) { reject('non-actual-utterance'); continue }
+    // 常态/将来情态只由引语自身的引介决定；引语后的“他准备告诉叶宁”属于后续
+    // 动作，不能把已经说出的台词判成非实际。
+    if (NONACTUAL.test(utteranceIntro)) { reject('non-actual-utterance'); continue }
     const before = narration.slice(Math.max(0, start - 16), start)
-    if (THOUGHT.test(before) || THOUGHT.test(sentence)) { reject('inner-thought'); continue }
+    if (THOUGHT.test(before) || THOUGHT.test(utteranceText)) { reject('inner-thought'); continue }
     const hearer = candidate.hearerId ? cast.get(candidate.hearerId) : null
     if (!hearer) { reject('unknown-hearer'); continue }
     if (aliasSet.has(hearer.id) || aliasSet.has(hearer.name)) { reject('author-controlled-hearer'); continue }
@@ -923,7 +977,8 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
         // P3-01：状态/声音条件是听闻裁决的一部分，不能只把本轮正文交给
         // hearingAssessment 而漏掉本轮上下文中的“戴着隔音耳罩/听不见”等条件。
         const request = item.event?.evidence?.communication?.request
-        const stateText = request?.requestMessage?.text ?? ''
+        // A02：只把经哈希核验的 state 帧交给听闻判断，不扫描整段请求提示词。
+        const stateText = requestStateFrame(request) ?? ''
         const soundText = request?.scene?.sound ?? ''
         const hearing = hearingAssessment(body, {
           cards: [...cast.values()],
@@ -966,7 +1021,7 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
     }
     // F-07：受话与权限依据。只有已登记渠道回执，或“强说话人归属 + 明确受话证据”
     // 才可能放开作者限制；同场、弱线索、模型自述都记 none。
-    const addressee = candidate.type === 'H' ? addresseeBasis(sentence, quote, hearer) : null
+    const addressee = candidate.type === 'H' ? addresseeBasis(scope, body, quote, hearer) : null
     const permissionAuthority = channel
       ? 'channel-receipt'
       : (attributionStrength === 'strong' && addressee ? addressee : 'none')
@@ -992,6 +1047,9 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
       quote,
       start,
       end,
+      // B01：同一发言的 occurrence 锚点（最内层引号内容区间）；full/partial/重锚共享，
+      // 嵌套与重复引语各自独立，供门禁冲突分组与 store 跨批次归属/聚合使用。
+      quoteOccurrence: occurrence,
       modelProposition: candidate.proposition,
       proposition: candidate.reception === 'partial' ? candidate.proposition : quote,
       status: 'accepted',
@@ -1021,14 +1079,21 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
       channelKind: channel?.channel?.kind ?? null,
       channelDelivery: channel?.receipt?.status ?? null,
       proofBasis: channel ? 'channel-receipt' : 'physical-presence',
+      authorityContract: AUTHORITY_CONTRACT_VERSION,
     })
   }
   // 同一引语在同一轮里被不同人物“说出”是自相矛盾的归属。不能只保留先到的
   // 一条（顺序依赖会把错误说话人固化），也不能两条都接受；整组 fail-closed。
   const speakersBySpan = new Map()
+  const occurrenceKey = record => {
+    const occurrence = record.quoteOccurrence
+    return occurrence
+      ? `${record.eventId}:${occurrence.start}:${occurrence.end}`
+      : `${record.eventId}:${record.start}:${record.end}`
+  }
   for (const record of accepted) {
     if (record.type !== 'H') continue
-    const key = `${record.eventId}:${record.start}:${record.end}`
+    const key = occurrenceKey(record)
     if (!speakersBySpan.has(key)) speakersBySpan.set(key, new Set())
     speakersBySpan.get(key).add(record.speakerId)
   }
@@ -1039,7 +1104,7 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
     for (let index = accepted.length - 1; index >= 0; index -= 1) {
       const record = accepted[index]
       if (record.type !== 'H') continue
-      const key = `${record.eventId}:${record.start}:${record.end}`
+      const key = occurrenceKey(record)
       if (!conflicting.has(key)) continue
       accepted.splice(index, 1)
       rejected.push({

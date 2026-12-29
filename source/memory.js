@@ -777,7 +777,7 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
   }
   for(const p of knowledge?.perceptions??[]){
     if(p.via!=='heard'||!p.currentAccess)continue
-    docs.push({id:`heard:${p.key}`,kind:'heard',label:'听闻原话',authority:'character-perception',recallClass:'heard',subjectKind:'npc',certainty:'reported-not-world',source:'prose',seq:p.sources.at(-1).eventSeq,perceptionKey:p.key,evidenceId:p.eventId,sourceEventIds:p.eventIds,semanticPropositions:[],text:`${nameOf(p.characterId)}听到${p.speakerName}说：“${p.proposition}”${p.reception==='partial'?'（只听到一部分）':''}（保留原话，不作客观事实证明）`})
+    docs.push({id:`heard:${p.key}`,kind:'heard',label:'听闻原话',authority:'character-perception',recallClass:'heard',subjectKind:'npc',certainty:'reported-not-world',source:'prose',seq:p.eventSeq ?? p.sources.at(-1).eventSeq,perceptionKey:p.key,evidenceId:p.eventId,sourceEventIds:p.eventIds,semanticPropositions:[],text:`${nameOf(p.characterId)}听到${p.speakerName}说：“${p.proposition}”${p.reception==='partial'?'（只听到一部分）':''}（保留原话，不作客观事实证明）`})
   }
   // M6-C：只附加可见性元数据，不改文档文本、不改账本、不删任何历史文档。
   // 过滤发生在 selectMemory / formatMemoryFrame 的「注入帧」层。
