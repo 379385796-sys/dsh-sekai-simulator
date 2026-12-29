@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { readDynamicCards, readReceipts } from './material-tools.js'
 import { assertLedgerReadable, readLedger } from './store.js'
-import { findSnapshot, selectSnapshot, snapshotMissingCode } from './snapshot-identity.js'
+import { findSnapshot, forkInheritDigest, selectSnapshot, snapshotMissingCode } from './snapshot-identity.js'
 import { copySemanticCarry } from './semantic/pass.js'
 
 export { findSnapshot }
@@ -197,11 +197,26 @@ export function inspectOfficialFork(service, input = {}) {
   const ledgerRead = assertLedgerReadable(readLedger(parentDir), '历史分支')
   const evidence = restoreEvidence(ledgerRead.events, parentEvents, atSeq)
   const missing = [...(evidence.missing ?? [])]
-  const snapshotSelection = evidence.atState
+  let snapshotSelection = evidence.atState
     ? selectSnapshot(parentDir, evidence.atState, { cutoffLedgerSeq: evidence.cutoffLedgerSeq })
     : null
-  const snapshot = snapshotSelection?.status === 'selected' ? snapshotSelection.snapshot : null
-  const snapshotStory = snapshot ? json(join(snapshot, 'story.json')) : null
+  let snapshot = snapshotSelection?.status === 'selected' ? snapshotSelection.snapshot : null
+  let snapshotProvenance = snapshot ? 'historical-snapshot' : null
+  let snapshotStory = snapshot ? json(join(snapshot, 'story.json')) : null
+  if (evidence.status === 'candidate' && evidence.atState && !snapshot) {
+    // release4 真实宿主证据：updateScene 在写 scene.json/递增 sceneVersion 前先
+    // snapshot，历史快照可能全部停留在切点之前的版本，而切点 atState 与父故事
+    // 当前可继承内容逐字节相同。只有当前内容摘要严格等于 atState.inheritDigest
+    // 时才把父故事当前内容作为切点内容（只读）；摘要不同仍按缺失快照 fail-closed，
+    // 绝不以父故事最新状态冒充切点。
+    const proven = proveCurrentStateAsCut(parentDir, evidence.atState)
+    if (proven) {
+      snapshotSelection = proven.selection
+      snapshot = parentDir
+      snapshotStory = proven.story
+      snapshotProvenance = 'current-identity'
+    }
+  }
   if (evidence.status === 'candidate' && !snapshot) missing.push(snapshotSelection ? snapshotMissingCode(snapshotSelection.reason) : 'state-scene-snapshot')
   if (missing.length && input.confirmMissing !== true) {
     return {
@@ -223,7 +238,35 @@ export function inspectOfficialFork(service, input = {}) {
     const historicalHashes = new Set(snapshotReceipts.filter(receipt => receipt.adopted).map(receipt => receipt.sha256))
     scopedCardIds = new Set(snapshotStory.cardIds.filter(id => !dynamicIds.has(id) || dynamicCards.some(card => card.id === id && historicalHashes.has(card.sha256))))
   }
-  return { status: 'ready', parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotSelection, snapshotStory, scopedCardIds, ledger: ledgerRead.events }
+  return { status: 'ready', parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotSelection, snapshotStory, snapshotProvenance, scopedCardIds, ledger: ledgerRead.events }
+}
+
+/**
+ * B05 补丁：切点没有匹配的历史快照时，用「当前可继承内容摘要 === atState.inheritDigest」
+ * 证明当前父故事内容就是切点生成前的内容。摘要覆盖 state.md/scene.json/world.json/
+ * prologue.md/dynamic-cards.json/character-state.json/channels.json/material-receipts.json
+ * 与 story 继承投影（含 stateVersion/sceneVersion/mode/卡片/openingHash 等），因此摘要
+ * 相等即内容身份相等；任何切点后写入都会改变摘要并保持需要作者确认。
+ */
+function proveCurrentStateAsCut(parentDir, atState) {
+  const digest = typeof atState?.inheritDigest === 'string' && /^[0-9a-f]{64}$/.test(atState.inheritDigest) ? atState.inheritDigest : null
+  if (!digest) return null
+  const stateVersion = atState?.stateVersion
+  const sceneVersion = atState?.sceneVersion
+  if (!Number.isInteger(stateVersion) || stateVersion < 0 || !Number.isInteger(sceneVersion) || sceneVersion < 0) return null
+  const story = json(join(parentDir, 'story.json'))
+  if (!story || typeof story !== 'object' || Array.isArray(story)) return null
+  if (story.stateVersion !== stateVersion || story.sceneVersion !== sceneVersion) return null
+  let actual = null
+  try { actual = forkInheritDigest(parentDir, story) } catch { actual = null }
+  if (actual !== digest) return null
+  return {
+    story,
+    selection: {
+      status: 'selected', snapshot: parentDir, name: null, mode: 'current-identity', manifest: null, candidates: [],
+      note: '切点没有匹配版本的历史快照，但父故事当前可继承内容摘要与切点 atState.inheritDigest 完全一致；以当前内容作为切点内容，未采用父故事后续状态。',
+    },
+  }
 }
 
 export async function restoreOfficialFork(service, input = {}) {
@@ -252,7 +295,7 @@ async function restoreOfficialForkLocked(service, input = {}) {
   }
   const inspected = inspectOfficialFork(service, input)
   if (inspected.status !== 'ready') return inspected
-  const { parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotStory, ledger } = inspected
+  const { parentStory, parentDir, parentSessionId, childSessionId, atSeq, storyId, evidence, snapshot, snapshotStory, snapshotProvenance, ledger } = inspected
   const dir = service.storyDir(storyId)
   const existingDirMarker = json(join(dir, 'fork-restore.json'))
   if (existsSync(dir) && existingDirMarker?.childSessionId !== childSessionId) throw new Error('分支目录已存在且身份不同，未覆盖。')
@@ -308,7 +351,8 @@ async function restoreOfficialForkLocked(service, input = {}) {
     createdAt: now, updatedAt: now, deletedAt: undefined,
     journeyLaunch: undefined, pendingProposalAcceptance: null,
   }
-  const marker = { schema: 'sekai-fork-restore/2', parentStoryId: parentStory.id, parentSessionId, childSessionId, atSeq, evidence, snapshot: snapshot ? basename(snapshot) : null, stateSemantics: snapshot ? 'pre-generation-atState' : 'author-confirmed-manual-history', restoredAt: now }
+  const currentIdentity = snapshotProvenance === 'current-identity'
+  const marker = { schema: 'sekai-fork-restore/2', parentStoryId: parentStory.id, parentSessionId, childSessionId, atSeq, evidence, snapshot: snapshot && !currentIdentity ? basename(snapshot) : null, ...(currentIdentity ? { snapshotProvenance: 'current-identity' } : {}), stateSemantics: currentIdentity ? 'pre-generation-atState-verified-current-identity' : snapshot ? 'pre-generation-atState' : 'author-confirmed-manual-history', restoredAt: now }
   const temp = `${dir}.${process.pid}.restoring`
   if (existsSync(temp)) rmSync(temp, { recursive: true })
   try {

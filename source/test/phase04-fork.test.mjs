@@ -7,11 +7,12 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { RoleplayLabService, registerRoutes } from '../index.js'
-import { filterProposals, restoreOfficialFork } from '../fork-restore.js'
+import { filterProposals, inspectOfficialFork, restoreOfficialFork } from '../fork-restore.js'
 import { NativeForkRegistry } from '../native-fork.js'
 import { adoptOfficialAutomatically, discoverOfficialFork } from '../official-fork-automation.js'
 import { sessionSendRefusal } from '../session-send-boundary.js'
 import { appendProposal, decideProposal, listProposals, readLedger } from '../store.js'
+import { forkInheritDigest } from '../snapshot-identity.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Phase04 A05：Fork 候选/裁决继承的时间边界 + 不可验证采纳的写前校验。
@@ -674,6 +675,132 @@ test('B05 crash window: binding-only child is discoverable and recovery via auto
   const restarted = new NativeForkRegistry({ dataDir: service.dataDir, getBinding: id => service.getBinding(id) })
   restarted.reload()
   assert.equal(restarted.get(childId)?.childStoryId, `story-fork-${childId}`)
+})
+
+test('B05 current-identity fallback: stale cut snapshots auto-adopt only when parent content equals atState digest', async t => {
+  const { service, parentId, parentHost, makeChildHost, hosts, sendable } = await forkRouteFixture(t)
+  const parentDir = service.storyDir(parentId)
+  const atState = readLedger(parentDir).events.filter(event => event.kind === 'turn').at(-1).evidence.atState
+  const parentMeta = JSON.parse(readFileSync(join(parentDir, 'story.json'), 'utf8'))
+  assert.equal(forkInheritDigest(parentDir, parentMeta), atState.inheritDigest, 'fixture: current parent content identity equals cut atState')
+
+  // 模拟 release4：历史快照全部停留在切点之前的 sceneVersion；切点 atState 无同版本快照，
+  // 但当前父故事可继承内容摘要仍与 atState.inheritDigest 一致。
+  const snapshotsRoot = join(parentDir, 'snapshots')
+  const snapNames = readdirSync(snapshotsRoot).sort()
+  assert.ok(snapNames.length > 0)
+  const staleSnapshots = {}
+  for (const name of snapNames) {
+    const storyPath = join(snapshotsRoot, name, 'story.json')
+    const snapStory = JSON.parse(readFileSync(storyPath, 'utf8'))
+    snapStory.sceneVersion = 0
+    writeFileSync(storyPath, JSON.stringify(snapStory, null, 2) + '\n')
+    staleSnapshots[name] = readFileSync(storyPath, 'utf8')
+  }
+  const parentSnapBefore = dirSnapshot(parentDir)
+
+  const childId = 'identity-auto-child'
+  const childHost = makeChildHost(childId)
+  hosts.set(childId, childHost)
+  const inspected = inspectOfficialFork(service, { parentSessionId: 'parent-session', childSessionId: childId, parentStoryId: parentId, atSeq: 8, parent: parentHost, child: childHost })
+  assert.equal(inspected.status, 'ready')
+  assert.equal(inspected.snapshot, parentDir)
+  assert.equal(inspected.snapshotProvenance, 'current-identity')
+  assert.equal(inspected.snapshotSelection.mode, 'current-identity')
+  const auto = await adoptOfficialAutomatically(service, childId)
+  assert.equal(auto.status, 'restored')
+  assert.equal(service.getBinding(childId)?.storyId, `story-fork-${childId}`)
+  assert.equal(service.getNativeForkBinding(childId)?.status, 'claimed')
+  assert.equal(await sendable(childId, childHost), null)
+  const childDir = service.storyDir(`story-fork-${childId}`)
+  const childMeta = JSON.parse(readFileSync(join(childDir, 'story.json'), 'utf8'))
+  assert.equal(childMeta.stateVersion, atState.stateVersion)
+  assert.equal(childMeta.sceneVersion, atState.sceneVersion)
+  assert.equal(readFileSync(join(childDir, 'state.md'), 'utf8'), readFileSync(join(parentDir, 'state.md'), 'utf8'))
+  const marker = JSON.parse(readFileSync(join(childDir, 'fork-restore.json'), 'utf8'))
+  assert.equal(marker.snapshotProvenance, 'current-identity')
+  assert.equal(marker.snapshot, null)
+  assert.equal(marker.stateSemantics, 'pre-generation-atState-verified-current-identity')
+  assert.equal(marker.evidence.atState.inheritDigest, atState.inheritDigest)
+  assert.deepEqual(dirSnapshot(parentDir), parentSnapBefore, 'current-identity adoption must not touch parent flat files')
+  for (const name of snapNames) {
+    assert.equal(readFileSync(join(snapshotsRoot, name, 'story.json'), 'utf8'), staleSnapshots[name], 'must not rewrite stale historical snapshots')
+  }
+
+})
+
+test('B05 current-identity fallback: parent content changed after cut stays confirmation-required', async t => {
+  const { service, parentId, makeChildHost, hosts, sendable } = await forkRouteFixture(t)
+  const parentDir = service.storyDir(parentId)
+  const atState = readLedger(parentDir).events.filter(event => event.kind === 'turn').at(-1).evidence.atState
+  const snapshotsRoot = join(parentDir, 'snapshots')
+  for (const name of readdirSync(snapshotsRoot).sort()) {
+    const storyPath = join(snapshotsRoot, name, 'story.json')
+    const snapStory = JSON.parse(readFileSync(storyPath, 'utf8'))
+    snapStory.sceneVersion = 0
+    writeFileSync(storyPath, JSON.stringify(snapStory, null, 2) + '\n')
+  }
+  // 父内容在切点后改变（即使 stateVersion/sceneVersion 不变），摘要不再等于 atState。
+  // 必须退回 confirmation-required，不能把父故事最新状态当作切点自动认领。
+  writeFileSync(join(parentDir, 'state.md'), readFileSync(join(parentDir, 'state.md'), 'utf8') + '\n- 父故事切点后新写入\n')
+  const parentMeta = JSON.parse(readFileSync(join(parentDir, 'story.json'), 'utf8'))
+  assert.notEqual(forkInheritDigest(parentDir, parentMeta), atState.inheritDigest)
+
+  const lateId = 'identity-auto-late-child'
+  const lateHost = makeChildHost(lateId)
+  hosts.set(lateId, lateHost)
+  const refused = await adoptOfficialAutomatically(service, lateId)
+  assert.equal(refused.status, 'confirmation-required')
+  assert.deepEqual(refused.missing, ['state-scene-snapshot'])
+  assert.equal(service.getBinding(lateId), null)
+  assert.equal(service.getNativeForkBinding(lateId), null)
+  assert.equal(existsSync(service.storyDir(`story-fork-${lateId}`)), false)
+  assert.equal((await sendable(lateId, lateHost))?.code, 'E_SEKAI_FORK_UNCLAIMED')
+})
+
+test('B05 current-identity fallback: missing atState digest still requires confirmation when cut snapshots are stale', async t => {
+  const { service, parentId, makeChildHost, hosts, sendable } = await forkRouteFixture(t)
+  const parentDir = service.storyDir(parentId)
+  const snapshotsRoot = join(parentDir, 'snapshots')
+  for (const name of readdirSync(snapshotsRoot).sort()) {
+    const storyPath = join(snapshotsRoot, name, 'story.json')
+    const snapStory = JSON.parse(readFileSync(storyPath, 'utf8'))
+    snapStory.sceneVersion = 0
+    writeFileSync(storyPath, JSON.stringify(snapStory, null, 2) + '\n')
+  }
+  // 不支持摘要的旧轮次 / 缺字段 atState：即使历史快照版本陈旧，也不能走 current-identity。
+  const ledgerPath = join(parentDir, 'ledger.jsonl')
+  const rows = readFileSync(ledgerPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+  const lastTurn = rows.filter(row => row.kind === 'turn').at(-1)
+  delete lastTurn.evidence.atState.inheritDigest
+  writeFileSync(ledgerPath, rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+
+  const childId = 'identity-auto-legacy-child'
+  const childHost = makeChildHost(childId)
+  hosts.set(childId, childHost)
+  const refused = await adoptOfficialAutomatically(service, childId)
+  assert.equal(refused.status, 'confirmation-required')
+  assert.deepEqual(refused.missing, ['state-scene-snapshot'])
+  assert.equal(service.getBinding(childId), null)
+  assert.equal(service.getNativeForkBinding(childId), null)
+  assert.equal(existsSync(service.storyDir(`story-fork-${childId}`)), false)
+  assert.equal((await sendable(childId, childHost))?.code, 'E_SEKAI_FORK_UNCLAIMED')
+})
+
+test('B05 current-identity fallback: matching historical snapshot path is unchanged', async t => {
+  const { service, parentId, makeChildHost, hosts, sendable } = await forkRouteFixture(t)
+  const parentDir = service.storyDir(parentId)
+  const childId = 'historical-auto-child'
+  const childHost = makeChildHost(childId)
+  hosts.set(childId, childHost)
+  const auto = await adoptOfficialAutomatically(service, childId)
+  assert.equal(auto.status, 'restored')
+  assert.equal(await sendable(childId, childHost), null)
+  const marker = JSON.parse(readFileSync(join(service.storyDir(`story-fork-${childId}`), 'fork-restore.json'), 'utf8'))
+  assert.match(marker.snapshot, /^rev-\d+-/)
+  assert.equal(Object.hasOwn(marker, 'snapshotProvenance'), false)
+  assert.equal(marker.stateSemantics, 'pre-generation-atState')
+  assert.ok(readdirSync(join(parentDir, 'snapshots')).includes(marker.snapshot))
 })
 
 test('B05 M3-A claim: bind→persist crash residual reconciles only for the same prepared intent and restores send gate', async t => {
