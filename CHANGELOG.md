@@ -21,7 +21,7 @@
 
 ## v1.1.3 — 质量修复与发行工程强化（发行候选，尚未正式发行）
 
-> 状态：**发行候选，尚未正式发行**（无 tag、无 GitHub Release、无 `release/` v1.1.3 资产；`release/` 中现有 1.1.2 正式资产保持冻结且不得覆盖）。本候选工作树基于 v1.1.2 正式源码与 `6b0c955` 基线；宿主仍为 DeepSeek Harness Desktop `0.4.0-rc.1` / Windows，生产规则 `author-production-r3-2026-12-15@2026-12-15.r3`、World v0.5-R2 世界附录、Formal / Pure 运行模式不可变、作者主权与 Stage 2 接入边界不变。**本节变更清单依据 2026-12-29 各审计报告、冻结候选工作树与隔离发行构建实测整理；尚未在最终候选上重跑的真实模型/真实宿主验证如实标为进行中或以 Phase 04 报告为准，不表述为已验收结果，亦不得把本候选表述为发行承诺。**
+> 状态：**发行候选，尚未正式发行**（无 tag、无 GitHub Release、无 `release/` v1.1.3 资产；`release/` 中现有 1.1.2 正式资产保持冻结且不得覆盖）。本候选工作树基于 v1.1.2 正式源码与 `6b0c955` 基线；宿主仍为 DeepSeek Harness Desktop `0.4.0-rc.1` / Windows，生产规则 `author-production-r3-2026-12-15@2026-12-15.r3`、World v0.5-R2 世界附录、Formal / Pure 运行模式不可变、作者主权与 Stage 2 接入边界不变。**本节变更清单依据 2026-12-29 各审计报告、冻结候选工作树与隔离发行构建实测整理；最终真实模型/宿主验收、v1.1.2 历史兼容与 Final Check 收尾结果见 Final Check 交付报告（内部验收材料，不随安装包分发），本候选不表述为已正式发行，亦不构成发行承诺。**
 
 ### 变更
 
@@ -35,7 +35,7 @@
 - **发行测试门禁（A06，本候选实现）：** 新增 `scripts/release-test-manifest.json`，固定测试文件清单（当前 143 个）、最低测试总数（当前 1409）与**仅有的两项允许跳过**——`scene-presentation.test.mjs` M8-H 历史 wire 锚点（原始证据缺失）与 `R2-FX2`（本地作者规则夹具不在公开仓库）；`scripts/release-test-gate.ps1` 以 `--test-reporter=tap --test-concurrency=1` 串行运行全量测试，核对 TAP 顶层套件计数、`# pass/# fail/# skipped/# todo/# cancelled` 汇总与 skip/todo 明细：拒绝未授权新增的 skip/todo、拒绝测试文件遗漏或未登记的 `*.test.mjs`、拒绝测试数低于清单最低值；门禁通过后将 TAP 原文与含实际计数/跳过名称/清单 SHA-256 的 `v1.1.3-test-gate.audit.json` 写入 `.release-audit/v1.1.3/`（`build-release.ps1` 另复制为 `v1.1.3.audit.json`；已被 `.gitignore` 忽略，仅开发环境证据，不随包分发）。门禁未通过时 `build-release.ps1` 终止，不进入打包；无跳过门禁的开关。
 - **构建、包体校验与对应关系（A06，本候选实现）：** `build-release.ps1` 全量测试先于 `pnpm pack`；当 `-OutDir` 已存在同名 `local-dsh-sekai-simulator-1.1.3.tgz`、`release-lock-1.1.3.json` 或 `SOURCE_CORRESPONDENCE-1.1.3.json` 时直接拒绝覆盖；打包后以 `check-package.mjs --tarball` 实算 TGZ 并校验包体白名单、`registry/rules` 与 `production-world` 清单、`package.json` 身份与版本、依赖实际解析（`zod` 运行时导入与全部 peer 自 `node_modules` 解析及版本一致）、MIT LICENSE 与 `THIRD_PARTY_NOTICES.md` / 捆绑第三方许可证逐字节一致性、隐私路径/凭据/未授权历史故事 ID 扫描（仅放行 CHANGELOG 已公开的 2 个历史故事 ID），并支持 `--audit-out` 写出机器可读包体审计；`verify-release.mjs` 实算 TGZ 字节与 SHA-256、核对 `release-lock` 的 `name`/`build`（`phase06-v1.1.3`）/`host`，并对 `SOURCE_CORRESPONDENCE-1.1.3.json` 重算核对包内每个普通文件与当前工作树（或基线 `6b0c955`）的字节对应关系。`verify-release.mjs` 保留对已冻结 v1.1.2 历史锁（`build=phase06-v1.1.2`、无 `sourceCorrespondence`）的明确兼容读取，不修改历史资产；v1.1.3 候选锁必须含 `sourceCorrespondence` 与源码/包内 `package.json` 双哈希。`release/SHA256SUMS.txt` 与 release-lock 由构建实算生成，不沿用旧值。
 - **版本与文档：** `package.json` 版本升级为 `1.1.3`（本次未改 `name`、`engines`、`peerDependencies`、导出与入口，未新增运行依赖）；README、`docs/INSTALL.zh-CN.md`、`AGENTS.md`、版本徽章与本 CHANGELOG 将当前工作树标记为 **v1.1.3 发行候选（尚未发行）**，v1.1.2 正式发行说明、Tag、Release 与 `release/` 资产保持冻结不变。
-- **Final Check（API 契约与收尾）：** `POST /x-rp-lab/stories/:id/semantic/pass` 现将请求体中的 `provider`/`model` 转发到手动语义整理，并覆盖本次调用的模型目标；两者必须同时提供非空字符串，缺一或类型不符返回 HTTP 400，不再出现“提示可显式提供但路由未转发”的契约不一致。`source/test/m14-rule-integrity.test.mjs` 新增 2 项（HTTP 转发/部分参数拒绝、无已加载会话时显式模型目标），全量测试由 1406 增至 1408 项。
+- **Final Check（API 契约与收尾）：** `POST /x-rp-lab/stories/:id/semantic/pass` 现将请求体中的 `provider`/`model` 转发到手动语义整理，并覆盖本次调用的模型目标；两者必须同时提供非空字符串，缺一或类型不符返回 HTTP 400，不再出现“提示可显式提供但路由未转发”的契约不一致。`source/test/m14-rule-integrity.test.mjs` 新增 2 项（HTTP 转发/部分参数拒绝、无已加载会话时显式模型目标），全量测试由 1406 增至 1408 项；随后 Fork 自动认领回归加入，最终全量为 1409 项。
 - **Final Check（真实 Fork 自动认领）：** `source/official-fork-automation.js` 的 `session/created` 与 `agent/created` 监听器补 `{ global: true }`，修复 DSH 0.4.0-rc.1 以 carrier scope 过滤后插件子作用域收不到原生 Fork 事件、discover 成功但子会话不自动生成 story/binding 的缺陷。`source/test/fork-restore.test.mjs` 新增 `BETA2-F8b`，以带 carrier filter 语义的 fake ctx 覆盖两个事件；7 个 Fork 套件 134/134 通过。真实宿主自动认领复验见 Final Check 报告。
 
 ### 验证
@@ -43,7 +43,7 @@
 - **全量自动化与门禁审计（冻结候选由 `build-release.ps1` 执行）：** `scripts/release-test-gate.ps1` 对 143 个测试文件串行运行（`--test-concurrency=1`），实收集 **1409 项 / 24 套件**：1407 通过、0 失败、0 取消、2 跳过、0 todo；两项跳过与清单完全一致（`M8-H` 历史 wire 锚点、`R2-FX2` 本地作者规则夹具），无未授权 skip/todo；审计写入 `.release-audit/v1.1.3/`（TAP 原文与 `v1.1.3-test-gate.audit.json`，清单 SHA-256 见 `.release-audit`，最低总数 1409，files 143/143，auditFailures 为空）。该轮包含 B11 三项修复后的 `phase03-ui-a11y.test.mjs` 10/10（新增 4 项）、P3-01b 回归、Final Check 新增的 2 项 API 契约测试与 `BETA2-F8b` Fork 自动认领回归。**冻结候选之后未再改动源码、测试与清单；任何后续改动都必须重跑门禁并重建产物。**
 - **发行产物：** 最终候选全链路（全量测试 → `pnpm pack` → `check-package --tarball --audit-out` → `SOURCE_CORRESPONDENCE-1.1.3.json` → `release-lock-1.1.3.json`/`SHA256SUMS.txt` 实算 → `verify-release`）由 `scripts/build-release.ps1` 输出为 `local-dsh-sekai-simulator-1.1.3.tgz` 及配套 `SHA256SUMS.txt`、`release-lock-1.1.3.json`、`SOURCE_CORRESPONDENCE-1.1.3.json`，不写入或覆盖 `release/` 中 v1.1.2 正式资产。**包内文档不写自身 TGZ 的字节数或 SHA-256**（避免自引用）；实际 TGZ 字节数、SHA-256、条目数与对应关系以 `release/SHA256SUMS.txt`、`release-lock-1.1.3.json`、仓库 `AGENTS.md`、开发审计报告 `audit/A06_RELEASE.md` 与 Phase 04 报告为准。
   - 工程干跑（隔离输出 `.release-audit/candidate-a06/`，**非最终发行资产**，141 文件时点）：全链路 PASS，已核对白名单/包体/隐私/对应关系/lock 实算；仅用于证明脚本链路可用，最终身份以冻结后重建为准。
-- **真实模型 / 真实宿主验证：** 最终候选的真实模型 / 真实宿主验证进行中（B09/B10/B12/B13 等尚未在最终候选上重跑；B11 三项修复的最终候选真实浏览器复验以 Phase 04 报告 / lead 记录为准），其结果以 Phase 04 报告与 `audit/A06_RELEASE.md` 为准，不构成本候选已验收结论。
+- **真实模型 / 真实宿主验证：** 最终候选的真实模型 / 真实宿主验收、v1.1.2 历史兼容、真实 Fork 与真实浏览器复验结果见 Final Check 交付报告（内部验收材料，不随安装包分发）；本 CHANGELOG 不重复写入具体验收数值，避免与报告漂移。本候选尚未正式发行。
 
 ### 已知边界
 
@@ -51,7 +51,7 @@
 - **A04 缓存成本：** 知识视图暖路径每次仍按权威源重读并哈希全部依赖，成本为 O(依赖数据量) 而非旧实现的 O(1) 文件戳；合成 480 回合长故事暖装配实测 59.4 ms，仍比 v1.1.2 的 47.8 ms 高 11.6 ms（1.24×），其中 `knowledgeView` 39.2 ms 为可证明新鲜的校验代价；仅本机墙钟单样本，无置信区间，冻结前不再为追平该差距放宽缓存。
 - **DeepSeek 1214 / OpenCode Go 的语义推理限制（Final Check 定向调查）：** 宿主模型元数据中 `opencode-go` 的 `deepseek-v4.1-flash` 不支持关闭推理（`thinkingLevelMap.off=null`）；插件按设计请求 `roleplay-semantic` 关闭推理时，宿主预检返回 `UNSUPPORTED_REASONING_EFFORT`，插件回退默认推理后，默认思考耗尽语义输出上限并返回 `incomplete-output:max-tokens` 与空正文。该组合下自动语义整理按有界重试（自适应拆分 4 次）后明确终止为 abandoned，不提交部分输出、不产生事实；同一宿主/包下 `Hy4 flash`（支持显式关闭推理）真实自动语义整理已通过。此为宿主模型元数据与供应商组合的实际限制，不修改宿主、不绕过 API 契约、不无限增加预算；不影响其他支持关闭推理的模型。
 - **B01 残余：** 旧 accepted 行缺 `quoteOccurrence` 且原文不可核验（excerpt-only/历史夹具缺失）时退回 exact span，旧式异 span 同引语冲突可能仍无法归组。
-- **未在本候选上重跑的真实环境项：** 真实模型 / 真实 DSH 宿主的 v1.1.3 复验（含 B09/B10 真实模型证据、B11 最终候选浏览器复验、B12 后台与冷重启、B13 最终包冷启动）在冻结构建时仍在进行中或尚未重跑，以对应的 Phase 04 报告与 lead 记录为准；未完成前不构成 v1.1.3 已验收结论。
+- **真实环境验收：** 真实模型 / 真实 DSH 宿主、B09/B10、B11 最终候选浏览器、B12 后台与冷重启、B13 最终包冷启动及 v1.1.2 历史兼容结果见 Final Check 交付报告；本候选尚未正式发行，不构成发行承诺。
 - 本候选尚未正式发行；在完成代码冻结、最终构建与真实验证并由 lead 决定发行前，本草案不构成发行承诺。
 
 ## v1.1.2 — Simulation Optimization（正式发行）
