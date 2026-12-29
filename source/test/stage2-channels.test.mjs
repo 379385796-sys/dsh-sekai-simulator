@@ -104,6 +104,39 @@ test('B3 群聊逐人接收：已读者入认知，未读/未送达者不共享�
   assert.equal(cheng.rejected[0].reason, 'channel-receipt-delivered')
 })
 
+test('GPT-02 渠道回执绑定引语内容：同轮次另一条消息的回执不能为无关引语授权', () => {
+  const { batch } = makeBatch({ present: ['许诚'] })
+  const ctx = { batch, cast: CAST, aliases: ['你', '我'], activeIds: new Set(['e-1']) }
+  // 同一轮次、同一发送者、同一接收者的两条消息：msg-1 说的是别的内容，msg-2 才是候选引语。
+  let state = emptyChannelsState({ storyId: 's' })
+  state = addChannel(state, { id: 'ch-1', kind: 'phone', participants: ['xu', 'ye'] }).state
+  state = addChannelMessage(state, {
+    channelId: 'ch-1', eventId: 'e-1', speakerId: 'xu', recipientIds: ['ye'], content: '别的内容。',
+    receipts: { ye: { status: 'answered', atSeq: 4 } },
+  }).state
+  state = addChannelMessage(state, {
+    channelId: 'ch-1', eventId: 'e-1', speakerId: 'xu', recipientIds: ['ye'], content: QUOTE,
+    receipts: { ye: { status: 'answered', atSeq: 4 } },
+  }).state
+  const crossMessage = gateCandidates({ ...ctx, channels: state, candidates: [candidate({ channelId: 'ch-1', messageId: 'msg-1' })] })
+  assert.equal(crossMessage.accepted.length, 0)
+  assert.equal(crossMessage.rejected[0].reason, 'channel-message-quote-mismatch')
+  const bound = gateCandidates({ ...ctx, channels: state, candidates: [candidate({ channelId: 'ch-1', messageId: 'msg-2' })] })
+  assert.equal(bound.accepted.length, 1)
+  assert.equal(bound.accepted[0].messageId, 'msg-2')
+  assert.equal(bound.accepted[0].quote, QUOTE)
+
+  // 直接调用 channelProof：显式 quote 优先于 content；不提供 quote 时保持旧调用兼容。
+  state.channels[0].messages.push({
+    id: 'm-q', channelId: 'ch-1', eventId: 'e-1', speakerId: 'xu', recipientIds: ['ye'],
+    content: '正文', quote: '显式引语', receipts: { ye: { status: 'read', atSeq: 4 } },
+  })
+  const base = { channelId: 'ch-1', messageId: 'm-q', eventId: 'e-1', speakerId: 'xu', hearerId: 'ye' }
+  assert.equal(channelProof(state, { ...base, quote: '显式引语' }).ok, true)
+  assert.equal(channelProof(state, { ...base, quote: '正文' }).reason, 'message-quote-mismatch')
+  assert.equal(channelProof(state, base).ok, true)
+})
+
 test('B3 渠道持久化：CAS/reload 可恢复、非法回执与越权参与者被拒绝', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sekai-channels-'))
   let state = emptyChannelsState({ storyId: 's', branchId: 's', generation: 0 })

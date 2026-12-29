@@ -507,19 +507,22 @@ function tokenizeTerms(text) {
  * @param {{status:string, world:object, hash:string|null, warnings:Array}} [input.loaded] `readWorld()` 的结果
  * @param {object} [input.scene] `scene.json`（只读 location/present）
  * @param {string} [input.authorText] 作者本拍输入，仅用于地点词与时间词面提示
+ * @param {string} [input.queryText] 只读查询文本（如场景种子工具的 query）；只参与地点词提示，不被当作作者输入
  * @param {Array} [input.events] 已入账事件，仅用于继承显式场景时间变化的保守状态
  * @param {number|null} [input.worldVersion] 当前 world.json 版本，供作者 PUT 重置该状态
  * @param {object} [input.design] `sceneDesignParts()` 的结果，用于跳过已被整份注入的地点简介
  * @param {number} [input.budgetChars] 预算，默认 WORLD_CONTEXT_BUDGET_CHARS
  * @returns {{text:string, meta:object}}
  */
-export function buildWorldContext({ loaded, scene, authorText = '', events = [], worldVersion = null, design = null, budgetChars = WORLD_CONTEXT_BUDGET_CHARS } = {}) {
+export function buildWorldContext({ loaded, scene, authorText = '', queryText = '', events = [], worldVersion = null, design = null, budgetChars = WORLD_CONTEXT_BUDGET_CHARS } = {}) {
   const status = loaded?.status ?? 'absent'
   const world = loaded?.world ?? emptyWorld()
   const warnings = Array.isArray(loaded?.warnings) ? loaded.warnings : []
   const designKey = typeof design?.meta?.location === 'string' ? design.meta.location.trim() : ''
   const designValid = design?.meta?.valid === true && designKey !== ''
-  const key = buildWorldKey({ world, scene, authorText })
+  // 查询词只用于地点名词提示；时间推进与「本拍作者写到时间」只认真正的作者输入。
+  const mentionText = [authorText, queryText].filter(text => typeof text === 'string' && text.trim() !== '').join('\n')
+  const key = buildWorldKey({ world, scene, authorText: mentionText })
   const temporalConditionsActive = temporalConditionsRemainActive({ world, events, worldVersion, authorText })
   const budget = Math.max(0, Number(budgetChars) || 0)
   const meta = {
@@ -613,32 +616,32 @@ export function buildWorldContext({ loaded, scene, authorText = '', events = [],
   for (const { place, role } of briefCandidates) {
     const briefText = typeof place.brief === 'string' ? place.brief.trim() : ''
     if (briefText === '') {
-      meta.briefs.push({ placeId: place.id, role, chars: 0, included: false, reason: 'no-brief' })
+      meta.briefs.push({ placeId: place.id, role, chars: 0, text: '', included: false, reason: 'no-brief' })
       continue
     }
     // 该地点的整份场景设计资料已被 sceneDesignParts 注入：简介重复，跳过。
     if (designValid && place.designKey === designKey) {
-      meta.briefs.push({ placeId: place.id, role, chars: 0, included: false, reason: 'design-injected' })
+      meta.briefs.push({ placeId: place.id, role, chars: 0, text: '', included: false, reason: 'design-injected' })
       continue
     }
     if (briefText.length > PLACE_BRIEF_MAX_CHARS) {
-      meta.briefs.push({ placeId: place.id, role, chars: briefText.length, included: false, reason: 'too-long' })
+      meta.briefs.push({ placeId: place.id, role, chars: briefText.length, text: '', included: false, reason: 'too-long' })
       continue
     }
     if (briefCount >= MAX_BRIEFS) {
-      meta.briefs.push({ placeId: place.id, role, chars: briefText.length, included: false, reason: 'brief-limit' })
+      meta.briefs.push({ placeId: place.id, role, chars: briefText.length, text: '', included: false, reason: 'brief-limit' })
       continue
     }
     const line = `· ${place.name}：${briefText}`
     if (used + line.length > budget) {
-      meta.briefs.push({ placeId: place.id, role, chars: line.length, included: false, reason: 'budget' })
+      meta.briefs.push({ placeId: place.id, role, chars: line.length, text: '', included: false, reason: 'budget' })
       continue
     }
     lines.push(line)
     used += line.length
     briefCount += 1
     contentLines += 1
-    meta.briefs.push({ placeId: place.id, role, chars: line.length, included: true, reason: null })
+    meta.briefs.push({ placeId: place.id, role, chars: line.length, text: line, included: true, reason: null })
   }
 
   // ── 3. 条件条目：结构键匹配 + 确定性排序 + 去重 + 预算 ────────────────────
@@ -810,4 +813,3 @@ export function validateWorldInput(candidate) {
   }
   return { ok: true }
 }
-

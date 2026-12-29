@@ -32,6 +32,7 @@ import {
   buildConfirmedEvent,
   buildTurnEvent,
   decideProposal,
+  deriveKnowledge,
   ledgerStats,
   listProposals,
   readKnowledge,
@@ -486,7 +487,7 @@ function considerationEvidenceRows({ events, targetId, stateEvidenceRefs, knowle
       ...(auditRefs.length > 0 ? {
         auditStableIds,
         auditFactIds,
-        auditRefs: auditRefs.slice(0, 24).map(ref => ({
+        auditRefs: auditRefs.map(ref => ({
           stableId: ref?.stableId ?? null,
           factId: ref?.factId ?? null,
           code: ref?.code ?? null,
@@ -3941,7 +3942,13 @@ export class RoleplayLabService extends Service {
       const policy = await this.storyEditPolicy(storyId, true)
       if (['unverified', 'running', 'missing'].includes(policy.state)) throw new Error(policy.reason)
       if (this.autopilot?.inflight?.has(storyId) || this.manualSemanticStories?.has(storyId)) throw new Error('记忆整理正在运行，请稍后再归档。')
-      if (this.listStories().some(item => item.branchOf === storyId)) throw new Error('请先归档活跃的子分支，以保留分支的来源。')
+      const activeStories = this.listStories()
+      if (activeStories.some(item => item.branchOf === storyId)) throw new Error('请先归档活跃的子分支，以保留分支的来源。')
+      // FR-04：M3-A 原生分支只写 nativeForkOf（不写 branchOf）；除行内映射外，
+      // 再显式核对原生分支记录里的活跃子故事，与 purge 的依赖守卫保持同向。
+      if (this.nativeForks.list().some(fork => fork.parentStoryId === storyId && fork.childStoryId && fork.childStoryId !== storyId && activeStories.some(item => item.id === fork.childStoryId))) {
+        throw new Error('请先归档活跃的子分支，以保留分支的来源。')
+      }
       // 先取消未终态任务，再封存故事；运行中的 handler 下次心跳会收到取消并中止。
       const cancelledJobs = this.cancelJobsForLifecycle(storyId, 'story-archived')
       // Keep the on-disk marker readable by previous builds, and retain the binding for send rejection.
@@ -4496,23 +4503,79 @@ export class RoleplayLabService extends Service {
     return { ...this.factsView(storyId), resolved: proposalId, decision, alreadyConfirmed: Boolean(already) }
   }
 
-  knowledgeView(storyId, assembly = null) {
-    if (assembly?.knowledge) return assembly.knowledge
+  /**
+   * 派生知识新鲜度证明：版本、故事、账本水位、语义批次修订/开关与派生活动条数
+   * 全部与当前账本一致才算可证明新鲜。仅 truthy 对象或调用方自报字段不构成证明。
+   */
+  knowledgeIsFresh(payload, { storyId, ledger, inScope, semanticEnabled }) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false
+    if (!Array.isArray(payload.facts) || !Array.isArray(payload.perceptions) || !Array.isArray(payload.beliefs)) return false
+    if (payload.derivationVersion !== KNOWLEDGE_DERIVATION_VERSION || payload.storyId !== storyId) return false
+    const from = payload.rebuiltFrom
+    if (!from || typeof from !== 'object' || Array.isArray(from)) return false
+    const activeCount = activeEvents(ledger.events.filter(event => Number.isInteger(event.seq) && event.seq <= ledger.lastSeq)).length
+    return from.ledgerSeq === ledger.lastSeq &&
+      (from.semanticRevision ?? null) === passRevision(inScope) &&
+      (from.semanticEnabled ?? null) === semanticEnabled &&
+      from.semanticPasses === inScope.length &&
+      from.events === activeCount
+  }
+
+  /** 只读派生：与 rebuildStoryKnowledge 同源同参，但不写 knowledge.json（只读工具路径用）。 */
+  deriveStoryKnowledge(storyId, ledger, passes) {
+    const story = this.storyMeta(storyId)
+    if (!story) throw new Error('故事不存在')
+    let nativeEvents = []
+    try { nativeEvents = readHostSessionEvidence(this.ctx, this.sessionForStory(storyId)).events } catch {
+      // 与落盘重建一致：无经核验正文时不替代文本。
+    }
+    return deriveKnowledge(ledger.events, {
+      cards: this.castOf(story),
+      storyId,
+      lastSeq: ledger.lastSeq,
+      at: Date.now(),
+      semanticPasses: passes,
+      semanticEnabled: this.semanticConfigFor(story).enabled,
+      nativeEvents: nativeEvents ?? [],
+    })
+  }
+
+  knowledgeView(storyId, assembly = null, { persist = true } = {}) {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
-    // P1-2：知识视图不能从损坏账本的截断前缀静默重建；损坏即显式拒绝。
-    const ledgerForKnowledge = assertLedgerReadable(assembly?.ledger ?? readLedger(dir), '认知读取')
-    let payload = readKnowledge(dir)
-    const passes = assembly ? (assembly.passes ??= readPasses(dir)) : readPasses(dir)
+    // CA-01：新鲜度只能对当前账本证明。账本损坏或"历史账本缺失"都 fail-closed；
+    // 不信任调用方传入的 assembly.ledger / assembly.knowledge 自证。
+    const ledgerForKnowledge = assertLedgerInitializable(dir, '认知读取')
+    const passes = readPasses(dir)
     const inScope = passes.filter(pass => Number(pass?.window?.toSeq) <= ledgerForKnowledge.lastSeq)
     const semanticEnabled = this.semanticConfigFor(story).enabled
-    // 只迁移可丢弃的派生文件，不修改旧账本；分支也不能继续沿用父故事的视图标识。
-    // 语义批次不改变 ledgerSeq，所以新鲜度还要比对完整批次修订与实际派生配置。
-    if (payload?.derivationVersion !== KNOWLEDGE_DERIVATION_VERSION || payload?.storyId !== storyId || payload?.rebuiltFrom?.ledgerSeq !== ledgerForKnowledge.lastSeq || (payload?.rebuiltFrom?.semanticRevision ?? null) !== passRevision(inScope) || (payload?.rebuiltFrom?.semanticEnabled ?? null) !== semanticEnabled) {
-      payload = this.rebuildStoryKnowledge(storyId)
+    const expected = { storyId, ledger: ledgerForKnowledge, inScope, semanticEnabled }
+    const onDisk = readKnowledge(dir)
+    let payload = null
+    // 只接受"带合法新鲜度证明且与当前权威视图一致"的 assembly.knowledge；
+    // 伪造/过期的真值对象（例如 {} 或缺字段的旧结构）一律不当作视图。
+    if (this.knowledgeIsFresh(assembly?.knowledge, expected) &&
+        this.knowledgeIsFresh(onDisk, expected) &&
+        JSON.stringify(onDisk) === JSON.stringify(assembly.knowledge)) {
+      payload = assembly.knowledge
     }
-    if (assembly) assembly.knowledge = payload
+    if (!payload) {
+      if (this.knowledgeIsFresh(onDisk, expected)) {
+        payload = onDisk
+      } else {
+        // 只迁移可丢弃的派生文件，不修改旧账本；分支也不能继续沿用父故事的视图标识。
+        // 语义批次不改变 ledgerSeq，所以新鲜度还要比对完整批次修订与实际派生配置。
+        payload = persist ? this.rebuildStoryKnowledge(storyId) : this.deriveStoryKnowledge(storyId, ledgerForKnowledge, passes)
+        if (!this.knowledgeIsFresh(payload, expected)) {
+          throw new Error('派生知识无法证明与当前账本一致，已拒绝使用陈旧或损坏的认知视图')
+        }
+      }
+    }
+    if (assembly) {
+      assembly.passes = passes
+      assembly.knowledge = payload
+    }
     return payload
   }
 
@@ -4586,15 +4649,18 @@ export class RoleplayLabService extends Service {
       const resultText = legacyText ? meta : meta?.text
       const resultError = legacyText ? null : meta?.error
       const finishKind = legacyText ? null : (meta?.finish?.kind ?? meta?.finish ?? null)
-      // 语义整理是一份完整 JSON 契约；输出额度耗尽时正文可能看起来完整，
-      // 也可能恰好截在可解析边界，二者都不能当成完整批次。
-      const truncated = finishKind === 'max-tokens'
-      const ok = resultError == null && !truncated && typeof resultText === 'string' && resultText.trim() !== ''
+      // 语义整理是一份完整 JSON 契约；只有干净的 stop/completed 才算完整批次。
+      // max-tokens/tool-calls/aborted/error/缺失 finish 都不能当成成功响应。
+      const cleanFinish = legacyText || finishKind === 'stop' || finishKind === 'completed'
+      const ok = resultError == null && cleanFinish && typeof resultText === 'string' && resultText.trim() !== ''
+      const incompleteError = resultError ?? (cleanFinish
+        ? (typeof resultText === 'string' && resultText.trim() !== '' ? null : 'empty-content')
+        : `incomplete-output:${finishKind ?? 'missing-finish'}`)
       return {
         ok,
         text: ok ? resultText : '',
         status: ok ? 'host-model' : 'host-model-failed',
-        error: resultError ?? (truncated ? 'incomplete-output:max-tokens' : (ok ? null : 'empty-content')),
+        error: ok ? null : incompleteError,
         provider: target.provider, model: target.model,
         finish: legacyText ? null : (meta?.finish ?? null),
         usage: legacyText ? null : (meta?.usage ?? null),
@@ -4726,7 +4792,8 @@ export class RoleplayLabService extends Service {
         const story = this.storyMeta(id)
         return story ? this.castNames(story) : []
       },
-      knowledgeFacts: id => readKnowledge(this.storyDir(id))?.facts ?? [],
+      // 只读观察点：与主链路同源校验/派生，不写盘；陈旧/损坏视图不降级为空事实冒充新鲜。
+      knowledgeFacts: id => this.knowledgeView(id, null, { persist: false }).facts ?? [],
       semanticDefaults: id => this.semanticDefaultsFor(id),
       idleGraceMs: id => {
         const value = this.storyMeta(id)?.semantic?.idleGraceMs
@@ -4949,12 +5016,12 @@ export class RoleplayLabService extends Service {
   // 检索用"最近两轮的作者输入 + 正文摘要"作查询，服务端可复现，便于工作台核对。
 
   /** 文档与索引按账本/认知/卡集缓存，避免每轮重建。 */
-  memoryDocsFor(storyId, assembly = null) {
+  memoryDocsFor(storyId, assembly = null, { persist = true } = {}) {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     const dir = this.storyDir(storyId)
     const ledger = assertLedgerReadable(assembly?.ledger ?? readLedger(dir), '记忆读取')
-    const knowledge = this.knowledgeView(storyId, assembly)
+    const knowledge = this.knowledgeView(storyId, assembly, { persist })
     const cast = this.castNames(story)
     const sessionId = this.sessionForStory(storyId)
     let authorInputTrust = new Map()
@@ -5002,13 +5069,13 @@ export class RoleplayLabService extends Service {
   /**
    * 相关历史叙事证据视图：只返回来源化原文摘录，不写权威字段，不进人物认知视图。
    */
-  narrativeFactView(storyId, { query = '', excludeTexts = [], excludeEventIds = [] } = {}, assembly = null) {
+  narrativeFactView(storyId, { query = '', excludeTexts = [], excludeEventIds = [] } = {}, assembly = null, { persist = true } = {}) {
     const story = this.storyMeta(storyId)
     if (!story) throw new Error('故事不存在')
     // 与 memoryView 同一套 audience 解析；scene 损坏/缺失时 resolveMemoryAudience
     // 会给出不可判定，selectNarrativeFacts 随即 fail-closed，不把原文当公共历史。
     const scene = readJson(join(this.storyDir(storyId), 'scene.json'), null)
-    const cached = this.memoryDocsFor(storyId, assembly)
+    const cached = this.memoryDocsFor(storyId, assembly, { persist })
     const visibility = memoryVisibilityContext({ story, scene, cast: cached.cast ?? [] })
     const result = selectNarrativeFacts(cached.narrativeIndex, query, { excludeTexts, excludeEventIds, visibility })
     return { ...result, frame: formatNarrativeFactFrame(result) }
@@ -5025,16 +5092,20 @@ export class RoleplayLabService extends Service {
     const worldLoaded = this.worldOf(story.id)
     const sceneDesign = this.sceneDesignForStory(story, scene, worldLoaded)
     const ledger = assertLedgerReadable(readLedger(dir), '场景种子工具')
-    const worldParts = buildWorldContext({ loaded: worldLoaded, scene, authorText: String(query ?? ''), events: ledger.events, design: sceneDesign })
+    // W-02：工具 query 是模型的查询词，不是作者本拍输入；只用于地点提示，不能触发时间推进/条件停用。
+    const worldParts = buildWorldContext({ loaded: worldLoaded, scene, authorText: '', queryText: String(query ?? ''), events: ledger.events, design: sceneDesign })
     const narrativeQuery = [query, scene.location, worldParts.meta.activePlaceName]
       .filter(value => typeof value === 'string' && value.trim() !== '').join(' ').trim()
     const excludeTexts = [
       ...(bundle?.state?.raw ?? '').split(/\r?\n/u).map(text => text.trim()).filter(text => text.length >= 12),
       ...worldParts.text.split(/\r?\n/u).map(text => text.trim()).filter(text => text.length >= 12),
     ]
-    // 传入既有只读 knowledge 视图，避免只读工具触发 knowledge.json 重建写盘。
+    // CA-01：只读工具不写盘，但必须与记忆主链路用同一份经新鲜度校验的当前知识视图；
+    // 不得把 readKnowledge(dir) 的原始/空结果塞进叙事文档。旧/缺/坏 knowledge.json
+    // 在这里按当前账本在内存中重新派生；账本本身不可证明时 fail-closed。
+    const knowledge = this.knowledgeView(storyId, { ledger }, { persist: false })
     const narrativeFacts = this.narrativeFactView(storyId, { query: narrativeQuery, excludeTexts },
-      { ledger, active: activeEvents(ledger.events), knowledge: readKnowledge(dir) ?? {} })
+      { ledger, active: activeEvents(ledger.events), knowledge }, { persist: false })
     // 首轮 Seed 卡已在 systemPrompt section 180 中给出时，工具不再重复返回规则全文，
     // 避免模型为“读规则”而多调一次工具并在上下文里塞两份相同规则；中段换景 Seed 不在 system 时再带规则。
     const seedFreshness = sceneFreshness({
@@ -5058,7 +5129,7 @@ export class RoleplayLabService extends Service {
       worldAnchor: {
         status: worldParts.meta.status,
         version: worldParts.meta.version,
-        time: { date: worldParts.meta.time?.date ?? null, clock: worldParts.meta.time?.clock ?? null, phase: worldParts.meta.time?.phase ?? null, label: worldParts.meta.time?.label ?? null },
+        time: { date: worldParts.meta.time?.date ?? null, clock: worldParts.meta.time?.clock ?? null, phase: worldParts.meta.time?.phase ?? null, label: worldParts.meta.time?.label ?? null, conditionsActive: worldParts.meta.time?.conditionsActive ?? null },
         activePlaceName: worldParts.meta.activePlaceName ?? null,
         briefs,
       },
@@ -5914,6 +5985,7 @@ export class RoleplayLabService extends Service {
     if (!llm || typeof llm.stream !== 'function') throw new Error('宿主未提供 LLM 流接口，无法执行结算')
     let text = ''
     let finish = null
+    let finishSeen = false
     let usage = null
     const request = {
       provider,
@@ -5943,6 +6015,7 @@ export class RoleplayLabService extends Service {
         }
         if (chunk.type === 'finish') {
           finish = chunk.reason ?? null
+          finishSeen = true
           continue
         }
       }
@@ -5958,18 +6031,44 @@ export class RoleplayLabService extends Service {
       }
       throw error
     }
-    const aborted = Boolean(signal?.aborted || finish?.kind === 'aborted')
-    const failed = finish?.kind === 'error'
-    const meta = {
-      text,
-      finish: finish ?? { kind: aborted ? 'aborted' : 'stop' },
-      usage,
-      aborted,
-      error: failed ? (finish?.failure?.message ?? '结算模型调用失败') : aborted ? 'aborted' : null,
+    const finishKind = typeof finish === 'string'
+      ? finish
+      : (finish && typeof finish === 'object' && typeof finish.kind === 'string' ? finish.kind : null)
+    const aborted = Boolean(signal?.aborted || finishKind === 'aborted')
+    const missingFinish = !finishSeen || finishKind === null
+    const cleanFinish = finishKind === 'stop' || finishKind === 'completed'
+    const failureMessage = finishKind === 'error'
+      ? (typeof finish?.failure?.message === 'string' && finish.failure.message !== '' ? finish.failure.message : '结算模型调用失败')
+      : null
+    // 缺失 finish 帧绝不能伪装成 stop（宿主汇编器缺帧时会补默认 stop）。
+    // 只有 stop/completed 才算完整结束；max-tokens/tool-calls/aborted/error/缺帧一律保留原始诊断。
+    let meta
+    if (missingFinish) {
+      meta = {
+        text,
+        finish: { kind: aborted ? 'aborted' : 'error', failure: { code: 'MISSING_FINISH', message: '模型流未返回 finish 帧' } },
+        usage,
+        aborted,
+        error: aborted ? 'aborted' : 'incomplete-output:missing-finish: 模型流未返回 finish 帧',
+      }
+    } else {
+      meta = {
+        text,
+        finish,
+        usage,
+        aborted,
+        error: failureMessage ?? (aborted ? 'aborted' : cleanFinish ? null : `incomplete-output:${finishKind}`),
+      }
     }
     if (!returnMetadata) {
-      if (failed) throw new Error(meta.error)
-      if (aborted) throw new Error('结算模型调用已取消')
+      if (missingFinish) {
+        throw new Error(aborted
+          ? '结算模型调用已取消 (incomplete-output:missing-finish: 模型流未返回 finish 帧)'
+          : meta.error)
+      }
+      if (finishKind === 'error') throw new Error(`incomplete-output:error: ${meta.error}`)
+      if (aborted) throw new Error('结算模型调用已取消 (incomplete-output:aborted)')
+      if (!cleanFinish) throw new Error(meta.error)
       return text
     }
     return meta
@@ -6073,8 +6172,8 @@ export class RoleplayLabService extends Service {
     const sessionId = input.sessionId || this.sessionForStory(storyId)
     const target = this.resolveModelTarget(sessionId, input.provider, input.model)
     const maxTurns = Math.max(1, Math.min(12, Number(input.maxTurns) || 6))
-    const { events } = readLedger(dir)
-    const turns = activeEvents(events).filter(event => event.kind === 'turn').slice(-maxTurns)
+    const ledger = assertLedgerReadable(readLedger(dir), '结算读取')
+    const turns = activeEvents(ledger.events).filter(event => event.kind === 'turn').slice(-maxTurns)
     if (turns.length === 0) throw new Error('还没有可结算的正文：先进行至少一轮推演')
     const settlementCards = this.storyCards(story)
     const cast = this.castOf(story).map(id => settlementCards.get(id))
@@ -6084,7 +6183,8 @@ export class RoleplayLabService extends Service {
       cast,
       stateText: readFileSync(join(dir, 'state.md'), 'utf8'),
       turns,
-      knowledge: readKnowledge(dir),
+      // 结算提示词走与记忆/叙事同源的新鲜认知视图，不再直接读取可能陈旧/损坏的派生缓存。
+      knowledge: this.knowledgeView(storyId, { ledger }),
     })
     this.requireStoryRules(storyId)
     const reply = await this.completeText({

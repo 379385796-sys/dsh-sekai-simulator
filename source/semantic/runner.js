@@ -90,7 +90,14 @@ export async function runSemanticPass({
   // Explicit manual replay can revisit covered turns, but only while they are active.
   const windowTurns = frozen
     ? windowEvents
-    : (triggerKind === 'manual' ? pendingTurns(events, []).slice(-config.every) : plan.window)
+    : (triggerKind === 'manual'
+      // 手动整理优先偿还最早的未覆盖欠账（含被自动调度 deferred 的轮次），
+      // 没有欠账时才允许回放最近已覆盖的活跃轮次。
+      ? (() => {
+          const debt = pendingTurns(events, passes, { excludedRetryLimit: Infinity })
+          return debt.length > 0 ? debt.slice(0, config.maxTurnsPerBatch ?? config.every) : pendingTurns(events, []).slice(-config.every)
+        })()
+      : plan.window)
   if (!windowTurns || windowTurns.length === 0) return { status: 'skipped', reason: 'empty-window', plan }
 
   const castMap = new Map(cast.map(card => [card.id, card]))
@@ -181,12 +188,17 @@ export async function runSemanticPass({
 
   // max-tokens 的正文可能恰好含有可解析的半个 JSON；它仍不是完整回答，
   // 必须按失败留痕，不能把截断输出里的部分候选当成已整理结果。
-  const truncated = result.finish?.kind === 'max-tokens' || result.finish === 'max-tokens'
-  if (!result.ok || truncated) {
+  const finishKind = result.finish && typeof result.finish === 'object' ? result.finish.kind : result.finish
+  const truncated = finishKind === 'max-tokens'
+  // 只有明确的正常结束才是完整输出。缺少 finish 的旧调用桩按兼容处理，
+  // 但显式 error/aborted/tool-calls 等非正常终态即使正文可解析也不能提交为 ran。
+  const cleanTerminal = finishKind === undefined || finishKind === null || finishKind === '' || finishKind === 'stop' || finishKind === 'completed'
+  const terminalFailure = truncated ? 'incomplete-output:max-tokens' : (cleanTerminal ? null : `incomplete-output:${String(finishKind)}`)
+  if (!result.ok || terminalFailure) {
     const rawError = String(result.error ?? '')
-    const error = truncated && !/incomplete-output|max-tokens/.test(rawError)
-      ? `incomplete-output:max-tokens${rawError ? `:${rawError}` : ''}`
-      : (rawError || (truncated ? 'incomplete-output:max-tokens' : 'model-call-failed'))
+    const error = truncated
+      ? (rawError && !/incomplete-output|max-tokens/.test(rawError) ? `incomplete-output:max-tokens:${rawError}` : (rawError || 'incomplete-output:max-tokens'))
+      : (rawError || terminalFailure || 'model-call-failed')
     const failed = appendPass(storyDir, {
       ...base,
       status: 'failed',

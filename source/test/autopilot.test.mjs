@@ -23,6 +23,16 @@ const CAST = CARDS.map(card => ({ id: card.id, name: card.name }))
 const STORY = 's1'
 const SESSION = 'session'
 
+/** 等待异步调度收敛，避免并行测试负载下固定 sleep 造成的假失败。 */
+async function waitFor(predicate, { timeout = 3000, interval = 10 } = {}) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (await predicate()) return true
+    await new Promise(done => setTimeout(done, interval))
+  }
+  return Boolean(await predicate())
+}
+
 /** 增量造账本：先只有作者事实，再一轮一轮加，模拟真实推进顺序。 */
 function makeStory() {
   const dir = mkdtempSync(join(tmpdir(), 'sekai-auto-'))
@@ -162,36 +172,182 @@ test('调度：运行中重复触发返回 busy，不产生并发批次', async 
   await autopilot.drain()
 })
 
-test('失败不推进水位，按退避重试，超出预算后放弃', async () => {
+test('MB-01: 失败不推进水位，同一待整理边界的预算耗尽后放弃，新轮次可重新尝试', async () => {
   const story = makeStory()
-  const { host, calls } = fakeHost({ dir: story.dir, every: 3, runPass: async () => ({ status: 'failed', reason: 'model-call-failed' }) })
+  const { host, calls } = fakeHost({ dir: story.dir, every: 3 })
+  const originalRunPass = host.runPass
+  let attempts = 0
+  host.runPass = async args => {
+    attempts += 1
+    if (attempts < 4) return { status: 'failed', reason: 'model-call-failed' }
+    return originalRunPass(args)
+  }
   const autopilot = makeAutopilot(host, { cooldownBaseMs: 30, maxAttempts: 2 })
   story.addTurn(0); story.addTurn(1)
   autopilot.noteTurn(STORY, story.addTurn(2))
   await autopilot.drain()
   const afterFirst = readQueue(story.dir)
   assert.equal(afterFirst.jobs.at(-1).status, 'failed')
+  assert.equal(afterFirst.jobs.at(-1).attempts, 1)
+  assert.equal(afterFirst.failureStreak, 1)
+  assert.equal(afterFirst.failureFrontierSeq, pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).at(-1).seq)
   assert.equal(afterFirst.watermarkSeq, 0)
   assert.ok(afterFirst.cooldownUntil > 0)
   assert.equal(pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length, 3)
   // 冷却期内不再产生调用
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'cooldown')
   await new Promise(done => setTimeout(done, 60))
+  // 新轮次在冷却结束后到达：开启新一轮有界预算并复用同一窗口记录。
   const retry = autopilot.noteTurn(STORY, story.addTurn(3))
   assert.equal(retry.status, 'queued')
   await autopilot.drain()
   const afterSecond = readQueue(story.dir)
   const last = afterSecond.jobs.at(-1)
-  // 第二次尝试的窗口更大（新增了一轮），jobId 不同，所以这条记录本身只尝试过 1 次；
-  // 真正拦住循环的是 failureStreak（连续失败预算），不是单窗口计数。
+  // 新轮次从 frontier 之后开始，同一窗口记录获得新一轮的 attempts 预算。
   assert.equal(last.attempts, 1)
-  assert.equal(afterSecond.failureStreak, 2)
-  assert.equal(calls.length, 2)
+  assert.equal(last.status, 'failed')
+  assert.equal(afterSecond.failureStreak, 1)
+  assert.equal(afterSecond.failureFrontierSeq, pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).at(-1).seq)
+  assert.equal(attempts, 2)
   assert.equal(afterSecond.watermarkSeq, 0)
-  // 连续失败达到预算后，即使冷却过期也不再自动重跑（退避是 30ms×3，等足 200ms）
-  await new Promise(done => setTimeout(done, 200))
+  // 同一 pending 边界内再失败一次即耗尽预算，不再自动（或手动）重跑。
+  await new Promise(done => setTimeout(done, 60))
+  assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'queued')
+  await autopilot.drain()
+  assert.equal(attempts, 3)
+  const afterThird = readQueue(story.dir)
+  assert.equal(afterThird.jobs.at(-1).status, 'abandoned')
+  assert.equal(afterThird.failureStreak, 2)
+  await new Promise(done => setTimeout(done, 160))
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')
-  assert.equal(calls.length, 2)
+  assert.equal(attempts, 3)
+
+  // 新轮次越过了失败边界：预算重新开启，下一次尝试可以成功，水位随实际覆盖推进。
+  const recovered = autopilot.noteTurn(STORY, story.addTurn(4))
+  assert.equal(recovered.status, 'queued')
+  await autopilot.drain()
+  assert.equal(attempts, 4)
+  const afterFourth = readQueue(story.dir)
+  assert.equal(afterFourth.jobs.at(-1).status, 'completed')
+  assert.equal(afterFourth.failureStreak, 0)
+  assert.equal(afterFourth.failureFrontierSeq, null)
+  assert.ok(afterFourth.watermarkSeq > 0)
+  assert.equal(readPasses(story.dir).at(-1).status, 'ran')
+})
+
+test('MB-01: 冷却中到达的新轮次在冷却结束后自动获得重试，不需要外部再次入队', async () => {
+  const story = makeStory()
+  const { host } = fakeHost({ dir: story.dir, every: 3 })
+  const originalRunPass = host.runPass
+  let attempts = 0
+  host.runPass = async args => {
+    attempts += 1
+    if (attempts === 1) return { status: 'failed', reason: 'model-call-failed' }
+    return originalRunPass(args)
+  }
+  const autopilot = makeAutopilot(host, { cooldownBaseMs: 60, maxAttempts: 1 })
+  story.addTurn(0); story.addTurn(1)
+  autopilot.noteTurn(STORY, story.addTurn(2))
+  await autopilot.drain()
+  const failed = readQueue(story.dir)
+  assert.equal(failed.jobs.at(-1).status, 'abandoned')
+  assert.equal(failed.failureStreak, 1)
+  // 冷却期内新轮次只能排队，不能绕过冷却。
+  assert.equal(autopilot.noteTurn(STORY, story.addTurn(3)).status, 'cooldown')
+  assert.equal(attempts, 1)
+  await new Promise(done => setTimeout(done, 130))
+  await autopilot.drain()
+  // 冷却结束后由调度钟自动开启新预算并成功，而不是停在 abandoned。
+  assert.equal(attempts, 2)
+  const recovered = readQueue(story.dir)
+  assert.equal(recovered.jobs.at(-1).status, 'completed')
+  assert.equal(recovered.failureStreak, 0)
+  assert.equal(recovered.failureFrontierSeq, null)
+  assert.ok(recovered.watermarkSeq > 0)
+})
+
+test('MB-02: 非截断失败清除 max-tokens 缩窗自适应状态，且不自动悬挂缩窗重试', async () => {
+  const story = makeStory()
+  const { host } = fakeHost({ dir: story.dir, every: 5 })
+  let attempts = 0
+  host.runPass = async () => {
+    attempts += 1
+    if (attempts === 1) return { status: 'failed', reason: 'incomplete-output:max-tokens' }
+    return { status: 'failed', reason: 'model-call-failed' }
+  }
+  const autopilot = makeAutopilot(host, {
+    every: 5, maxRounds: 8, batchAgeMs: 180000, idleGraceMs: 120000,
+    cooldownBaseMs: 5, maxAttempts: 2,
+  })
+  for (let i = 0; i < 7; i += 1) assert.equal(autopilot.noteTurn(STORY, story.addTurn(i)).status, 'not-due')
+  assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
+  await autopilot.drain()
+  const truncated = readQueue(story.dir)
+  assert.equal(truncated.adaptiveFailures, 1)
+  assert.ok(truncated.adaptiveBudget >= 1)
+  assert.equal(truncated.adaptiveTurns, 4)
+  assert.equal(truncated.failureStreak, 0)
+  // 缩窗重试在冷却后自动发生；第二次是普通失败，必须把缩窗状态全部清掉。
+  await new Promise(done => setTimeout(done, 90))
+  await autopilot.drain()
+  assert.equal(attempts, 2)
+  const after = readQueue(story.dir)
+  assert.equal(after.adaptiveFailures, 0)
+  assert.equal(after.adaptiveBudget, null)
+  assert.equal(after.adaptiveTurns, null)
+  assert.equal(after.failureStreak, 1)
+  assert.equal(after.jobs.at(-1).status, 'failed')
+  // 普通失败不挂缩窗重试钟；等待后不应自行再调用。
+  await new Promise(done => setTimeout(done, 80))
+  await autopilot.drain()
+  assert.equal(attempts, 2)
+})
+
+test('GPT-01: 自动窗口空洞中的未处理轮次不被水位吞掉，下一次自动窗口继续处理', async () => {
+  const story = makeStory()
+  const { host, calls } = fakeHost({ dir: story.dir, every: 3 })
+  const originalRunPass = host.runPass
+  let first = true
+  host.runPass = async args => {
+    if (!first) return originalRunPass(args)
+    first = false
+    // 第一窗实际只处理首尾两轮：中间轮次因正文不可验证被显式排除，绝不能算作已处理。
+    appendPass(story.dir, {
+      storyId: STORY, batchId: 'hole-pass',
+      window: { fromSeq: 2, toSeq: 4, eventIds: [turns[0].id, turns[2].id] },
+      trigger: { kind: args.triggerKind, detail: args.triggerDetail ?? null },
+      excluded: [{ eventId: turns[1].id, seq: 3, reason: 'full-text-unavailable', tier: 'excerpt-only' }],
+      prompt: { hash: 'h', chars: 1, protocol: 'sekai-semantic/1' },
+      model: { provider: 'fake', model: 'fake', requested: null }, usage: { totalTokens: 1 },
+      timing: { startedAt: 1, finishedAt: 2, durationMs: 1 },
+      status: 'ran', finish: 'stop', counts: { candidates: 0, accepted: 0, beliefs: 0, undecided: 0, rejected: 0 },
+      candidates: [], decisions: { accepted: [], beliefs: [], undecided: [], rejected: [] },
+    })
+    return { status: 'ran', pass: { batchId: 'hole-pass', counts: { accepted: 0 } } }
+  }
+  const autopilot = makeAutopilot(host)
+  const turns = []
+  turns.push(story.addTurn(0))
+  assert.notEqual(autopilot.noteTurn(STORY, turns[0]).status, 'queued')
+  turns.push(story.addTurn(1))
+  assert.notEqual(autopilot.noteTurn(STORY, turns[1]).status, 'queued')
+  turns.push(story.addTurn(2))
+  assert.equal(autopilot.noteTurn(STORY, turns[2]).status, 'queued')
+  await autopilot.drain()
+  const afterFirst = readQueue(story.dir)
+  assert.equal(afterFirst.watermarkSeq, 4)
+  assert.equal(afterFirst.jobs.at(-1).status, 'completed')
+  // 旧空洞 + 新轮次凑够 every=3 后，必须优先处理被跳过的旧轮次。
+  const next1 = story.addTurn(3)
+  assert.notEqual(autopilot.noteTurn(STORY, next1).status, 'queued')
+  const next2 = story.addTurn(4)
+  assert.equal(autopilot.noteTurn(STORY, next2).status, 'queued')
+  await autopilot.drain()
+  assert.equal(calls.length, 1, '自定义首轮不经过默认 runPass')
+  const second = readPasses(story.dir).at(-1)
+  assert.deepEqual(second.window.eventIds, [turns[1].id, next1.id, next2.id])
+  assert.equal(second.status, 'ran')
+  assert.equal(readQueue(story.dir).watermarkSeq, 6)
 })
 
 test('R2: max-tokens 截断后缩小语义窗口，并自动接续尚未整理的尾窗', async () => {
@@ -253,7 +409,9 @@ test('R2: 连续 max-tokens 逐级缩小窗口，不被普通失败预算提前�
   assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
   await autopilot.drain()
   // 8 轮失败 → 4 轮仍失败 → 2 轮成功后继续以 2 轮为上限接续尾窗。
-  await new Promise(done => setTimeout(done, 260))
+  const converged = await waitFor(() => attempted.length === 6
+    && pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length === 0)
+  assert.ok(converged, '自适应缩窗与尾窗接续应在有界时间内完成')
   await autopilot.drain()
   assert.deepEqual(attempted, [8, 4, 2, 2, 2, 2])
   assert.equal(calls.length, 4)
@@ -281,7 +439,9 @@ test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而�
   for (let i = 0; i < 7; i += 1) assert.equal(autopilot.noteTurn(STORY, story.addTurn(i)).status, 'not-due')
   assert.equal(autopilot.noteTurn(STORY, story.addTurn(7)).status, 'queued')
   await autopilot.drain()
-  await new Promise(done => setTimeout(done, 700))
+  const exhausted = await waitFor(() => attempted.length === 5
+    && readQueue(story.dir).jobs.at(-1)?.status === 'abandoned')
+  assert.ok(exhausted, '截断预算耗尽后应停止重试并进入 abandoned')
   await autopilot.drain()
   // 8→4→2→1，再在 1 轮窗口尝试一次后达到本轮截断预算（ceil(log2 8)+maxAttempts=5）。
   assert.deepEqual(attempted, [8, 4, 2, 1, 1])
@@ -294,7 +454,6 @@ test('R2: 每级都截断时缩窗重试有独立有限预算，最终停止而�
   assert.equal(queue.adaptiveBudget, 5)
   assert.equal(queue.adaptiveTurns, 1)
   assert.equal(queue.watermarkSeq, 0)
-  await new Promise(done => setTimeout(done, 80))
   await autopilot.drain()
   assert.equal(attempted.length, 5)
   assert.equal(autopilot.enqueue(STORY, { kind: 'batch-window', windowOnly: true }).status, 'abandoned')

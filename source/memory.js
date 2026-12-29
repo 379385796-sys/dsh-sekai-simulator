@@ -552,7 +552,7 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
       // 猜测/转述的证据也随轮次入账：它不改变世界事实，只决定该段旧正文
       // 在记忆帧里应保留为“主观表述”还是按越权披露处理。
       const auditCodes = auditRefs.length > 0
-        ? { auditRefs: auditRefs.slice(0, 24).map(ref => ({
+        ? { auditRefs: auditRefs.map(ref => ({
           stableId: ref?.stableId ?? null,
           factId: ref?.factId ?? null,
           code: ref?.code ?? null,
@@ -739,7 +739,7 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
     if (!fact || typeof fact.proposition !== 'string' || fact.proposition.trim() === '') continue
     const known = Array.isArray(fact.knownBy) ? fact.knownBy.filter(entry => ['witnessed', 'told'].includes(entry.source)).map(entry => `${nameOf(entry.cardId)}（${entry.source === 'witnessed' ? '亲历' : '被告知'}）`) : []
     const unknown = (fact.secretFrom ?? []).map(nameOf)
-    const hearing=(fact.heardBy??[]).map(h=>`${nameOf(h.characterId)}听过${h.speakerName}的原话`)
+    const hearing=(fact.heardBy??[]).map(h=>`${nameOf(h.characterId)}听过${h.speakerName}的原话${h.reception==='partial'?'（只听到一部分）':''}`)
     const text = `${fact.proposition}${known.length > 0 ? `（已知：${known.join('、')}）` : ''}${hearing.length?`（听闻：${[...new Set(hearing)].join('、')}）`:''}${unknown.length ? `（作者声明不知情：${unknown.join('、')}）` : ''}`
     docs.push({
       id: fact.id,
@@ -777,7 +777,7 @@ export function buildMemoryIndex({ events = [], knowledge = null, cast = [], aut
   }
   for(const p of knowledge?.perceptions??[]){
     if(p.via!=='heard'||!p.currentAccess)continue
-    docs.push({id:`heard:${p.key}`,kind:'heard',label:'听闻原话',authority:'character-perception',recallClass:'heard',subjectKind:'npc',certainty:'reported-not-world',source:'prose',seq:p.sources.at(-1).eventSeq,perceptionKey:p.key,evidenceId:p.eventId,sourceEventIds:p.eventIds,semanticPropositions:[],text:`${nameOf(p.characterId)}听到${p.speakerName}说：“${p.proposition}”（保留原话，不作客观事实证明）`})
+    docs.push({id:`heard:${p.key}`,kind:'heard',label:'听闻原话',authority:'character-perception',recallClass:'heard',subjectKind:'npc',certainty:'reported-not-world',source:'prose',seq:p.sources.at(-1).eventSeq,perceptionKey:p.key,evidenceId:p.eventId,sourceEventIds:p.eventIds,semanticPropositions:[],text:`${nameOf(p.characterId)}听到${p.speakerName}说：“${p.proposition}”${p.reception==='partial'?'（只听到一部分）':''}（保留原话，不作客观事实证明）`})
   }
   // M6-C：只附加可见性元数据，不改文档文本、不改账本、不删任何历史文档。
   // 过滤发生在 selectMemory / formatMemoryFrame 的「注入帧」层。
@@ -1223,7 +1223,7 @@ function namesForNarrative(card, playerCardId) {
   const name = String(card?.name ?? '')
   const aliases = name === '' ? [] : (() => {
     const out = [name]
-    for (let start = 1; start < name.length - 2; start += 1) out.push(name.slice(start))
+    for (let start = 1; start <= name.length - 2; start += 1) out.push(name.slice(start))
     return out
   })()
   return card?.id === playerCardId ? aliases : []
@@ -1241,7 +1241,7 @@ export function buildNarrativeFactDocs({ events = [], cast = [], authorAliases =
     const name = String(card?.name ?? '')
     if (name === '') return []
     const aliases = [name]
-    for (let start = 1; start < name.length - 2; start += 1) aliases.push(name.slice(start))
+    for (let start = 1; start <= name.length - 2; start += 1) aliases.push(name.slice(start))
     return aliases
   })
   const playerNames = playerCardId ? namesForNarrative(cast.find(card => card.id === playerCardId), playerCardId) : []

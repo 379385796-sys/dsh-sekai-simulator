@@ -27,7 +27,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { pendingTurns, semanticConfig, isAuthorAsk } from './scheduler.js'
+import { pendingTurns, coverageState, coveredSeq, semanticConfig, isAuthorAsk } from './scheduler.js'
 import { readPasses, verifyPass } from './pass.js'
 import { elasticConfig, elasticDecision, batchStartOf } from './elastic.js'
 
@@ -101,6 +101,8 @@ export function emptyQueue(storyId) {
     watermarkSeq: 0,
     jobs: [],
     failureStreak: 0,
+    // 非截断失败预算只覆盖到该 frontier 为止；出现更新的待整理轮次即开启新预算。
+    failureFrontierSeq: null,
     // 截断缩窗有自己的有限预算：它仍会退避和封顶，但不占用普通连续失败预算，
     // 否则默认 maxAttempts=2 时第二次缩窗就会卡住，无法继续排空尾窗。
     adaptiveFailures: 0,
@@ -140,17 +142,18 @@ export function writeQueue(storyDir, queue) {
   return next
 }
 
-function ranCoveredSeq(passes) {
-  return passes
-    .filter(pass => pass.status === 'ran' && verifyPass(pass).ok)
-    .reduce((max, pass) => Math.max(max, Number(pass.window?.toSeq) || 0), 0)
-}
-
 /** 手动整理成功后同步既有队列水位；队列不存在时保持“不凭空创建”。 */
 export function syncQueueWatermark(storyDir) {
   const queue = readQueue(storyDir)
   if (!queue) return null
-  queue.watermarkSeq = ranCoveredSeq(readPasses(storyDir))
+  queue.watermarkSeq = coveredSeq(readPasses(storyDir))
+  // 手动成功是可验证的成功批次：解除普通失败预算与截断自适应残留，允许后续自动整理。
+  queue.failureStreak = 0
+  queue.failureFrontierSeq = null
+  queue.adaptiveFailures = 0
+  queue.adaptiveBudget = null
+  queue.adaptiveTurns = null
+  queue.cooldownUntil = 0
   return writeQueue(storyDir, queue)
 }
 
@@ -215,7 +218,8 @@ export class SemanticAutopilot {
     const queue = readQueue(dir) ?? emptyQueue(storyId)
     const { events } = this.host.readLedger(dir)
     const passes = readPasses(dir)
-    const pending = pendingTurns(events, passes)
+    const coverage = coverageState(events, passes)
+    const pending = coverage.pending
     const elastic = this.elasticForStory(storyId)
     const startedAt = batchStartOf(pending, queue)
     const now = nowMs()
@@ -229,6 +233,7 @@ export class SemanticAutopilot {
       config: { every: this.storyConfig(storyId).every, idleGraceMs: this.config.idleGraceMs, maxAttempts: this.config.maxAttempts },
       elastic: { ...elastic, idleGraceMs: this.config.idleGraceMs },
       pending: pending.length,
+      deferred: coverage.deferred.length,
       batchStartedAt: startedAt,
       batchAgeMs: startedAt === null ? null : Math.max(0, now - startedAt),
       pendingWindow: pending.length === 0 ? null : {
@@ -318,6 +323,9 @@ export class SemanticAutopilot {
     const queue = readQueue(dir)
     if (!queue || queue.jobs.length === 0) return null
     const passes = readPasses(dir)
+    const { events } = this.host.readLedger(dir)
+    const pending = pendingTurns(events, passes)
+    const latestPendingSeq = Number(pending.at(-1)?.seq) || 0
     const now = nowMs()
     let dirty = false
     const notes = []
@@ -351,6 +359,12 @@ export class SemanticAutopilot {
         job.error = 'interrupted-before-pass-appended'
         job.recovered = 'restart'
         queue.failureStreak = (queue.failureStreak ?? 0) + 1
+        // 中断属于非截断失败：清除缩窗自适应状态；预算覆盖到当前待整理边界，
+        // 重启本身不解除熔断，只有更新的轮次或手动成功才开启新预算。
+        queue.adaptiveFailures = 0
+        queue.adaptiveBudget = null
+        queue.adaptiveTurns = null
+        queue.failureFrontierSeq = Math.max(latestPendingSeq, Number(job.window?.toSeq) || 0)
         queue.cooldownUntil = now + this.backoffMs(queue.failureStreak)
         queue.stats.interrupted = (queue.stats.interrupted ?? 0) + 1
         notes.push({ jobId: job.jobId, action: 'failed', reason: 'interrupted', attempts: job.attempts })
@@ -369,8 +383,10 @@ export class SemanticAutopilot {
   reconcilePass(queue, job, pass, now) {
     if (job.status === 'running' && !queue.jobs.some(item => item.status === 'completed' && item.batchId === pass.batchId)) {
       queue.failureStreak = 0
+      queue.failureFrontierSeq = null
       queue.adaptiveFailures = 0
       queue.adaptiveBudget = null
+      queue.adaptiveTurns = null
       queue.cooldownUntil = 0
       queue.lastSettledAt = now
       queue.stats.ran = (queue.stats.ran ?? 0) + 1
@@ -418,12 +434,20 @@ export class SemanticAutopilot {
     const queue = this.queueOf(storyId)
     queue.lastActivityAt = now
     const { events } = this.host.readLedger(dir)
-    this.syncBatchClock(queue, pendingTurns(events, readPasses(dir)), now)
+    const pending = pendingTurns(events, readPasses(dir))
+    this.syncBatchClock(queue, pending, now)
     writeQueue(dir, queue)
     // 新一轮到达：撤掉当前故事的空闲结算计时器，避免"写一半就去结算"。
     // 注意：这里只清 idle-settle 计时器；batch-age 钟与会话活跃度无关，不重置。
     this.clearTimer(storyId)
-    return this.settlePlan(storyId, now)
+    const result = this.settlePlan(storyId, now)
+    // 新轮次在冷却中到达时，冷却结束应能自动尝试新预算，而不是永远等下一次外部触发。
+    if (result?.status === 'cooldown') {
+      const frontier = Number(queue.failureFrontierSeq) || 0
+      const latest = Number(pending.at(-1)?.seq) || 0
+      if (frontier > 0 && latest > frontier) this.armCooldownRetry(storyId, Math.max(0, Number(result.until) - nowMs()))
+    }
+    return result
   }
 
   /** 批次时间起点的审计镜像；窗口首事件一变即视为"批次重置"，绝不每轮刷新时钟。 */
@@ -628,22 +652,35 @@ export class SemanticAutopilot {
     const dir = evaluation?.dir ?? this.host.storyDir(storyId)
     const queue = evaluation?.queue ?? this.queueOf(storyId)
     const now = nowMs()
-    if ((queue.cooldownUntil ?? 0) > now) return { status: 'cooldown', until: queue.cooldownUntil, pending: evaluation?.pending.length ?? this.plan(storyId).pending }
-    // 连续失败预算：窗口每增长一次都会换 jobId，如果只按单窗口计数，
-    // 只要故事继续推进就能无限重试。连续失败到这里为止，等人工/成功批次清零。
-    if ((queue.failureStreak ?? 0) >= this.config.maxAttempts) {
-      return { status: 'abandoned', reason: 'failure-budget', failureStreak: queue.failureStreak, pending: evaluation?.pending.length ?? this.plan(storyId).pending }
-    }
-    const active = queue.jobs.find(job => ACTIVE.has(job.status))
-    if (active) return { status: 'busy', jobId: active.jobId, jobStatus: active.status }
     const { events } = evaluation ?? this.host.readLedger(dir)
     const passes = evaluation?.passes ?? readPasses(dir)
-    const pending = evaluation?.pending ?? pendingTurns(events, passes)
+    const coverage = coverageState(events, passes)
+    const pending = evaluation?.pending ?? coverage.pending
+    const latestPendingSeq = Number(pending.at(-1)?.seq) || 0
+    // 截断缩窗预算是独立终态；耗尽后即使出现新轮次也不能靠换窗口形状绕过。
+    const adaptiveLocked = Number(queue.adaptiveBudget) > 0 && Number(queue.adaptiveFailures) >= Number(queue.adaptiveBudget)
+    if (adaptiveLocked) return { status: 'abandoned', reason: 'adaptive-budget', failureStreak: queue.failureStreak ?? 0, pending: pending.length }
+    // 普通失败预算只锁住同一批待整理轮次：出现更新轮次就开启一轮新的有界重试。
+    // 连续失败仍然受 maxAttempts 约束（同一 pending 边界内不会无限重试）。
+    const failureFrontier = Number(queue.failureFrontierSeq) || 0
+    const unlockedByNewTurn = failureFrontier > 0 && latestPendingSeq > failureFrontier
+    const effectiveStreak = unlockedByNewTurn ? 0 : (queue.failureStreak ?? 0)
+    if (effectiveStreak >= this.config.maxAttempts) {
+      return { status: 'abandoned', reason: 'failure-budget', failureStreak: queue.failureStreak, pending: pending.length }
+    }
+    // 预算耗尽是明确终态：冷却只是退避，不应把 abandoned 延后成 cooldown。
+    if ((queue.cooldownUntil ?? 0) > now) return { status: 'cooldown', until: queue.cooldownUntil, pending: pending.length }
+    const active = queue.jobs.find(job => ACTIVE.has(job.status))
+    if (active) return { status: 'busy', jobId: active.jobId, jobStatus: active.status }
     if (pending.length === 0) return { status: 'no-pending' }
     const config = evaluation?.config ?? this.storyConfig(storyId)
     const every = config.every
     // 提前触发（idle/author-ask）允许不满窗口；周期批次必须够数。
     if (!windowOnly && pending.length < every) return { status: 'below-window', pending: pending.length, every }
+    if (unlockedByNewTurn) {
+      queue.failureStreak = 0
+      queue.failureFrontierSeq = null
+    }
     let target = window
     if (target == null) {
       const ceiling = Math.max(every, config.maxTurnsPerBatch)
@@ -652,25 +689,28 @@ export class SemanticAutopilot {
       const slice = pending.slice(0, limit)
       target = { fromSeq: slice[0].seq, toSeq: slice.at(-1).seq, eventIds: slice.map(event => event.id), turns: slice.length }
     }
-    // 已完成的批次覆盖过这个窗口：不再重复调用。
-    const covered = passes.find(pass => pass.status === 'ran' && verifyPass(pass).ok && Number(pass.window?.fromSeq) <= target.fromSeq && Number(pass.window?.toSeq) >= target.toSeq)
+    // 已完成的批次实际覆盖过这个窗口的全部事件：不再重复调用。
+    // 不能用 fromSeq..toSeq 区间判断：中间被排除的轮次没有被处理。
+    const covered = target.eventIds?.length > 0 && target.eventIds.every(id => coverage.coveredIds.has(id))
     if (covered) {
       queue.stats.skippedDuplicate = (queue.stats.skippedDuplicate ?? 0) + 1
       writeQueue(dir, queue)
       this.metrics.skippedDuplicate += 1
-      return { status: 'already-covered', batchId: covered.batchId }
+      return { status: 'already-covered' }
     }
     const jobId = `sq-${target.fromSeq}-${target.toSeq}-${sha(`${storyId}|${kind}|${target.eventIds.join(',')}`).slice(0, 8)}`
     const dup = queue.jobs.find(job => job.jobId === jobId && ACTIVE.has(job.status))
     if (dup) return { status: 'duplicate-job', jobId }
     const previous = queue.jobs.find(job => job.jobId === jobId)
     // 同一窗口的重试必须复用同一条任务记录：jobId 是窗口指纹，不是尝试编号。
-    // 复用能保住 attempts 预算；already-abandoned 的窗口不再自动重跑。
+    // 复用能保住 attempts 预算；能走到这里说明预算已因新轮次/手动成功解锁，
+    // 此时 abandoned 旧记录重置 attempts 后允许重新尝试。
     if (previous) {
-      if (previous.status === 'abandoned') return { status: 'abandoned', jobId, attempts: previous.attempts }
-      if (previous.status === 'failed' || previous.status === 'skipped') {
+      if (previous.status === 'failed' || previous.status === 'skipped' || previous.status === 'abandoned') {
+        if (unlockedByNewTurn || previous.status === 'abandoned') previous.attempts = 0
         previous.status = 'queued'
         previous.error = null
+        delete previous.exhausted
         previous.finishedAt = null
         previous.retriedAt = now
         if (policy) previous.trigger = { ...(previous.trigger ?? {}), policy }
@@ -847,19 +887,24 @@ export class SemanticAutopilot {
     if (detail) job.detail = detail
     if (excluded) job.excluded = excluded
     const passes = readPasses(dir)
+    const { events } = this.host.readLedger(dir)
+    const pending = pendingTurns(events, passes)
+    const latestPendingSeq = Number(pending.at(-1)?.seq) || 0
     queue.watermarkSeq = this.coveredSeq(passes)
     const adaptive = Number(queue.adaptiveTurns) > 0
     let followUp = false
     let adaptiveRetryMs = null
     if (status === 'completed') {
       queue.failureStreak = 0
+      queue.failureFrontierSeq = null
       queue.adaptiveFailures = 0
       queue.adaptiveBudget = null
       queue.cooldownUntil = 0
       if (adaptive) {
-        const pendingLeft = pendingTurns(this.host.readLedger(dir).events, passes).length
-        if (pendingLeft > 0) followUp = true
+        if (pending.length > 0) followUp = true
         else queue.adaptiveTurns = null
+      } else {
+        queue.adaptiveTurns = null
       }
       queue.lastSettledAt = now
       queue.stats.ran = (queue.stats.ran ?? 0) + 1
@@ -867,7 +912,12 @@ export class SemanticAutopilot {
     } else if (status === 'stale' || status === 'skipped') {
       // 窗口失效/无可用全文：不推进水位。但连续 stale 也要吃退避预算，
       // 否则同一个窗口会在 pump 里被反复重跑（撤回不改变 pending 时尤其明显）。
+      // 这是非截断失败：清掉截断自适应残留，失败预算只锁到当前窗口末端。
       queue.failureStreak = (queue.failureStreak ?? 0) + 1
+      queue.failureFrontierSeq = Math.max(latestPendingSeq, Number(job.window?.toSeq) || 0)
+      queue.adaptiveFailures = 0
+      queue.adaptiveBudget = null
+      queue.adaptiveTurns = null
       queue.cooldownUntil = now + this.backoffMs(queue.failureStreak)
       queue.stats.stale = (queue.stats.stale ?? 0) + 1
       this.metrics.stale += 1
@@ -885,7 +935,13 @@ export class SemanticAutopilot {
         queue.adaptiveFailures = (Number(queue.adaptiveFailures) || 0) + 1
         queue.adaptiveTurns = Math.max(1, Math.floor(turns / 2))
       } else {
+        // 非截断失败必须清掉截断缩窗状态（CHANGELOG 合同），否则下一次截断
+        // 会沿用旧预算/旧缩窗轮数；失败预算的锁只覆盖当前待整理边界。
+        queue.adaptiveFailures = 0
+        queue.adaptiveBudget = null
+        queue.adaptiveTurns = null
         queue.failureStreak = (queue.failureStreak ?? 0) + 1
+        queue.failureFrontierSeq = Math.max(latestPendingSeq, Number(job.window?.toSeq) || 0)
       }
       const exhausted = (job.attempts ?? 0) >= this.config.maxAttempts
         || (truncated && queue.adaptiveFailures >= queue.adaptiveBudget)
@@ -915,11 +971,13 @@ export class SemanticAutopilot {
         this.log('rebuild-failed', { storyId, error: String(rebuildError?.message ?? rebuildError) })
       }
     }
+    const adaptiveKey = `adaptive:${storyId}`
+    const pendingAdaptiveTimer = this.timers.get(adaptiveKey)
+    if (pendingAdaptiveTimer) { clearTimeout(pendingAdaptiveTimer); this.timers.delete(adaptiveKey) }
     if (followUp && !this.stopped) {
       // 截断后的缩窗只消化了前缀；余下的到期尾窗继续按缩小窗口处理。
       // 这里仅接续同一批已到期的积压，不改变正常调度时钟或并发上限。
-      const key = `adaptive:${storyId}`
-      clearTimeout(this.timers.get(key))
+      const key = adaptiveKey
       const timer = setTimeout(() => {
         this.timers.delete(key)
         if (this.stopped) return
@@ -932,8 +990,7 @@ export class SemanticAutopilot {
       timer.unref?.()
       this.timers.set(key, timer)
     } else if (adaptiveRetryMs !== null && !this.stopped) {
-      const key = `adaptive:${storyId}`
-      clearTimeout(this.timers.get(key))
+      const key = adaptiveKey
       const timer = setTimeout(() => {
         this.timers.delete(key)
         if (this.stopped) return
@@ -951,6 +1008,27 @@ export class SemanticAutopilot {
       this.timers.set(key, timer)
     }
     return { status: job.status, job, queue }
+  }
+
+  armCooldownRetry(storyId, delayMs) {
+    if (this.stopped) return
+    const key = `cooldown:${storyId}`
+    const existing = this.timers.get(key)
+    if (existing) { clearTimeout(existing); this.timers.delete(key) }
+    const timer = setTimeout(() => {
+      this.timers.delete(key)
+      if (this.stopped) return
+      try {
+        const result = this.settlePlan(storyId)
+        if (result?.status === 'cooldown') {
+          this.armCooldownRetry(storyId, Math.max(0, Number(result.until) - nowMs()))
+        }
+      } catch (error) {
+        this.log('cooldown-retry-failed', { storyId, error: String(error?.message ?? error) })
+      }
+    }, Math.max(0, delayMs))
+    timer.unref?.()
+    this.timers.set(key, timer)
   }
 
   adaptiveRetry(storyId, delayMs) {
@@ -979,7 +1057,7 @@ export class SemanticAutopilot {
   }
 
   coveredSeq(passes) {
-    return ranCoveredSeq(passes)
+    return coveredSeq(passes)
   }
 
   backoffMs(streak) {

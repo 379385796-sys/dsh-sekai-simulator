@@ -40,27 +40,63 @@ export function ledgerPrefixAt(ledgerEvents = [], cutoffMessageSeq, parentSessio
   }))
 }
 
-function filterProposals(rows, prefixLedger, parentSessionId) {
+/**
+ * FR-02：候选/裁决的继承不只按直接父会话的切点匹配。
+ * 前缀账本里可能同时包含直接父会话与更早祖先会话（嵌套 Fork）的行，
+ * 因此以「来源会话 + messageSeq」对的形式收集前缀中所有已证明的切点；
+ * 候选的来源可以是继承链上任一祖先会话，只要该对出现在前缀里。
+ * 已采纳候选继续按 sourceProposal 精确匹配。
+ * 缺少会话/消息归属（如 settle-request 自动结算候选）无法证明位于切点之前：
+ * 不静默丢弃，保留原行并显式标注 forkInheritance（timing=unprovable），由调用方/作者判断。
+ */
+export function filterProposals(rows, prefixLedger, parentSessionId) {
+  const cutoffs = new Set()
   const ids = new Set()
-  for (const event of prefixLedger) if (event.sourceProposal) ids.add(event.sourceProposal)
+  for (const event of prefixLedger) {
+    const sessionId = event?.evidence?.sessionId
+    const messageSeq = Number(event?.evidence?.messageSeq)
+    if (typeof sessionId === 'string' && sessionId !== '' && Number.isInteger(messageSeq)) cutoffs.add(`${sessionId}:${messageSeq}`)
+    if (event.sourceProposal) ids.add(event.sourceProposal)
+  }
   const retained = []
+  const retainedProposalIds = new Set()
   for (const row of rows) {
-    const messageSeq = cutoffFor(row, parentSessionId)
-    if (row.kind === 'proposal') {
-      if (messageSeq !== null && Number.isInteger(messageSeq) && prefixLedger.some(event => cutoffFor(event, parentSessionId) === messageSeq)) retained.push(row)
-      else if (ids.has(row.id)) retained.push(row)
-    } else if (row.kind === 'decision' && ids.has(row.proposalId)) retained.push(row)
+    if (row?.kind === 'proposal') {
+      let keep = false
+      let unprovable = false
+      if (ids.has(row.id)) keep = true
+      else {
+        const sessionId = row?.evidence?.sessionId
+        const messageSeq = row?.evidence?.messageSeq
+        if (typeof sessionId === 'string' && sessionId !== '' && Number.isInteger(messageSeq)) keep = cutoffs.has(`${sessionId}:${messageSeq}`)
+        else { keep = true; unprovable = true }
+      }
+      if (!keep) continue
+      retained.push(unprovable ? { ...row, forkInheritance: { timing: 'unprovable', reason: 'missing-session-message-sequence', parentSessionId } } : row)
+      retainedProposalIds.add(row.id)
+    } else if (row?.kind === 'decision' && (ids.has(row.proposalId) || retainedProposalIds.has(row.proposalId))) {
+      retained.push(row)
+    }
   }
   return retained
 }
 
-function receiptCutoff(receipt, prefixLedger, parentSessionId) {
-  const last = prefixLedger.filter(event => cutoffFor(event, parentSessionId) !== null).at(-1)
-  const next = prefixLedger.filter(event => cutoffFor(event, parentSessionId) !== null).at(-2)
+/**
+ * FR-02：回执的来源会话可能是直接父会话，也可能是嵌套 Fork 前缀里的祖先会话。
+ * 按回执自身来源会话在 prefixLedger 中定位其切点行（last/next），
+ * 而不是要求 receipt.sessionId === 当前父会话 id；来源会话必须确实在前缀中留下过行。
+ */
+export function receiptCutoff(receipt, prefixLedger, parentSessionId) {
+  const declaredSession = typeof receipt?.sessionId === 'string' && receipt.sessionId !== '' ? receipt.sessionId : null
+  const originSession = declaredSession ?? parentSessionId
+  const originRows = prefixLedger.filter(event => event?.evidence?.sessionId === originSession)
+  if (declaredSession !== null && declaredSession !== parentSessionId && originRows.length === 0) return false
+  const last = originRows.at(-1)
+  const next = originRows.at(-2)
   if (receipt.adopted === true) {
     const boundary = receipt.evidence?.lastSeq
     if (Number.isInteger(boundary)) {
-      const cutoff = Number(prefixLedger.at(-1)?.evidence?.turnSeq)
+      const cutoff = Number(last?.evidence?.turnSeq)
       const turnStart = receipt.evidence.turnStartSeq
       if (!Number.isInteger(cutoff)) return false
       if (Number.isInteger(turnStart)) return boundary <= cutoff && turnStart <= cutoff
@@ -68,7 +104,7 @@ function receiptCutoff(receipt, prefixLedger, parentSessionId) {
     }
     return Number.isFinite(Number(receipt.at)) && Number(receipt.at) <= Number(last?.recordedAt ?? 0)
   }
-  if (receipt.sessionId !== parentSessionId) return false
+  if (originRows.length === 0) return false
   if (Number.isInteger(receipt.evidence?.previousMessageSeq)) {
     const lastSeq = receipt.evidence.lastSeq
     const turnStart = receipt.evidence.turnStartSeq
@@ -93,8 +129,17 @@ export function inspectOfficialFork(service, input = {}) {
     const existingBinding = service.getBinding(childSessionId)
     const story = json(join(service.storyDir(existingBinding.storyId), 'story.json'))
     const marker = json(join(service.storyDir(existingBinding.storyId), 'fork-restore.json'))
-    if (marker?.parentSessionId === parentSessionId && marker?.atSeq === atSeq && story?.nativeForkChildSessionId === childSessionId) return { status: 'restored', storyId: existingBinding.storyId, sessionId: childSessionId, parentStoryId: marker.parentStoryId, atSeq, evidence: marker.evidence, existing: true }
-    throw new Error('子会话已经绑定，不能重复认领。')
+    // FR-05：重放短路必须核对请求参数与既有恢复/绑定/谱系三方一致，不能只凭 childSessionId 返回成功。
+    const requestedParentStoryId = input.parentStoryId ?? binding.storyId
+    const replayMatches = marker?.parentSessionId === parentSessionId
+      && marker?.atSeq === atSeq
+      && marker?.childSessionId === childSessionId
+      && marker?.parentStoryId === requestedParentStoryId
+      && story?.nativeForkChildSessionId === childSessionId
+      && (story?.nativeForkOf === undefined || story.nativeForkOf === requestedParentStoryId)
+      && existingBinding.storyId === `story-fork-${childSessionId}`
+    if (replayMatches) return { status: 'restored', storyId: existingBinding.storyId, sessionId: childSessionId, parentStoryId: marker.parentStoryId, atSeq, evidence: marker.evidence, existing: true }
+    throw new Error('子会话已经绑定，且与本次官方分支请求的父故事/切点不一致，不能重复认领。')
   }
   const parentStory = service.storyMeta(binding.storyId)
   if (!parentStory) throw new Error('父故事不存在或已归档。')
@@ -157,7 +202,13 @@ async function restoreOfficialForkLocked(service, input = {}) {
   const deterministicId = `story-fork-${String(input.childSessionId ?? '')}`
   const existingBinding = service.getBinding(input.childSessionId)
   const existingMarker = json(join(service.storyDir(deterministicId), 'fork-restore.json'))
-  if (existingBinding?.storyId === deterministicId && existingMarker?.parentSessionId === input.parentSessionId && existingMarker?.atSeq === Number(input.atSeq)) {
+  if (existingBinding?.storyId === deterministicId && existingMarker?.parentSessionId === input.parentSessionId && existingMarker?.atSeq === Number(input.atSeq) && existingMarker?.childSessionId === input.childSessionId) {
+    // FR-05：已恢复的短路不再无条件报成功；父故事必须与既有恢复记录一致，且父会话当前仍绑定该故事。
+    const requestedParentStoryId = input.parentStoryId ?? service.getBinding(input.parentSessionId)?.storyId
+    const parentStillBound = service.getBinding(input.parentSessionId)?.storyId === existingMarker.parentStoryId
+    if (requestedParentStoryId !== existingMarker.parentStoryId || !parentStillBound) {
+      throw new Error('官方分支重放请求与既有恢复记录的父故事/当前父会话绑定不一致，拒绝返回既有成功。')
+    }
     return { status: 'restored', storyId: deterministicId, sessionId: input.childSessionId, parentStoryId: existingMarker.parentStoryId, atSeq: Number(input.atSeq), evidence: existingMarker.evidence, existing: true }
   }
   const inspected = inspectOfficialFork(service, input)

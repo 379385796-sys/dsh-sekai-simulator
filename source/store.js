@@ -29,7 +29,7 @@ export const LEDGER_FILE = 'ledger.jsonl'
 export const PROPOSALS_FILE = 'proposals.jsonl'
 export const KNOWLEDGE_FILE = 'knowledge.json'
 /** 仅派生视图的版本；账本 schema 与事件权限不变。 */
-export const KNOWLEDGE_DERIVATION_VERSION = 6
+export const KNOWLEDGE_DERIVATION_VERSION = 7
 
 /** 账本允许的事件类型。 */
 export const EVENT_KINDS = ['turn', 'event', 'author', 'scene', 'knowledge', 'relation', 'retract']
@@ -873,6 +873,71 @@ export function rebuildKnowledge(storyDir, { cards = [], semanticEnabled = true,
   return payload
 }
 
+// H（听闻原话）只是“人物听到过某句话”的记录，不等于人物知道该命题，也不等于作者授权公开。
+// 只有高权威的明确传播证据（确定性点名/告知/问答，或作者登记的渠道回执）才能在 reception=full 时
+// 解除作者对某人的 secretFrom 限制；physical-presence、model-only 与弱启发式只能记录，不能解除。
+const EXPLICIT_HEARING_BASES = new Set([
+  'direct-address', 'told', 'named-reception', 'explicit-question-answer', 'named-vocative',
+  'channel-receipt', 'author-confirmed', 'explicit', 'author',
+])
+
+function hearingBasis(heard) {
+  return String(heard?.attributionBasis ?? heard?.permissionAuthority ?? heard?.authorizationBasis ?? heard?.evidenceClass ?? '').trim().toLowerCase()
+}
+
+function hearingReleasesAuthorRestriction(heard) {
+  if (String(heard?.reception ?? 'full') !== 'full') return false
+  if (heard && Object.prototype.hasOwnProperty.call(heard, 'permissionAuthority')) {
+    return Boolean(heard.permissionAuthority) && String(heard.permissionAuthority).trim().toLowerCase() !== 'none'
+  }
+  // 兼容 v1.1.2 确定性 dialogue 记录：它们只带 attributionBasis，没有 permissionAuthority。
+  return EXPLICIT_HEARING_BASES.has(hearingBasis(heard))
+}
+
+function hearingIdentity(heard) {
+  return `${heard?.speakerId ?? heard?.speakerName ?? ''}|${normalizeProposition(heard?.proposition)}`
+}
+
+function resolveHeardAttribution(allHeard, diagnostics) {
+  const groups = new Map()
+  for (const heard of allHeard) {
+    const span = Number.isFinite(heard?.start) && Number.isFinite(heard?.end)
+      ? `${heard.start}:${heard.end}`
+      : `prop:${normalizeProposition(heard?.proposition)}`
+    const key = `${heard?.eventId ?? ''}|${span}`
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(heard)
+  }
+  const kept = []
+  for (const group of groups.values()) {
+    const identities = new Set(group.map(hearingIdentity))
+    if (identities.size <= 1) {
+      kept.push(...group)
+      continue
+    }
+    const dialogue = group.filter(heard => heard?.origin === 'dialogue')
+    let chosen = null
+    if (dialogue.length > 0) {
+      if (new Set(dialogue.map(hearingIdentity)).size === 1) chosen = new Set([hearingIdentity(dialogue[0])])
+    } else {
+      // 同一引用在不同批次得到相反说话者：只接受唯一强归属；两个强归属或仅有弱/模型归属时全部拒绝。
+      const strong = group.filter(heard => heard?.attributionStrength === 'strong')
+      if (new Set(strong.map(hearingIdentity)).size === 1) chosen = new Set([hearingIdentity(strong[0])])
+    }
+    const selected = chosen ? group.filter(heard => chosen.has(hearingIdentity(heard))) : []
+    diagnostics.push({
+      reason: 'semantic-attribution-conflict',
+      eventId: group[0]?.eventId ?? null,
+      start: group[0]?.start ?? null,
+      end: group[0]?.end ?? null,
+      speakers: [...new Set(group.map(heard => heard?.speakerId ?? heard?.speakerName ?? null))],
+      kept: selected.length,
+    })
+    kept.push(...selected)
+  }
+  return kept
+}
+
 /** Pure rebuild for bounded evidence views; never reads or writes a story directory. */
 export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = events.at(-1)?.seq ?? 0, at = null, semanticPasses = [], semanticEnabled = true, nativeEvents = [] } = {}) {
   if (!Number.isInteger(lastSeq) || lastSeq < 0) throw new Error('Knowledge requires a nonnegative sequence boundary')
@@ -891,7 +956,7 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
   for(const event of active.filter(e=>e.kind==='turn'&&e.authority==='prose')){
     const result=deriveCommunication(event,{nativeEvents})
     learningDiagnostics.push({eventId:event.id,status:result.status,reason:result.reason,recognizer:result.recognizer??null,candidates:result.candidates??[]})
-    heard.push(...result.heard)
+    heard.push(...result.heard.map(item => ({ ...item, origin: 'dialogue' })))
   }
   // 低频语义整理的采纳结果：只在来源事件仍有效、hash 未漂移、批次日志未被篡改时生效。
   // 它写入同一个 heard 数组，不新建第二套认知集合，也不产生任何世界事实。
@@ -930,9 +995,19 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
         channelKind: item.channelKind ?? null,
         channelDelivery: item.channelDelivery ?? null,
         proofBasis: item.proofBasis ?? 'physical-presence',
+        origin: 'semantic',
+        addressedTo: asArray(item.addressedTo).map(String),
+        attributionBasis: item.attributionBasis ?? null,
+        attributionStrength: item.attributionStrength ?? null,
+        speakerAttributionRule: item.speakerAttributionRule ?? null,
+        evidenceClass: item.evidenceClass ?? null,
+        permissionAuthority: item.permissionAuthority ?? null,
       })
     }
   }
+  const resolvedHeard = resolveHeardAttribution(heard, diagnostics)
+  heard.length = 0
+  heard.push(...resolvedHeard)
 
   const touch = (proposition, event, watch = []) => {
     const key = normalizeProposition(proposition)
@@ -1038,11 +1113,15 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
       const own = observations.filter(item => item.fact === fact && item.cardId === cardId)
       const secret = secretDeclarations.filter(item => item.fact === fact && item.cardId === cardId).at(-1)
       const heardOwn=heard.filter(h=>h.characterId===cardId&&normalizeProposition(h.proposition)===normalizeProposition(fact.proposition))
-      const latestKnownSeq = [...own.map(item=>item.seq),...heardOwn.map(item=>item.eventSeq)].reduce((max,seq)=>Math.max(max,seq),-1)
+      // 只有明确、完整接收的听闻（或作者/正文的明确获知记录）才能解除作者对人物的不知情声明。
+      // 其余 H 仍保留在 perceptions 中（currentAccess=false），但不能把 secretFrom 洗掉。
+      const releasingHeard = heardOwn.filter(hearingReleasesAuthorRestriction)
+      const latestKnownSeq = [...own.map(item=>item.seq),...releasingHeard.map(item=>item.eventSeq)].reduce((max,seq)=>Math.max(max,seq),-1)
       const blocked = secret && secret.seq >= latestKnownSeq
       if (blocked) {
         fact.secretFrom.push(cardId)
         if (own.length) conflicts.push({ factId: fact.id, characterId: cardId, reason: secret.seq === latestKnownSeq ? 'same-event-known-unknown' : 'later-explicit-unknown', secretEventId: secret.eventId, knowledgeEventIds: own.map(item => item.eventId) })
+        else if (heardOwn.length) diagnostics.push({ reason: 'hearing-restricted-by-author', factId: fact.id, characterId: cardId, eventIds: heardOwn.map(item => item.eventId) })
       }
       const effective = blocked ? [] : own.filter(item => !secret || item.seq > secret.seq)
       const effectiveHeard=blocked?[]:heardOwn.filter(h=>!secret||h.eventSeq>secret.seq)
@@ -1184,7 +1263,13 @@ export function deriveKnowledge(events, { cards = [], storyId = '', lastSeq = ev
     const fact=list.find(f=>normalizeProposition(f.proposition)===normalizeProposition(h.proposition))
     const key=`${h.characterId}|${h.speakerId}|${h.proposition}`
     const existing=perceptions.find(p=>p.via==='heard'&&p.key===key)
-    if(existing){if(!existing.eventIds.includes(h.eventId))existing.eventIds.push(h.eventId);existing.sources.push(h);continue}
+    if(existing){
+      if(!existing.eventIds.includes(h.eventId))existing.eventIds.push(h.eventId);
+      existing.sources.push(h);
+      // 同一引语可能有多次来源：完整接收不应被后续 partial 覆盖，partial 也不能被首条来源掩盖。
+      if((existing.reception??'full')!=='full'&&(h.reception??'full')==='full')existing.reception='full';
+      continue
+    }
     perceptions.push({...h,key,factId:fact?.id??null,sources:[h],currentAccess:!fact||!(fact.secretFrom??[]).includes(h.characterId)})
   }
 

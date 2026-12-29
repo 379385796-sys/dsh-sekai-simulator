@@ -10,7 +10,7 @@
  * 它不判断"这句话是否属实"，也不产生世界事实：H 只是"某人听到了这句原话"。
  */
 import { communicationHash } from '../communication.js'
-import { locateQuotes } from '../dialogue.js'
+import { locateQuotes, hearingAssessment } from '../dialogue.js'
 import { MAX_QUOTE_CHARS, RECOGNIZER } from './protocol.js'
 import { channelProof } from '../stage2/channels.js'
 
@@ -451,6 +451,12 @@ function localSpeaker(body, start, end, cast) {
       clauseShift = { oldSpeakerId: speakerId, newSpeakerId: null, subject: last.name }
       return true
     }
+    // 同主语复现的代词（“沈知夏抬起头，她才说”）仍只是代词推断：记录为弱换人
+    // 线索，不把旧主语升级成可硬拒其他候选的强归属（F-06/SE-02）。
+    if (PERSONAL_PRONOUNS.has(last.name) && oldIsActionOnly) {
+      clauseShift = { oldSpeakerId: speakerId, newSpeakerId: null, subject: last.name }
+      return true
+    }
     return false
   }
   // 末主语换人的识别不依赖前面的动词是否命中直接归属规则；否则“看着/递给/
@@ -518,7 +524,7 @@ function localSpeaker(body, start, end, cast) {
   // 只在整句只有一个具名角色、该角色位于句首、且动作不含感知/书写类叙述时
   // 才采用；这是比直接引语谓词更弱的证据，任何冲突仍由强信号集合统一处理。
   let preAction = null
-  if (paragraph.slice(0, sentenceStart).trim() === '') {
+  {
     const sentenceNames = namesIn(sentenceBefore)
     const trimmedAction = sentenceBefore.replace(/^[\s“”‘’「」『』"']+/, '').replace(/[“"「『]*$/, '')
     if (sentenceNames.length === 1
@@ -599,6 +605,12 @@ function localSpeaker(body, start, end, cast) {
         if (!head.startsWith(person.name)) continue
         const rest = head.slice(person.name.length)
         if (!/(?:听见|听到|看见|看到|发现|感觉|感到)/.test(rest)) continue
+        // “听见门外的男人笑了一声，说”中，具体无名者才是发言主体，不能把
+        // 观察者许诚当作强说话人；只有“有人叫他，回头说”这类观察者回应，
+        // 或“大家笑了，说”这类群体反应，才保留观察者发言的强归属。
+        const specificUnnamed = /(?:男人|女人|老者|年轻人|老人|孩子|姑娘|小伙子|陌生人|客人|来人)/.test(rest)
+        const groupOrObjectUnnamed = /(?:大家|众人|有人|旁人|别人|对方|居民|孩子们|人们)/.test(rest)
+        if (specificUnnamed && !groupOrObjectUnnamed) continue
         const tail = firstClauses.slice(1).join('，')
         // “对/向/朝/跟/给/同/和/与 + 人名 + 说”是受话对象，不是新的发言主语。
         // 观察者看见/听见具名对象时，只有在这种明确对某人发言的结构下才允许
@@ -666,30 +678,107 @@ function localSpeaker(body, start, end, cast) {
       .replace(/[\s“"「『]+$/g, '')
     const afterNames = namesIn(after)
     if (gapTail === '' && !afterNames.some(name => name !== previousPostTag.speakerName)) {
-      return { speakerId: previousPostTag.speakerId, rule: 'previous-post-tag', text: previousPostTag.text }
+      return { speakerId: previousPostTag.speakerId, rule: 'previous-post-tag', text: previousPostTag.text, strength: 'weak' }
     }
   }
 
+  // F-06 / SE-02 / SE-03：明确具名归属（前置/后置/动作冒号/声音/段首/感知者）是
+  // strong，仍可排除明显错误的模型说话人；后置状态、上一引语回帖、分句主语换人、
+  // 无具名/段首无名等只是 weak 线索——不硬否决模型候选，也不作为授权证据。
   const strong = [pre, preLong, preAction, preParagraph, perceptionSpeaker, post, voice].filter(Boolean)
   if (new Set(strong.map(item => item.speakerId)).size > 1) return null
-  if (currentUnknown) return currentUnknown
-  if (post) return post
-  if (pre) return pre
-  if (preLong) return preLong
-  if (preAction) return preAction
-  if (preParagraph) return preParagraph
-  if (perceptionSpeaker) return perceptionSpeaker
-  if (voice) return voice
-  if (postState) return postState
+  if (post) return { ...post, strength: 'strong' }
+  if (pre) return { ...pre, strength: 'strong' }
+  if (preLong) return { ...preLong, strength: 'strong' }
+  if (preAction) return { ...preAction, strength: 'strong' }
+  if (preParagraph) return { ...preParagraph, strength: 'strong' }
+  if (perceptionSpeaker) return { ...perceptionSpeaker, strength: 'strong' }
+  if (voice) return { ...voice, strength: 'strong' }
+  if (currentUnknown) return { ...currentUnknown, strength: 'weak' }
+  if (postState) return { ...postState, strength: 'weak' }
   if (clauseShift) {
     return {
       speakerId: clauseShift.newSpeakerId ?? null,
       excludedSpeakerId: clauseShift.oldSpeakerId,
       rule: 'clause-subject-shift',
       text: `${clauseShift.oldSpeakerId}…${clauseShift.subject}`,
+      strength: 'weak',
     }
   }
-  if (paragraphUnknown) return paragraphUnknown
+  if (paragraphUnknown) return { ...paragraphUnknown, strength: 'weak' }
+  return null
+}
+
+const escapeRegex = value => String(value ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// F-01：书写/印刷/电子文本 vs 口头说出。只做小的确定性证据判断：紧邻引语的
+// 分句以“写着/印着/显示/收到…短信”等书写或电子呈现谓词收尾，或引语后的紧邻
+// 分句是“纸上写着”。不维护主题词表；朗读/念出/说给…听 仍是口头说出，正文
+// 提到纸/屏幕但人物确实开口说话（“写着字的纸条说/念着”）不误杀。
+const SPEECH_TAIL = /(?:说|问|答|喊|叫|念|读|讲|谈|告诉|提醒|嘱咐|补充|解释|开口|回应|接话|低声|轻声)(?:着|道)?$/
+const READ_ALOUD = /(?:念着|念道|念出|朗读|诵读|读着|读出|读给[^，,。！？!?；;]{0,6}?听|念给[^，,。！？!?；;]{0,6}?听|照着[^，,。！？!?；;]{0,8}?(?:念|读))/
+const WRITTEN_PREDICATE_ANY = /写着|写道|写有|写下|写了|写的|写在|印着|印有|刻着|刻有|标着|标有|题着|题有|记着|记录着|显示着|显示|弹出|浮现|留着一行|有一行字/
+const WRITTEN_PREDICATE_END = /(写着|写道|写有|写下|写了|写的|印着|印有|刻着|刻有|标着|标有|题着|题有|记着|记录着|显示着|显示|弹出|浮现|留着一行|有一行字)([^，,。！？!?；;]{0,12})$/
+const WRITTEN_MEDIA_END = /(?:纸条|字条|便条|纸片|纸页|信纸|纸上|信上|信里|书页|书上|卡片|牌子|木牌|黑板|白板|屏幕|屏幕上|手机|手机上|公告|通知|海报|报纸|杂志|笔记|日记|名单|清单|表格|文件|档案|报告|招牌|横幅|标语|门牌|路牌|短信|微信|邮件|聊天记录|对话框|消息)(?:内容|上的字|上)?$/
+const ELECTRONIC_PRESENT = /(?:收到|发来|弹出|跳出|出现|显示)(?:了)?(?:一条|一则|一封|一个)?[^，,。！？!?；;]{0,10}?(?:短信|邮件|消息|微信|通知|信息|聊天记录)(?:内容)?$/
+const ELECTRONIC_CONTENT = /(?:短信|邮件|微信|消息|通知|聊天记录)(?:的)?(?:内容|文字|正文|原文)(?:是|如下)?$/
+const ELECTRONIC_OPENED = /(?:打开|点开|翻开|展开|拆开|看到|看见)(?:了)?(?:一条|一封|一则)?(?:短信|邮件|消息|微信|通知|信件?|纸条|字条|便条|信纸|笔记本)(?:内容|上|里)?$/
+const SCREEN_DISPLAY = /(?:屏幕上?|显示屏上?|手机屏幕上?|电脑屏幕上?|对话框里?|聊天窗口里?|消息里|短信里|邮件里|微信里|聊天记录里)[^，,。！？!?；;]{0,16}?(?:显示着?|出现|弹出|跳出|写着|写道|有一行|留着一行)/
+// “收到一条短信，内容是：”“打开邮件，正文是：”这类引语在另一分句交代电子/书面载体，
+// 前一分句给出载体与接收动作；只在引语前的同一句内、且分句以“内容/正文是”收尾时生效。
+const WRITTEN_LEAD = /(?:收到|发来|弹出|跳出|打开|点开|翻开|展开|拆开|看到|看见|屏幕上?|手机屏幕上?|电脑屏幕上?)[^。！？!?；;\n]{0,24}?(?:短信|邮件|消息|微信|通知|信息|聊天记录|纸条|字条|便条|信纸|信件?|笔记本|纸页|纸片)[^。！？!?；;\n]{0,8}?$/
+function writtenClause(clause) {
+  const tail = String(clause ?? '')
+    .replace(/[\s“”"「」『』]+$/g, '')
+    .replace(/[：:，,；;。!！?？、]+$/g, '')
+    .trim()
+  if (!tail) return false
+  // “念着纸条上写的字：”/“她照着信上的话念：”是朗读，不是书面接收。
+  if (READ_ALOUD.test(tail) && !/(?:写着|写道|写有|写下|写了)(?:[^，,。！？!?；;]{0,12})$/.test(tail)) return false
+  const predicate = WRITTEN_PREDICATE_END.exec(tail)
+  if (predicate && !SPEECH_TAIL.test(predicate[2])) return true
+  if (WRITTEN_MEDIA_END.test(tail) && WRITTEN_PREDICATE_ANY.test(tail)) return true
+  if (ELECTRONIC_PRESENT.test(tail) || ELECTRONIC_CONTENT.test(tail) || ELECTRONIC_OPENED.test(tail) || SCREEN_DISPLAY.test(tail)) return true
+  return false
+}
+function nonSpokenText(narration, start, end) {
+  const before = narration.slice(0, start)
+  const clauseStart = Math.max(
+    before.lastIndexOf('，'), before.lastIndexOf(','), before.lastIndexOf('；'), before.lastIndexOf(';'),
+    before.lastIndexOf('。'), before.lastIndexOf('！'), before.lastIndexOf('!'), before.lastIndexOf('？'),
+    before.lastIndexOf('?'), before.lastIndexOf('\n'),
+  ) + 1
+  const preClause = before.slice(clauseStart)
+  const leadStart = Math.max(
+    0, before.lastIndexOf('。') + 1, before.lastIndexOf('！') + 1, before.lastIndexOf('？') + 1,
+    before.lastIndexOf('!') + 1, before.lastIndexOf('?') + 1, before.lastIndexOf('\n') + 1,
+  )
+  const electronicLead = /(?:内容|文字|正文|原文)(?:是|如下)?$/.test(preClause.replace(/[\s：:，,“”"「」『』‘’]+$/g, ''))
+    && WRITTEN_LEAD.test(before.slice(leadStart))
+  if (writtenClause(preClause) || electronicLead) {
+    return { where: 'before', evidence: electronicLead ? before.slice(leadStart).trim() : preClause.trim() }
+  }
+  const after = narration.slice(end).replace(/^[\s，,、：:。.;；!?！?“”‘’"'「」『』]+/, '')
+  const postClause = after.split(/[，,。！？!?；;\n]/)[0] ?? ''
+  if (writtenClause(postClause)) return { where: 'after', evidence: postClause.trim() }
+  return null
+}
+
+// F-07：只从正文的确定性表述判断“这句引语是否明确说给候选听者听”。
+// 仅返回明确受话证据：告诉/叮嘱/…+听者名（told）、对/向/回答/问/喊/…+听者名或
+// 明确面向众人的群体受话（direct-address）、说给…听、引语以听者称呼开头
+// （named-vocative）、同句明确写听者听见/听着（named-reception）。仅同场、
+// 模型推断、弱归属线索都不产生这些依据；调用方再叠加 strong 归属/渠道回执要求。
+function addresseeBasis(sentence, quote, hearer) {
+  if (!sentence || !hearer?.name) return null
+  const name = escapeRegex(hearer.name)
+  if (new RegExp(`(?:告诉|叮嘱|嘱咐|提醒|通知|交代|转告|告诫|央求|求告|哀求|恳求)(?:了|着|过)?${name}`).test(sentence)) return 'told'
+  if (new RegExp(`(?:对着?|向|朝着?|冲着?|跟|同|和|与|回答|答复|回应|问|喊|叫|骂|责备|责怪|请求|请|劝|安慰|恭喜|招呼|喊住|叫住)(?:着|了|过)?${name}`).test(sentence)) return 'direct-address'
+  if (new RegExp(`(?:说|讲|念|读)给${name}听`).test(sentence)) return 'direct-address'
+  if (/(?:对|向|朝|冲|跟|同|和|与)(?:着|了)?(?:大家|众人|所有人|在场(?:的)?(?:人|众人)?|他们|她们|两人|三人|几人)/.test(sentence)) return 'direct-address'
+  if (new RegExp(`^${name}[，,：:！!]`).test(String(quote ?? '').trimStart())) return 'named-vocative'
+  const reception = new RegExp(`${name}([^，,。！？!?；;\\n]{0,6}?)(?:听见|听到|听着|听了|听进|听在)`).exec(sentence)
+  if (reception && !/没|未|不|无/.test(reception[1])) return 'named-reception'
   return null
 }
 
@@ -751,6 +840,13 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
     if (!enclosingQuote(body, start, end)) { reject('not-a-quoted-utterance'); continue }
     const narration = narrationOutsideQuotes(body)
     const sentence = sentenceAround(narration, start)
+    // F-01：书面/印刷/电子文本不是口头说出。只在紧邻引语的确定性书写呈现证据
+    // 下拒绝；朗读、念出、说给…听仍按口头 H 处理。
+    const written = nonSpokenText(narration, start, end)
+    if (written) {
+      reject('non-spoken-text', { nonSpokenEvidence: written.evidence, nonSpokenWhere: written.where })
+      continue
+    }
     if (NONACTUAL.test(sentence)) { reject('non-actual-utterance'); continue }
     const before = narration.slice(Math.max(0, start - 16), start)
     if (THOUGHT.test(before) || THOUGHT.test(sentence)) { reject('inner-thought'); continue }
@@ -761,11 +857,17 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
     const speaker = candidate.speakerId ? cast.get(candidate.speakerId) : null
     if (!speaker) { reject('speaker-unresolved'); continue }
     if (aliasSet.has(speaker.id) || aliasSet.has(speaker.name)) { reject('author-controlled-speaker'); continue }
-    if (candidate.type === 'H') {
-      const inferred = localSpeaker(body, start, end, cast)
-      const inferredOther = inferred?.speakerId ? inferred.speakerId !== speaker.id : false
-      const excluded = inferred?.excludedSpeakerId === speaker.id || inferred?.excludeAll === true
-      if (inferred && (inferredOther || excluded)) {
+    // F-06/SE-02：只有强归属证据（明确名字/动作冒号/前引语等）才能推翻模型给出
+    // 的说话人；弱线索（状态、上一句说话人、分句主语切换等）只作审计与排序参考，
+    // 不硬拒、不授权。
+    const inferred = candidate.type === 'H' ? localSpeaker(body, start, end, cast) : null
+    const attributionStrength = inferred?.strength === 'strong'
+      ? 'strong'
+      : inferred?.strength === 'weak' ? 'weak' : 'model-only'
+    if (attributionStrength === 'strong') {
+      const inferredOther = inferred.speakerId ? inferred.speakerId !== speaker.id : false
+      const excluded = inferred.excludedSpeakerId === speaker.id || inferred.excludeAll === true
+      if (inferredOther || excluded) {
         reject('speaker-conflict', {
           inferredSpeakerId: inferred.speakerId ?? null,
           excludingSpeaker: excluded,
@@ -787,6 +889,7 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
         eventId: item.event.id,
         speakerId: speaker.id,
         hearerId: hearer.id,
+        quote,
       })
       if (!proof.ok) { reject(`channel-${proof.reason}`); continue }
       channel = proof
@@ -797,6 +900,25 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
       if (item.presenceStatus === 'unlisted' || item.presenceStatus === 'unconfirmed') { reject('presence-unknown'); continue }
       if (!item.present.includes(hearer.name)) { reject('hearer-not-in-scene'); continue }
       if (!item.present.includes(speaker.name)) { reject('speaker-not-in-scene'); continue }
+      // F-02：同场不等于听见。只有 H 需要证明声音到达；同场下明确的听不见/耳罩、
+      // 隔墙/门外/离场等隔断或部分听到都由对话条件给出确定性判断。
+      if (candidate.type === 'H') {
+        const hearing = hearingAssessment(body, {
+          cards: [...cast.values()],
+          hearerId: hearer.id,
+          speakerId: speaker.id,
+          start,
+          end,
+        })
+        if (hearing.hard.length) {
+          reject('hearing-barrier', { hearingScope: hearing.hard[0].scope, hearingBarriers: hearing.hard })
+          continue
+        }
+        if (hearing.partial && candidate.reception === 'full') {
+          reject('hearing-partial', { hearingScope: 'hearer', hearingBarriers: hearing.receiver })
+          continue
+        }
+      }
     }
     if (candidate.type === 'B') {
       beliefs.push({ ...pick(candidate), status: 'accepted-candidate', authority: 'belief-candidate-not-applied' })
@@ -818,8 +940,29 @@ export function gateCandidates({ candidates = [], batch, cast, aliases = [], act
       const quoteNorm = normalize(quote)
       if (proposition === '' || !quoteNorm.includes(proposition)) { reject('partial-proposition-not-in-quote'); continue }
     }
+    // F-07：受话与权限依据。只有已登记渠道回执，或“强说话人归属 + 明确受话证据”
+    // 才可能放开作者限制；同场、弱线索、模型自述都记 none。
+    const addressee = candidate.type === 'H' ? addresseeBasis(sentence, quote, hearer) : null
+    const permissionAuthority = channel
+      ? 'channel-receipt'
+      : (attributionStrength === 'strong' && addressee ? addressee : 'none')
+    const attribution = candidate.type !== 'H' ? {} : {
+      addressedTo: addressee ? [hearer.id] : [],
+      attributionBasis: channel
+        ? 'channel-receipt'
+        : (addressee ?? (attributionStrength === 'strong'
+          ? 'physical-presence'
+          : attributionStrength === 'weak' ? 'weak-heuristic' : 'model-only')),
+      attributionStrength: channel ? 'strong' : attributionStrength,
+      evidenceClass: channel
+        ? 'channel-receipt'
+        : attributionStrength === 'strong' ? 'explicit' : attributionStrength === 'weak' ? 'weak-heuristic' : 'model-only',
+      speakerAttributionRule: channel ? 'channel-receipt' : (inferred?.rule ?? null),
+      permissionAuthority,
+    }
     accepted.push({
       ...pick(candidate),
+      ...attribution,
       // 对外记录门禁实际核验过的原话与区间：quote 是去掉外层引号后的结果，
       // start/end 是程序定位或重锚后的位置；模型给的原始值保留在 modelSpan。
       quote,

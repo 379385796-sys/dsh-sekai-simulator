@@ -46,7 +46,8 @@ export function buildCognitionView(payload, {
       return [{ id: `${card.id}:known:${fact.id}`, characterId: card.id, kind: 'known', factId: fact.id, proposition: fact.proposition, sources, line: `已知（${via}）：${fact.proposition}（事实：${fact.id}）` }]
     })
     const heard=(payload?.perceptions??[]).filter(p=>p.via==='heard'&&p.characterId===card.id&&p.currentAccess&&!established.some(e=>e.factId===p.factId)).map(p=>({id:`${card.id}:heard:${p.key}`,characterId:card.id,kind:'heard',factId:p.factId,perceptionKey:p.key,proposition:p.proposition,eventIds:p.eventIds,reception:p.reception??'full',line:`听闻原话（${p.speakerName}${p.reception==='partial'?'；只听到一部分':''}；听闻不作事实证明）：“${p.proposition}”`}))
-    const known=[...heard,...established]
+    // 作者确立/已知的事实优先于听闻：听闻只能占用剩余名额，不能把已知挤出限额。
+    const known=[...established,...heard]
     const subjective = beliefs.filter(belief => belief.characterId === card.id && (belief.status ?? 'active') === 'active').map(belief => ({
       id: `${card.id}:belief:${belief.eventId}:${belief.aboutFactId}:${belief.proposition}`,
       characterId: card.id, kind: 'belief', beliefKey: belief.key ?? `${card.id}|${belief.eventId}|${belief.proposition}`,
@@ -67,10 +68,14 @@ export function buildCognitionView(payload, {
         line: unknownLine({ pending, related }, '一条未在本帧展示的事实'),
       }
     })
+    // 预算裁减的全局优先级（与 cast 顺序无关）：作者限制/不知情 > 作者确立的已知 >
+    // 主观信念 > 听闻。限额仍按 known/subjective/unknown 各自计数；此处只决定
+    // 预算紧张时谁先占用字符预算，最终展示顺序仍按 cast/条目原顺序恢复。
+    const KIND_PRIORITY = { unknown: 0, known: 1, belief: 2, heard: 3 }
     for (const [items, limit] of [[known, knownLimit], [subjective, beliefLimit], [unknown, secretLimit]]) {
       items.forEach((entry, index) => {
         if (index >= limit) excluded.push({ ...entry, reason: 'character-limit' })
-        else candidates.push(entry)
+        else candidates.push({ entry, priority: KIND_PRIORITY[entry.kind] ?? 4 })
       })
     }
   }
@@ -83,12 +88,17 @@ export function buildCognitionView(payload, {
     })
     return [HEADER, ...blocks, ...(omitted ? [`（另有 ${omitted} 条未展示）`] : [])].join('\n')
   }
+  // 先按全局优先级选预算，再恢复 cast/分组顺序展示；限额与预算裁决都不再受 cast 顺序影响。
+  const selection = candidates.map((item, index) => ({ ...item, index }))
+    .sort((left, right) => left.priority - right.priority || left.index - right.index)
   const displayed = []
-  for (const entry of candidates) {
+  for (const { entry } of selection) {
     const text = render([...displayed, entry], total - displayed.length - 1)
     if (text.length <= budget) displayed.push(entry)
     else excluded.push({ ...entry, reason: 'budget', requiredChars: text.length })
   }
+  const displayOrder = new Map(candidates.map(({ entry }, index) => [entry, index]))
+  displayed.sort((left, right) => displayOrder.get(left) - displayOrder.get(right))
   // 帧内载体以最终 displayed 为准：某事实理论上有人可见，不等于它的命题实际进了帧。
   // 保守占位文案比引用文案长，预算评估用保守值不会让最终文本超限。
   const displayedCarrierFactIds = new Set(displayed

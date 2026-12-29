@@ -67,14 +67,19 @@ function conditionTable(s,cards,kind){
   // 由 restrictions 的 byFeature 取最后一条裁决（与 speechInfo 取最后动词同构）。
   // 局部未来标记（明天/稍后/第二天…）不构成当前离场；`后来` 属叙事顺序词，
   // 不按未来处理——否则「后来还是出了门」会被 time!=='current' 过滤掉。
-  const LOC_CUE=/隔墙|墙外|隔壁|不在场|离场|离开|走出|出门|出了门|走出去|走了出去|退了出去|告辞/g
+  // 明确的空间隔离（隔着门/墙/窗…）与“关着门/锁着门”也是可确定的位置限制；
+  // 裸“门外/走到门外”不在此表：门外对话是否可闻取决于听者在屋内还是也在门外，
+  // 由语义门禁 hearingAssessment 的门外/屋内分离规则按人判断，避免误伤门外直接对话。
+  const LOC_CUE=/隔着?[墙门窗户玻璃帘子门板]|关着门|门关着|门锁着|锁着门|关着窗|窗关着|隔墙|墙外|隔壁|不在场|离场|离开|走出|出门|出了门|走出去|走了出去|退了出去|告辞/g
   const FUTURE_NEAR=/明天|明日|将要|将会|稍后|一会儿后|第二天/
   for(const loc of raw.matchAll(LOC_CUE)){
     if(FUTURE_NEAR.test(raw.slice(0,loc.index)))continue
     const near=polarity(raw.slice(Math.max(0,loc.index-6),loc.index))
     add('location',near===0,loc.index,{uncertain:near>1,time:'current'})
   }
-  const partial=/只(?:能)?听(?:清|到|见)?|没听全|未听全|没听完整|听到一半/.exec(raw)
+  // 部分听见：只听到一部分或“没听清/听不清”都只证明部分接收，不等于完全没听见，
+  // 也不等于完整听见；交给 hearingAssessment 过滤 full 候选、保留 partial 候选。
+  const partial=/只(?:能)?听(?:清|到|见)?|没听全|未听全|没听完整|听到一半|没听(?:清|明白|真切)|听不(?:清|明白|真切)|听得模糊/.exec(raw)
   if(partial)add('partial',true,partial.index)
   else{for(const hear of raw.matchAll(/听(?:见|到|清|完|罢|后|了)/g)){const n=polarity(raw.slice(Math.max(0,hear.index-6),hear.index));add('hearing',n===1,hear.index,{uncertain:n>1,positive:n===0})}const unable=/听不(?:见|清)|deaf|asleep|soundproof/iu.exec(raw);if(unable)add('hearing',true,unable.index)}
   if(/[。！？!?；;\n]/.test(s[c.end]??''))owner=null
@@ -138,5 +143,64 @@ export function analyzeDialogue(text,{cards=[],present=[],aliases=[],state='',so
   candidates.push(row)
   previous={speaker,targets:recipients,question:question&&info?.actual&&!conflict&&Boolean(speaker),at:q.close}
  }
- return{version:DIALOGUE_VERSION,candidates:[...candidates,...located.incomplete],eligible,authority:'candidate-only-until-source-verification'}
+  return{version:DIALOGUE_VERSION,candidates:[...candidates,...located.incomplete],eligible,authority:'candidate-only-until-source-verification'}
+}
+
+// 语义门禁 F-02：同一个场景不等于听见。这里只做确定性的听闻条件核对，复用
+// analyzeDialogue 的按人条件表（听者耳罩/明确没听见/离场/只听到一部分），再补上
+// 明确的空间隔离与“门外—屋内”分离。拿不准的表述不构成障碍，不误伤普通直接对话。
+const BARRIER_LOCATION=/隔着|隔墙|墙外|隔壁|不在场|离场|告辞|出了门|走出门|走出去了?|走出了|走了出去|退了出去|离开了|离开(?:房间|屋子|这里|现场|教室|屋)/
+const VOICE_CARRY=/声音|传来|响起|嗓门|声线/
+const escapeRe=value=>String(value??'').replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+const isLocationBarrier=condition=>{
+  if(condition.feature!=='location')return false
+  const quote=condition.quote??''
+  if(!BARRIER_LOCATION.test(quote))return false
+  // “声音从墙外传来/门外响起”可能是隔空可闻的叙述；只有“隔着墙”这类明确
+  // 隔离声源的表述才在带声音字样时仍然构成障碍。
+  if(VOICE_CARRY.test(quote)&&!/隔着|隔墙/.test(quote))return false
+  return true
+}
+const barrierView=condition=>({feature:condition.feature,who:condition.who??null,quote:condition.quote??'',start:condition.start,end:condition.end,uncertain:condition.uncertain===true})
+
+/**
+ * 对单个候选听闻 H 做确定性的听闻障碍评估。
+ * @param {string} text 本轮正文（完整）
+ * @param {{cards?:Array,hearerId?:string,speakerId?:string,start?:number,end?:number,state?:string,sound?:string}} options
+ * @returns {{quote:object|null,receiver:Array,speaker:Array,hard:Array,partial:boolean,separation:string|null}}
+ *  - receiver: 作用于听者的条件（hearing / ear-cover / location / partial）
+ *  - speaker: 作用于说话人的位置类条件
+ *  - hard: 明确障碍（scope: hearer | speaker | separation）
+ *  - partial: 听者只听到一部分；仅用于过滤 full 候选，partial 候选可保留
+ */
+export function hearingAssessment(text,{cards=[],hearerId,speakerId,start,end,state='',sound=''}={}){
+  const hearer=cards.find(card=>card?.id===hearerId)??null
+  const speaker=cards.find(card=>card?.id===speakerId)??null
+  const empty={quote:null,receiver:[],speaker:[],hard:[],partial:false,separation:null}
+  if(!hearer?.name||!speaker?.name||!Number.isInteger(start)||!Number.isInteger(end))return empty
+  const located=locateQuotes(text)
+  const q=located.quotes.find(item=>item.start<=start&&end<=item.end)
+  if(!q)return empty
+  const mask=masked(text,located.quotes)
+  const next=located.quotes.find(item=>item.open>q.open)
+  const postEnd=Math.min(next?.open??text.length,q.close+150)
+  const stateMask=masked(state,locateQuotes(state).quotes)
+  const conditions=[...conditionTable(stateMask,cards,'state'),...conditionTable(sound,cards,'sound'),...conditionTable(mask,cards,'body')]
+  const receiver=restrictions(conditions,q,hearer,postEnd).filter(condition=>condition.feature==='hearing'||condition.feature==='ear-cover'||condition.feature==='partial'||isLocationBarrier(condition))
+  const speakerLimits=restrictions(conditions,q,speaker,postEnd).filter(isLocationBarrier)
+  const hard=[
+    ...receiver.filter(condition=>condition.feature!=='partial').map(condition=>({scope:'hearer',...barrierView(condition)})),
+    ...speakerLimits.map(condition=>({scope:'speaker',...barrierView(condition)})),
+  ]
+  const partial=receiver.some(condition=>condition.feature==='partial')
+  // 门外/屋内分离：只有说话人明确在门外且听者明确留在屋内（或反向）才成立。
+  // 只写“某某走到门外说”而听者位置不明时不算障碍（门外的人仍可直接对话）；
+  // “声音从门外传来”不是位置移动，上面的正则不会把它当作 speakerOut。
+  const outAtDoor=name=>new RegExp(`${escapeRe(name)}[^，,。！？!?；;\\n]{0,8}?(?:走到|站在|待在|留在|在|去了|到了|退到|躲到|回到)门外`).test(mask)
+  const inside=name=>new RegExp(`${escapeRe(name)}[^，,。！？!?；;\\n]{0,12}?(?:屋里|屋内|房里|房间内|房间里|室内|门内|屋里头)`).test(mask)
+  let separation=null
+  if(outAtDoor(speaker.name)&&inside(hearer.name))separation='speaker-outside-hearer-inside'
+  else if(outAtDoor(hearer.name)&&inside(speaker.name))separation='hearer-outside-speaker-inside'
+  if(separation)hard.push({scope:'separation',feature:'location',who:hearer.id,quote:separation,start:q.start,end:q.end,uncertain:false})
+  return{quote:{start:q.start,end:q.end},receiver,speaker:speakerLimits,hard,partial,separation}
 }

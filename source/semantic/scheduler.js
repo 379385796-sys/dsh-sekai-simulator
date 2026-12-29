@@ -65,21 +65,75 @@ export function overlapCount(a, b) {
 }
 
 export function coveredSeq(passes = []) {
-  // 失败批次不推进水位：下一轮仍会到期重试（但不会在同一个请求里循环重试）。
-  // 只有 seal/window 校验通过的批次才推进水位：损坏/伪造/被截断的 ran 记录
-  // 不能把未整理的轮次误判为已覆盖，从而跳过待核验窗口或作者语义整理。
+  // 诊断用的最大覆盖序号；不用于判断哪些轮次仍未整理（见 coverageState）。
+  // 失败批次不推进水位：只有 seal/window 校验通过的 ran 批次才计入。
   return passes
     .filter(pass => (pass?.status ?? 'ran') === 'ran' && verifyPass(pass).ok)
     .reduce((max, pass) => Math.max(max, Number(pass?.window?.toSeq) || 0), 0)
 }
 
-export function pendingTurns(events = [], passes = []) {
-  const since = coveredSeq(passes)
+// 已被尝试但拿不到可核验原文/绑定失败的轮次，最多自动重试两次；之后归为
+// deferred：不再计入 pending（不触发、不挡住后续轮次，也不产生无界自动重试）。
+// 手动整理和通过 verifyPass 的真实 ran 覆盖仍可继续推进。
+export const EXCLUDED_RETRY_LIMIT = 2
+
+/**
+ * 覆盖率只由通过 verifyPass 的 ran 批次 window.eventIds 决定。
+ * 最大序号水位仅作诊断；否则窗口中间一个未处理轮次会被更大的 toSeq 永久吞掉。
+ * 旧版已校验批次缺少 eventIds 时才退回 [fromSeq, toSeq] 区间，保持历史兼容。
+ *
+ * @returns {{pending:object[],deferred:object[],coveredIds:Set<string>,exclusion:Map<string,{count:number,reason:string|null,tier:string|null}>,coveredSeq:number}}
+ */
+export function coverageState(events = [], passes = [], { excludedRetryLimit = EXCLUDED_RETRY_LIMIT } = {}) {
+  const coveredIds = new Set()
+  const legacyRanges = []
+  const exclusion = new Map()
+  for (const pass of passes ?? []) {
+    if (!verifyPass(pass).ok) continue
+    if ((pass.status ?? 'ran') === 'ran') {
+      const eventIds = pass.window?.eventIds
+      if (Array.isArray(eventIds) && eventIds.length > 0) {
+        for (const id of eventIds) if (typeof id === 'string' && id !== '') coveredIds.add(id)
+      } else {
+        const from = Number(pass.window?.fromSeq)
+        const to = Number(pass.window?.toSeq)
+        if (Number.isInteger(from) && Number.isInteger(to) && to >= from) legacyRanges.push([from, to])
+      }
+    }
+    // 只有已校验批次里的 excluded 才是真实尝试；损坏/伪造记录不能把轮次标为不可用。
+    for (const item of Array.isArray(pass.excluded) ? pass.excluded : []) {
+      const id = item?.eventId
+      if (typeof id !== 'string' || id === '') continue
+      const previous = exclusion.get(id)
+      if (previous) previous.count += 1
+      else exclusion.set(id, { count: 1, reason: item.reason ?? null, tier: item.tier ?? null })
+    }
+  }
   // 被撤回的轮次不再"待整理"：否则撤回会让同一窗口永远到期，批次反复 stale。
   const retracted = new Set(events.filter(event => event.kind === 'retract').map(event => event.supersedes))
-  return events
-    .filter(event => event.kind === 'turn' && (event.status ?? 'committed') === 'committed' && Number(event.seq) > since && !retracted.has(event.id))
-    .sort((a, b) => Number(a.seq) - Number(b.seq))
+  const pending = []
+  const deferred = []
+  for (const event of events) {
+    if (event?.kind !== 'turn' || (event.status ?? 'committed') !== 'committed' || retracted.has(event.id)) continue
+    const seq = Number(event.seq)
+    const legacyCovered = legacyRanges.some(([from, to]) => seq >= from && seq <= to)
+    if (legacyCovered) coveredIds.add(event.id)
+    if (coveredIds.has(event.id)) continue
+    const attempts = exclusion.get(event.id)?.count ?? 0
+    if (Number.isFinite(excludedRetryLimit) && attempts >= excludedRetryLimit) {
+      deferred.push(event)
+      continue
+    }
+    pending.push(event)
+  }
+  const bySeq = (a, b) => Number(a.seq) - Number(b.seq)
+  pending.sort(bySeq)
+  deferred.sort(bySeq)
+  return { pending, deferred, coveredIds, exclusion, coveredSeq: coveredSeq(passes) }
+}
+
+export function pendingTurns(events = [], passes = [], options = {}) {
+  return coverageState(events, passes, options).pending
 }
 
 function presentOf(event) {

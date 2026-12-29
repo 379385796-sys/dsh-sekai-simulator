@@ -61,6 +61,7 @@ export const FORK_REFUSAL = Object.freeze({
   INVALID_INTENT: 'E_INVALID_INTENT',
   CUTOFF_MISMATCH: 'E_CUTOFF_MISMATCH',
   ALREADY_CLAIMED: 'E_ALREADY_CLAIMED',
+  ADOPT_REPLAY_MISMATCH: 'E_ADOPT_REPLAY_MISMATCH',
   CHILD_ALREADY_BOUND: 'E_CHILD_ALREADY_BOUND',
   NON_INDEPENDENT_STORY: 'E_NON_INDEPENDENT_STORY',
   MISSING_FILE_AUDIT: 'E_MISSING_FILE_AUDIT',
@@ -416,6 +417,15 @@ export class NativeForkRegistry {
       const existing = this.byChildSession.get(input.childSessionId)
       if (existing) {
         const record = this.records.get(existing)
+        // FR-05：幂等重放只对「同一请求」成立；参数与既有认领不一致时拒绝，绝不回报旧成功。
+        const mismatched = []
+        if (String(input.parentSessionId ?? '') !== String(record.parentSessionId)) mismatched.push('parentSessionId')
+        if (String(input.parentStoryId ?? '') !== String(record.parentStoryId)) mismatched.push('parentStoryId')
+        if (!Number.isInteger(input.atSeq) || input.atSeq !== record.atSeq) mismatched.push('atSeq')
+        if (input.inheritedEventCount !== undefined && Number(input.inheritedEventCount) !== Number(record.inheritedEventCount)) mismatched.push('inheritedEventCount')
+        if (mismatched.length > 0) {
+          throw new NativeForkRefusal(FORK_REFUSAL.ADOPT_REPLAY_MISMATCH, 'adopt-official 重放请求参数与既有认领记录不一致，拒绝返回旧成功', { childSessionId: input.childSessionId, mismatched, expected: { parentSessionId: record.parentSessionId, parentStoryId: record.parentStoryId, atSeq: record.atSeq, inheritedEventCount: record.inheritedEventCount } })
+        }
         return { status: 'restored', existing: true, storyId: record.childStoryId, sessionId: input.childSessionId, claim: publicRecord(record) }
       }
       if (typeof restore !== 'function') throw new TypeError('official fork restore callback is required')

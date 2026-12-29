@@ -329,8 +329,10 @@ export function speakerAuditEvidence(input = {}) {
   }))
   return {
     version: SPEAKER_AUDIT_VERSION,
-    refs: refs.slice(0, 24).map(({ key, ...rest }) => rest),
-    undetermined: undetermined.slice(0, 24),
+    // 不做静默截断：所有稳定 ID 引用与未决诊断都必须流入 memory-visibility；
+    // 丢失 ref 会使受限事实的 speaker-audit 绑定缺口变成 fail-open 风险。
+    refs: refs.map(({ key, ...rest }) => rest),
+    undetermined,
     summary: audit.summary,
   }
 }
