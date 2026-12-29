@@ -24,6 +24,8 @@
 import { excerpt, readLedger } from './store.js'
 import { COMMUNICATION_VERSION, communicationHash, communicationText } from './communication.js'
 import { assertNoCutoffMapping, NativeForkRefusal, FORK_REFUSAL } from './native-fork.js'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 export const HISTORY_PREFIX_SCHEMA = 'sekai-history-prefix/1'
 export const CONSERVATIVE_RULE = 'N = max(request.ledgerSeq) s.t. verified anchor.nativeSeq <= atSeq'
@@ -51,6 +53,115 @@ const INDEPENDENT_SESSION_EVENTS = Object.freeze([
 const REQUEST_DISPATCH_TYPES = Object.freeze(['request/header', 'request/context'])
 const messageOf = e => e?.data?.message ?? e?.data
 const isNonNegativeInt = v => Number.isInteger(v) && v >= 0
+const nonEmptyString = v => typeof v === 'string' && v !== ''
+const readJsonFile = path => {
+  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
+}
+
+/**
+ * 沿 story.json 的 nativeForkOf 链收集「祖先故事 id → 写该段历史的会话 id」。
+ * 只读、失败即停止；循环引用视为不完整（fail-closed）。祖先 story.json 缺失时
+ * 仍保留直接父代映射（它由本故事 story.json 自身证明），但不继续外推。
+ */
+export function collectForkLineage(storyDir, ownStory) {
+  const ancestors = new Map()
+  if (!ownStory || typeof ownStory !== 'object' || !nonEmptyString(ownStory.id)) return { ok: true, ancestors }
+  const seen = new Set([ownStory.id])
+  let current = ownStory
+  let dir = storyDir
+  for (let depth = 0; depth < 64; depth += 1) {
+    const parentStoryId = current?.nativeForkOf
+    const parentSessionId = current?.nativeFork?.parentSessionId ?? current?.nativeForkParentSessionId
+    if (!nonEmptyString(parentStoryId) || !nonEmptyString(parentSessionId)) break
+    if (seen.has(parentStoryId)) return { ok: false, ancestors, reason: 'native-fork-lineage-cycle' }
+    seen.add(parentStoryId)
+    if (!ancestors.has(parentStoryId)) ancestors.set(parentStoryId, parentSessionId)
+    dir = join(dirname(dir), parentStoryId)
+    const parentStory = readJsonFile(join(dir, 'story.json'))
+    if (!parentStory || parentStory.id !== parentStoryId) break
+    current = parentStory
+  }
+  return { ok: true, ancestors }
+}
+
+/**
+ * FR-01：为账本里的每一行确定来源命名空间（origin storyId → 来源会话 id）。
+ *  - 本故事自身：storyId → 调用方给定的 parentSessionId（当前会话）。
+ *  - 继承行：来自 story.json 的 nativeForkOf 链；没有 story.json 的历史夹具时，仅接受
+ *    位于本会话行之前的继承前缀，且继承 turn 行的 inheritedFrom 必须与 evidence 自洽。
+ * 任何无法证明来源的行都会让边界校验失败（fail-closed）。
+ */
+function resolveLedgerOrigins({ storyDir, events, declaredStoryId, parentSessionId }) {
+  const ownStory = readJsonFile(join(storyDir, 'story.json'))
+  const ownStoryId = ownStory && nonEmptyString(ownStory.id) ? ownStory.id : null
+  if (nonEmptyString(declaredStoryId) && ownStoryId && declaredStoryId !== ownStoryId) {
+    return { ok: false, storyId: declaredStoryId, failures: [{ kind: 'story-id-drift', storyId: declaredStoryId, expected: ownStoryId, note: '调用方声明的 storyId 与 story.json 不一致' }] }
+  }
+  let storyId = nonEmptyString(declaredStoryId) ? declaredStoryId : ownStoryId
+  if (!storyId) {
+    const ownerRows = events.filter(e => e.evidence?.sessionId === parentSessionId)
+    const ownerStoryIds = [...new Set(ownerRows.map(e => e.storyId).filter(nonEmptyString))]
+    storyId = ownerStoryIds.length === 1 ? ownerStoryIds[0] : (events.find(e => nonEmptyString(e.storyId))?.storyId ?? null)
+  }
+  if (!storyId) return { ok: false, storyId: null, failures: [] }
+  const origins = new Map([[storyId, parentSessionId]])
+  if (ownStory && ownStory.id === storyId) {
+    const lineage = collectForkLineage(storyDir, ownStory)
+    if (!lineage.ok) return { ok: false, storyId, failures: [{ kind: lineage.reason ?? 'native-fork-lineage-invalid', storyId }] }
+    for (const [ancestorId, ancestorSessionId] of lineage.ancestors) {
+      if (ancestorId === storyId) return { ok: false, storyId, failures: [{ kind: 'native-fork-lineage-cycle', storyId: ancestorId }] }
+      if (!origins.has(ancestorId)) origins.set(ancestorId, ancestorSessionId)
+    }
+    return { ok: true, storyId, origins, lineage: 'story-metadata' }
+  }
+  const firstOwnIndex = events.findIndex(e => (e.storyId === storyId || e.storyId === undefined) && e.evidence?.sessionId === parentSessionId)
+  const inferred = new Map()
+  const failures = []
+  for (let i = 0; i < events.length; i += 1) {
+    const e = events[i]
+    const rowStory = nonEmptyString(e.storyId) ? e.storyId : storyId
+    if (rowStory === storyId) continue
+    const inherited = e.inheritedFrom
+    const claimsInheritance = inherited && typeof inherited === 'object' && nonEmptyString(inherited.sessionId)
+    if (e.kind !== 'turn' && !claimsInheritance) {
+      // 非 turn 行没有自身凭据，只能作为「已由继承 turn 行证明的祖先故事」的附属行；
+      // 出现在本会话行之后、或来源从未被证明时都按 storyId 漂移拒绝。
+      if (firstOwnIndex !== -1 && i > firstOwnIndex) {
+        failures.push({ kind: 'story-id-drift', index: i, storyId: rowStory, expected: storyId })
+      }
+      continue
+    }
+    if (firstOwnIndex !== -1 && i > firstOwnIndex) {
+      failures.push({ kind: 'inherited-row-after-own', index: i, storyId: rowStory })
+      continue
+    }
+    if (e.kind === 'turn') {
+      const evidenceSession = e.evidence?.sessionId
+      if (!claimsInheritance) {
+        failures.push({ kind: 'inherited-origin-unproven', index: i, storyId: rowStory })
+        continue
+      }
+      if (evidenceSession !== inherited.sessionId || inherited.messageSeq !== e.evidence?.messageSeq || inherited.sessionId === parentSessionId) {
+        failures.push({ kind: 'inherited-origin-drift', index: i, storyId: rowStory, sessionId: inherited.sessionId })
+        continue
+      }
+      if (inferred.has(rowStory) && inferred.get(rowStory) !== inherited.sessionId) {
+        failures.push({ kind: 'inherited-origin-conflict', index: i, storyId: rowStory })
+        continue
+      }
+      inferred.set(rowStory, inherited.sessionId)
+    }
+  }
+  for (let i = 0; i < events.length; i += 1) {
+    const rowStory = nonEmptyString(events[i].storyId) ? events[i].storyId : storyId
+    if (rowStory !== storyId && !inferred.has(rowStory) && !failures.some(f => f.index === i)) {
+      failures.push({ kind: 'story-id-drift', index: i, storyId: rowStory, expected: storyId })
+    }
+  }
+  if (failures.length > 0) return { ok: false, storyId, failures }
+  for (const [ancestorId, ancestorSessionId] of inferred) origins.set(ancestorId, ancestorSessionId)
+  return { ok: true, storyId, origins, lineage: 'inherited-from' }
+}
 
 /** 统一拒绝结构：ok=false 时 prefix 恒为空，消费方不得据此继承任何东西。 */
 function refused(code, reason, detail = {}, extra = {}) {
@@ -79,8 +190,14 @@ const emptyRetracts = () => ({
   warning: '父故事当前的 activeEvents()（已应用撤回）不等于切点时刻的历史状态；本解析器不归约当前状态。',
 })
 
-/** 账本边界完整性：坏行 / seq 缺口 / 重复 id / storyId 漂移都视为边界不完整。 */
-export function inspectLedgerBoundary(ledger, storyId) {
+/**
+ * 账本边界完整性：坏行 / seq 缺口 / 重复 id / storyId 漂移都视为边界不完整。
+ *
+ * FR-01：Fork 恢复的子账本原样保留继承行的来源命名空间（storyId / evidence.sessionId 指向
+ * 祖代故事与会话）。传入 origins（storyId → 该来源的会话 id，含本故事自身）时按来源逐一
+ * 校验行身份；不传时维持旧行为（所有行必须属于 storyId 自身）。
+ */
+export function inspectLedgerBoundary(ledger, storyId, origins = null) {
   const failures = []
   const events = ledger.events
   if (ledger.corrupt.length > 0) failures.push({ kind: 'corrupt-rows', count: ledger.corrupt.length, sample: ledger.corrupt[0] })
@@ -93,7 +210,28 @@ export function inspectLedgerBoundary(ledger, storyId) {
     if (typeof e.id !== 'string' || e.id === '') failures.push({ kind: 'missing-id', index: i })
     if (ids.has(e.id)) duplicateIds.push(e.id)
     ids.add(e.id)
-    if (typeof e.storyId === 'string' && e.storyId !== storyId) failures.push({ kind: 'story-id-drift', index: i, storyId: e.storyId, expected: storyId })
+    if (typeof e.storyId === 'string') {
+      if (!origins) {
+        if (e.storyId !== storyId) failures.push({ kind: 'story-id-drift', index: i, storyId: e.storyId, expected: storyId })
+      } else if (!origins.has(e.storyId)) {
+        failures.push({ kind: 'story-id-drift', index: i, storyId: e.storyId, expected: storyId, allowedOrigins: [...origins.keys()] })
+      } else {
+        const expectedSession = origins.get(e.storyId)
+        const evidenceSession = e.evidence?.sessionId
+        if (typeof evidenceSession === 'string' && evidenceSession !== expectedSession) {
+          failures.push({ kind: 'session-id-drift', index: i, storyId: e.storyId, sessionId: evidenceSession, expected: expectedSession })
+        }
+        if (e.inheritedFrom !== undefined && e.inheritedFrom !== null) {
+          const inherited = e.inheritedFrom
+          if (e.storyId === storyId) failures.push({ kind: 'inherited-from-on-own-story', index: i, storyId: e.storyId })
+          if (!inherited || typeof inherited !== 'object' || inherited.sessionId !== expectedSession) {
+            failures.push({ kind: 'inherited-from-drift', index: i, storyId: e.storyId, got: inherited?.sessionId ?? null, expected: expectedSession })
+          } else if (e.evidence && inherited.messageSeq !== e.evidence.messageSeq) {
+            failures.push({ kind: 'inherited-from-drift', index: i, storyId: e.storyId, messageSeq: inherited.messageSeq ?? null, expected: e.evidence.messageSeq ?? null })
+          }
+        }
+      }
+    }
   }
   if (duplicateIds.length > 0) failures.push({ kind: 'duplicate-id', ids: duplicateIds })
   return {
@@ -171,6 +309,8 @@ export function verifyAnchor(event, ctx) {
   // requestMessage / 场景快照自洽
   const rm = r.requestMessage ?? {}
   if (rm.source?.kind !== 'roleplay-lab/context') push('CONTEXT_KIND_MISMATCH', { got: rm.source?.kind ?? null })
+  // FR-01：上下文帧自带的来源命名空间必须与本锚点的来源故事/会话一致（字段存在时才校验）。
+  if (rm.source?.storyId !== undefined && rm.source.storyId !== r.storyId) push('CONTEXT_SOURCE_STORY_MISMATCH', { got: rm.source.storyId, expected: r.storyId ?? null })
   if (typeof rm.text === 'string' && rm.source?.textHash !== communicationHash(rm.text)) push('CONTEXT_TEXT_HASH_MISMATCH')
   if (typeof rm.text === 'string' && typeof r.sceneText === 'string' && !rm.text.includes(r.sceneText)) push('SCENE_TEXT_NOT_IN_CONTEXT')
   if (typeof r.sceneText === 'string' && r.sceneHash !== communicationHash(r.sceneText)) push('SCENE_HASH_MISMATCH')
@@ -216,7 +356,18 @@ export function verifyAnchor(event, ctx) {
     }
     const contextEv = ses.find(e => e.seq <= r.nativeSeq && messageOf(e)?.id === rm.id)
     if (!contextEv) crossFailures.push({ code: 'CONTEXT_MESSAGE_NOT_FOUND', id: rm.id ?? null })
-    else if (communicationText(messageOf(contextEv)) !== rm.text) crossFailures.push({ code: 'CONTEXT_TEXT_MISMATCH' })
+    else {
+      if (communicationText(messageOf(contextEv)) !== rm.text) crossFailures.push({ code: 'CONTEXT_TEXT_MISMATCH' })
+      // FR-01：宿主事件快照里上下文帧的来源命名空间是祖先来源的宿主侧证据；
+      // 伪造账本把继承行改标成别的 storyId/sessionId 时，这里会与宿主帧对不上。
+      const hostSource = messageOf(contextEv)?.source
+      if (hostSource?.sessionId !== undefined && hostSource.sessionId !== r.sessionId) {
+        crossFailures.push({ code: 'CONTEXT_SOURCE_SESSION_MISMATCH', got: hostSource.sessionId ?? null, expected: r.sessionId ?? null })
+      }
+      if (hostSource?.storyId !== undefined && hostSource.storyId !== r.storyId) {
+        crossFailures.push({ code: 'CONTEXT_SOURCE_STORY_MISMATCH', got: hostSource.storyId ?? null, expected: r.storyId ?? null })
+      }
+    }
     // ★ M3-B3：把锚点绑回它自己的那一轮。
     // M3-B2 只检查「这些 seq 上有事件」，不检查「这些事件属于同一轮」，也不重算
     // bindCommunication 的轮内不变量。由于 communicationHash 无密钥，伪造账本可以
@@ -404,20 +555,36 @@ export function resolveHistoryPrefix(input = {}) {
     return refused(PREFIX_REFUSAL.LEDGER_BOUNDARY_INCOMPLETE, `账本不可读：${String(error?.message ?? error)}`, {}, { atSeq })
   }
   const events = ledger.events
-  const storyId = input.storyId ?? events.find(e => typeof e.storyId === 'string')?.storyId ?? null
+  const originMap = resolveLedgerOrigins({ storyDir, events, declaredStoryId: input.storyId, parentSessionId })
+  const storyId = originMap.storyId
   if (!storyId) return refused(PREFIX_REFUSAL.LEDGER_BOUNDARY_INCOMPLETE, '账本为空或缺少 storyId，无法校验来源一致性', {}, { atSeq })
-  const integrity = inspectLedgerBoundary(ledger, storyId)
+  if (!originMap.ok) {
+    return refused(PREFIX_REFUSAL.LEDGER_BOUNDARY_INCOMPLETE, '账本边界不完整（继承来源无法证明或来源命名空间漂移）', { failures: originMap.failures }, { atSeq })
+  }
+  const origins = originMap.origins
+  const integrity = inspectLedgerBoundary(ledger, storyId, origins)
   if (!integrity.ok) {
     return refused(PREFIX_REFUSAL.LEDGER_BOUNDARY_INCOMPLETE, '账本边界不完整（坏行 / seq 缺口 / 重复 id / storyId 漂移）', { failures: integrity.failures }, { atSeq })
   }
 
   // 3) 逐条校验锚点：任何带 communication 的 turn 校验失败都视为证据冲突，不静默跳过。
   //    M3-B3：账本内容是外部可写的数据，畸形行不得让整次解析抛异常——必须安全拒绝。
-  const ctx = { storyId, parentSessionId, sessionEvents }
+  //    FR-01：每条锚点按其来源故事/会话校验（继承行保留父代命名空间，宿主快照中的上下文帧
+  //    来源同样必须是该祖代会话）。本行来源缺失时边界校验已在上面拒绝。
+  const ctxFor = e => {
+    const originId = nonEmptyString(e.storyId) ? e.storyId : storyId
+    const originSession = origins.get(originId)
+    return originSession ? { storyId: originId, parentSessionId: originSession, sessionEvents } : null
+  }
   const verified = []
   const rejected = []
   for (const e of events) {
     if (!e.evidence?.communication) continue
+    const ctx = ctxFor(e)
+    if (!ctx) {
+      rejected.push({ eventId: e.id, seq: e.seq, failures: [{ code: 'ANCHOR_ORIGIN_UNKNOWN', got: e.storyId ?? null }], crossFailures: [] })
+      continue
+    }
     let v
     try {
       v = verifyAnchor(e, ctx)

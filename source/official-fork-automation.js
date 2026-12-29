@@ -28,7 +28,12 @@ export function officialForkCandidates(service, child, parents = new Map()) {
 
 export async function discoverOfficialFork(service, childSessionId) {
   const child = await sessionRecord(service.ctx, childSessionId)
-  if (service.getBinding(childSessionId)) return { candidates: [], reason: 'already-bound' }
+  const binding = service.getBinding(childSessionId)
+  const claim = typeof service.getNativeForkBinding === 'function'
+    ? service.getNativeForkBinding(childSessionId)
+    : service.nativeForks?.get?.(childSessionId)
+  // B05：只有 binding 与 claim 都存在才算已认领；binding 已写而 registry 未落盘的崩溃窗口仍需可发现、可人工恢复。
+  if (binding && (claim || binding.storyId !== `story-fork-${childSessionId}` || !child?.session?.isSeeded)) return { candidates: [], reason: 'already-bound' }
   if (!child?.session?.isSeeded) return { candidates: [], reason: 'not-seeded' }
   const childEvents = child.events ?? child.live?.snapshotEvents?.()
   const count = child.inheritedEventCount ?? child.live?.inheritedEventCount
@@ -42,7 +47,12 @@ export async function discoverOfficialFork(service, childSessionId) {
 
 export async function adoptOfficialAutomatically(service, childSessionId) {
   const child = await sessionRecord(service.ctx, childSessionId)
-  if (!child?.session?.isSeeded || service.getBinding(childSessionId)) return { status: 'not-candidate' }
+  if (!child?.session?.isSeeded) return { status: 'not-candidate' }
+  const binding = service.getBinding(childSessionId)
+  const claim = typeof service.getNativeForkBinding === 'function'
+    ? service.getNativeForkBinding(childSessionId)
+    : service.nativeForks?.get?.(childSessionId)
+  if (claim || (binding && binding.storyId !== `story-fork-${childSessionId}`)) return { status: 'not-candidate' }
   const discovered = await discoverOfficialFork(service, childSessionId)
   const { candidates, parents } = discovered
   if (candidates.length !== 1) return { status: candidates.length ? 'confirmation-required' : 'not-candidate', missing: ['unique-parent-story'], candidates, reason: discovered.reason }
@@ -50,7 +60,10 @@ export async function adoptOfficialAutomatically(service, childSessionId) {
   const parent = parents.get(candidate.parentSessionId)
   const input = { ...candidate, parent, child }
   const inspected = inspectOfficialFork(service, input)
-  if (inspected.status !== 'ready') return inspected
+  const recovering = Boolean(binding)
+  if (recovering) {
+    if (inspected.status !== 'restored' || inspected.existing !== true || inspected.storyId !== binding.storyId) return { status: 'not-candidate', reason: 'binding-recovery-unprovable' }
+  } else if (inspected.status !== 'ready') return inspected
   const adoptInput = { ...candidate, preparedAt: child.session.createdAt ?? Date.now() }
   let verified = null
   adoptInput.verify = async () => {
@@ -61,8 +74,10 @@ export async function adoptOfficialAutomatically(service, childSessionId) {
     // proceed on the same fresh snapshot that is actually restored, never on the
     // discovery-time copy.
     const checked = inspectOfficialFork(service, { ...candidate, parent: currentParent, child: currentChild })
-    if (checked.status !== 'ready') throw new Error('官方分支恢复证据在自动认领前已变化。')
-    adoptInput.parentStoryId = checked.parentStoryId
+    if (recovering) {
+      if (checked.status !== 'restored' || checked.existing !== true || checked.storyId !== inspected.storyId || checked.parentStoryId !== inspected.parentStoryId || checked.atSeq !== candidate.atSeq) throw new Error('官方分支恢复证据在自动认领前已变化。')
+    } else if (checked.status !== 'ready') throw new Error('官方分支恢复证据在自动认领前已变化。')
+    adoptInput.parentStoryId = checked.parentStoryId ?? checked.parentStory?.id
     adoptInput.inheritedEventCount = currentChild.inheritedEventCount ?? currentChild.live?.inheritedEventCount
     verified = { parent: currentParent, child: currentChild }
   }
@@ -86,6 +101,8 @@ export function installOfficialForkAutomation(ctx, service) {
       ctx.logger?.warn?.('roleplay-lab 官方分支自动恢复未执行: %s', String(error?.message ?? error))
     }
   }
-  ctx.on('session/created', session => attempt(session.id ?? session.header?.id))
-  ctx.on('agent/created', ({ agent }) => attempt(agent.id ?? agent.session?.id))
+  // DSH dispatches these events with a carrier filter; global listeners are
+  // required for the plugin's child scope to observe native Fork creation.
+  ctx.on('session/created', session => attempt(session.id ?? session.header?.id), { global: true })
+  ctx.on('agent/created', ({ agent }) => attempt(agent.id ?? agent.session?.id), { global: true })
 }

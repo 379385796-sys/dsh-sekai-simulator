@@ -1,0 +1,7 @@
+# pnpm settings for this single-package repository (no workspace packages).
+#
+# The DSH host provides every peerDependency (@deepseek-ai/cordis, @deepseek-ai/dsh-*),
+# so pnpm must not try to install them. With autoInstallPeers disabled, pnpm-lock.yaml
+# records only the plugin's own runtime dependency (zod); `pnpm install --frozen-lockfile`
+# then succeeds against the committed lockfile without resolving host packages.
+autoInstallPeers: false

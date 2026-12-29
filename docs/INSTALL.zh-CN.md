@@ -1,4 +1,6 @@
-# SEKAI Simulator 1.1.2：安装、升级、回退与删除边界
+# SEKAI Simulator 1.1.3（发行候选）：安装、升级、回退与删除边界
+
+> **v1.1.3 发行候选（尚未发行）：** 当前工作树与 `package.json` 版本为 v1.1.3，面向 DeepSeek Harness Desktop `0.4.0-rc.1` / Windows；v1.1.2 仍是当前最新正式发行版，其 Tag、Release 与 `release/` 中资产保持冻结。在 v1.1.3 正式发行前，请按下文 v1.1.2 正式包的安装、校验与回退步骤操作；v1.1.3 的安装包、SHA-256、`SOURCE_CORRESPONDENCE` 与验证记录须由 lead 在冻结候选构建后回填，本文不预填未实测的哈希或验收结果。
 
 > 状态：**v1.1.2 — Simulation Optimization（正式发行）**。发行三件套见 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2)（本仓库 `release/` 保留同版）：`local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt`、`release-lock-1.1.2.json`。上一正式版 [v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 与更早的 [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 及 v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结。
 > 宿主：DeepSeek Harness Desktop `0.4.0-rc.1` / Windows；`engines.dsh` 精确声明 `0.4.0-rc.1`，`engines.node` 为 `^24.22.3 || >=26.13.1`；peer 依赖对齐 `@deepseek-ai/cordis` `4.3.0` 与 `@deepseek-ai/dsh-llm` / `dsh-home-paths` / `dsh-scope` / `dsh-tools` `0.4.0-rc.1`。本包只适用于 0.4.0-rc.1，不适用于 0.3.0-rc.4（继续使用 0.3.0-rc.4 请安装冻结的 v1.1.0）、0.2.2 系列或其他 0.4.0 预发布/未来正式版。

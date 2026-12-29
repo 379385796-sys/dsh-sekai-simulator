@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
     const pendingAttachmentBlockReason = '故事设定里有已保存的图片：直接发送不会附带它们。请点击「开始推演」发送已保存设定，或在「故事设定」中移除图片后再直接发送。'
     const rulesMissingBlockReason = '公共规则尚未部署或未通过完整性校验：请点击输入栏上方的「故事设定」完成公共规则部署，再发送消息。'
     const rulesUnknownBlockReason = '暂时无法确认公共规则部署状态：请打开「故事设定」查看并重试，恢复后再发送消息。'
+    const setupLoadBlockReason = '读取故事设定失败，暂时无法确认开局状态：请点击输入栏上方的「故事设定」重试，恢复后再发送消息。'
     function updateSetupComposerBlock(sessionId, blocked, reason = '') {
       try {
         if (!sessionId || !conversationFace?.blocks?.set) return
@@ -40,9 +41,14 @@ window.__ModuleLoader__.load({
     function explainError(message) {
       const raw = String(message ?? '')
       if (/unknown session|sessions\.retain/iu.test(raw)) {
-        return '原生会话无法读取（宿主日志缺失或损坏）。故事资料仍可管理：可归档、仅删 SEKAI 资料或删除故事及原生对话；无法读取的会话不会被当作已删除。原始错误：' + raw
+        return '原生会话无法读取（宿主日志缺失或损坏）。故事资料仍可管理：可在「故事世界 → 打开数据维护」中清理 SEKAI 自有数据（原生会话保留）；无法读取的会话不会被当作已删除。原始错误：' + raw
       }
       return raw
+    }
+
+    function failureMessage(failure) {
+      if (failure && typeof failure.message === 'string' && failure.message) return failure.message
+      return typeof failure === 'string' ? failure : ''
     }
 
     async function api(path, init) {
@@ -355,16 +361,62 @@ window.__ModuleLoader__.load({
     // native alias colors (with local fallbacks for the aliases DSH leaves
     // empty) so light/dark themes, focus rings and disabled states follow the
     // host instead of introducing a second visual system.
-    const maintenanceCss = `
-      .rplab-launcher.sekai-settings-page,
-      .sekai-maint-overlay,
-      .sekai-confirm-layer {
+    const maintenanceTokens = `
         --sekai-hairline: color-mix(in srgb, var(--sekai-text) 11%, transparent);
         --sekai-hairline-strong: color-mix(in srgb, var(--sekai-text) 19%, transparent);
         --sekai-soft: color-mix(in srgb, var(--sekai-text) 3.5%, var(--sekai-surface));
         --sekai-raised: var(--dsw-alias-bg-layer-2, var(--sekai-surface));
         --sekai-positive: color-mix(in srgb, var(--sekai-success) 72%, var(--sekai-text));
         --sekai-ease: cubic-bezier(.22, .8, .24, 1);
+    `
+    // B11/F-UI-05: the discard confirmation is portaled next to the story setup
+    // sheet, where neither controlsCss nor maintenanceCss is present. Keep its
+    // tokens, button base and responsive rules in one block embedded by both the
+    // legacy maintenance surfaces and STORY_NATIVE_CSS (ensureStoryStyle).
+    const confirmLayerCss = `
+      .sekai-confirm-layer {
+        ${themeAliases}
+        ${maintenanceTokens}
+        color: var(--sekai-text); font-family: var(--dsh-font-family-text, inherit); line-height: 1.5;
+      }
+      .sekai-confirm-layer :focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--sekai-accent)); outline-offset: 2px; }
+      .sekai-confirm-card .rplab-btn { color: var(--sekai-text); background: var(--sekai-surface); border: 1px solid var(--sekai-border); border-radius: var(--sekai-radius); padding: 6px 10px; font: inherit; font-size: 13px; min-height: 30px; box-shadow: none; cursor: pointer; }
+      .sekai-confirm-card .rplab-btn:hover:not(:disabled) { background: var(--sekai-hover); color: var(--sekai-text); }
+      .sekai-confirm-card .rplab-btn:disabled { opacity: .5; cursor: default; }
+      .sekai-confirm-layer { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(15 17 21 / 24%); opacity: 0; transition: opacity 160ms ease; }
+      .sekai-confirm-layer.is-open { opacity: 1; }
+      .sekai-confirm-layer.is-closing { opacity: 0; pointer-events: none; }
+      :where([data-ds-dark-theme]) .sekai-confirm-layer { background: rgb(0 0 0 / 45%); }
+      .sekai-confirm-card { box-sizing: border-box; width: min(440px, 100%); display: grid; gap: 14px; padding: 22px; border: 1px solid var(--sekai-hairline); border-radius: 16px; background: var(--sekai-raised); box-shadow: 0 18px 50px rgb(15 17 21 / 22%), 0 2px 8px rgb(15 17 21 / 8%); opacity: 0; transform: translateY(8px) scale(.98); transition: opacity 180ms ease, transform 200ms var(--sekai-ease); }
+      .sekai-confirm-layer.is-open .sekai-confirm-card { opacity: 1; transform: none; }
+      .sekai-confirm-layer.is-closing .sekai-confirm-card { opacity: 0; transform: translateY(4px) scale(.99); }
+      :where([data-ds-dark-theme]) .sekai-confirm-card { box-shadow: 0 22px 60px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 5%); }
+      .sekai-confirm-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; border: 1px solid var(--sekai-hairline); background: var(--sekai-soft); color: var(--sekai-text); }
+      .sekai-confirm-icon.is-danger { color: var(--sekai-error); background: color-mix(in srgb, var(--sekai-error) 8%, var(--sekai-surface)); border-color: color-mix(in srgb, var(--sekai-error) 24%, transparent); }
+      .sekai-confirm-copy { display: grid; gap: 6px; }
+      .sekai-confirm-card h2 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+      .sekai-confirm-card p { margin: 0; color: var(--sekai-muted); font-size: 13px; line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .sekai-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+      .sekai-confirm-card .rplab-btn { min-width: 68px; padding: 7px 14px; border-radius: 10px; }
+      .sekai-confirm-card .rplab-btn.primary { background: var(--sekai-accent); border-color: var(--sekai-accent); color: var(--sekai-surface); font-weight: 600; }
+      .sekai-confirm-card .rplab-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-accent) 86%, var(--sekai-surface)); border-color: var(--sekai-accent); color: var(--sekai-surface); }
+      .sekai-confirm-card .rplab-btn.danger { background: color-mix(in srgb, var(--sekai-error) 86%, #000); border-color: transparent; color: #fff; font-weight: 600; }
+      .sekai-confirm-card .rplab-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-error) 94%, #000); color: #fff; }
+      @media (max-width: 560px) {
+        .sekai-confirm-layer { padding: 16px; }
+        .sekai-confirm-card { padding: 18px; }
+      }
+      @media (max-width: 390px) {
+        .sekai-confirm-actions .rplab-btn { flex: 1 1 auto; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .sekai-confirm-layer, .sekai-confirm-card { transition: none !important; transform: none !important; }
+      }
+    `
+    const maintenanceCss = `
+      .rplab-launcher.sekai-settings-page,
+      .sekai-maint-overlay {
+        ${maintenanceTokens}
       }
       .sekai-icon { flex: none; display: block; }
       .rplab-launcher.sekai-settings-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: 100%; max-width: 680px; padding: 2px 0 8px; animation: sekai-settings-enter 280ms var(--sekai-ease) both; }
@@ -463,25 +515,7 @@ window.__ModuleLoader__.load({
       .sekai-maint-state.is-loading { flex-direction: row; justify-content: flex-start; padding: 26px 4px; font-size: 12.5px; }
       .sekai-spinner { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1.8px solid color-mix(in srgb, var(--sekai-text) 16%, transparent); border-top-color: var(--sekai-text); animation: sekai-spin 800ms linear infinite; }
 
-      .sekai-confirm-layer { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(15 17 21 / 24%); opacity: 0; transition: opacity 160ms ease; }
-      .sekai-confirm-layer.is-open { opacity: 1; }
-      .sekai-confirm-layer.is-closing { opacity: 0; pointer-events: none; }
-      :where([data-ds-dark-theme]) .sekai-confirm-layer { background: rgb(0 0 0 / 45%); }
-      .sekai-confirm-card { box-sizing: border-box; width: min(440px, 100%); display: grid; gap: 14px; padding: 22px; border: 1px solid var(--sekai-hairline); border-radius: 16px; background: var(--sekai-raised); box-shadow: 0 18px 50px rgb(15 17 21 / 22%), 0 2px 8px rgb(15 17 21 / 8%); opacity: 0; transform: translateY(8px) scale(.98); transition: opacity 180ms ease, transform 200ms var(--sekai-ease); }
-      .sekai-confirm-layer.is-open .sekai-confirm-card { opacity: 1; transform: none; }
-      .sekai-confirm-layer.is-closing .sekai-confirm-card { opacity: 0; transform: translateY(4px) scale(.99); }
-      :where([data-ds-dark-theme]) .sekai-confirm-card { box-shadow: 0 22px 60px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 5%); }
-      .sekai-confirm-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; border: 1px solid var(--sekai-hairline); background: var(--sekai-soft); color: var(--sekai-text); }
-      .sekai-confirm-icon.is-danger { color: var(--sekai-error); background: color-mix(in srgb, var(--sekai-error) 8%, var(--sekai-surface)); border-color: color-mix(in srgb, var(--sekai-error) 24%, transparent); }
-      .sekai-confirm-copy { display: grid; gap: 6px; }
-      .sekai-confirm-card h2 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
-      .sekai-confirm-card p { margin: 0; color: var(--sekai-muted); font-size: 13px; line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
-      .sekai-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
-      .sekai-confirm-card .rplab-btn { min-width: 68px; padding: 7px 14px; border-radius: 10px; }
-      .sekai-confirm-card .rplab-btn.primary { background: var(--sekai-accent); border-color: var(--sekai-accent); color: var(--sekai-surface); font-weight: 600; }
-      .sekai-confirm-card .rplab-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-accent) 86%, var(--sekai-surface)); border-color: var(--sekai-accent); color: var(--sekai-surface); }
-      .sekai-confirm-card .rplab-btn.danger { background: color-mix(in srgb, var(--sekai-error) 86%, #000); border-color: transparent; color: #fff; font-weight: 600; }
-      .sekai-confirm-card .rplab-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-error) 94%, #000); color: #fff; }
+      ${confirmLayerCss}
 
       @keyframes sekai-settings-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
       @keyframes sekai-row-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -501,20 +535,17 @@ window.__ModuleLoader__.load({
         .sekai-maint-toolbar { flex-wrap: wrap; }
         .sekai-maint-list li { flex-direction: column; align-items: stretch; gap: 10px; }
         .sekai-maint-overlay .sekai-purge { align-self: flex-start; }
-        .sekai-confirm-layer { padding: 16px; }
-        .sekai-confirm-card { padding: 18px; }
       }
       @media (max-width: 390px) {
         .sekai-settings-hero { gap: 10px; }
         .sekai-settings-mark { width: 36px; height: 36px; border-radius: 10px; }
         .sekai-settings-page .rplab-launcher-title { font-size: 20px; }
-        .sekai-confirm-actions .rplab-btn { flex: 1 1 auto; }
       }
       @media (prefers-reduced-motion: reduce) {
         .rplab-launcher.sekai-settings-page, .sekai-maint-list li, .sekai-maint-feedback { animation: none !important; }
         dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay,
         dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay::backdrop,
-        .sekai-confirm-layer, .sekai-confirm-card, .sekai-settings-open .sekai-icon { transition: none !important; transform: none !important; }
+        .sekai-settings-open .sekai-icon { transition: none !important; transform: none !important; }
         .sekai-spinner, .sekai-maint-refresh .sekai-icon.is-spinning { animation: none !important; }
       }
     `
@@ -1350,20 +1381,25 @@ window.__ModuleLoader__.load({
       const roleLabel = file => file.name.replace(/\.(txt|md|markdown|json)$/iu, '').replace(/_/gu, ' ')
       const refreshRules = async () => setRules((await api('/rules/readiness')).readiness)
       const refreshLibrary = async () => setLibrary((await api('/material-library')).library)
-      useEffect(() => { if (visible) { void refreshRules().catch(failure => setError(failure.message)); void refreshLibrary().catch(() => {}) } }, [visible])
+      useEffect(() => { if (visible) { void refreshRules().catch(failure => setError(failureMessage(failure) || '无法读取规则状态，请重试。')); void refreshLibrary().catch(() => {}) } }, [visible])
       const patch = (key, value) => setSections(before => ({ ...before, [key]: value }))
       const readImage = async (file, section = imageSection.current) => {
         if (!/^image\/(png|jpeg|webp|gif)$/iu.test(file.type)) throw new Error('图片仅支持 PNG、JPEG、WebP 或 GIF：' + file.name)
         if (file.size > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10 MB。')
         const data = await new Promise((resolve, reject) => {
-          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file)
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+          // FileReader 的 error 事件是 ProgressEvent，没有可显示的 message（F-UI-08）。
+          reader.onerror = () => reject(new Error('无法读取图片「' + file.name + '」，请重试或更换图片。'))
+          reader.onabort = () => reject(new Error('图片「' + file.name + '」读取已取消，请重试。'))
+          reader.readAsDataURL(file)
         })
         return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section, preview: URL.createObjectURL(file) }
       }
       const addImages = async (input, section = imageSection.current) => {
         setBusy('images'); setError('')
         try { const added = await Promise.all(Array.from(input || []).map(file => readImage(file, section))); setImages(before => [...before, ...added]) }
-        catch (failure) { setError(failure.message) } finally { setBusy('') }
+        catch (failure) { setError(failureMessage(failure) || '无法读取所选图片，请重试。') } finally { setBusy('') }
       }
       const patchImage = (key, value) => setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image))
       const removeImage = key => setImages(before => {
@@ -1395,12 +1431,12 @@ window.__ModuleLoader__.load({
           if (!rootPath.trim()) throw new Error('请输入你已明确授权读取的资料目录绝对路径。')
           await api('/material-library/roots', jsonWrite('POST', { path: rootPath.trim(), confirm: true }))
           await refreshLibrary(); setNotice('资料目录已保存授权并完成索引。')
-        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+        } catch (failure) { setError(failureMessage(failure) || '保存资料目录授权失败，请重试。') } finally { setBusy('') }
       }
       const search = async () => {
         setBusy('search'); setError('')
         try { setMatches((await api('/material-library/search?q=' + encodeURIComponent(query))).documents); if (!query.trim()) setError('请输入人物、地点、原作或资料名称。') }
-        catch (failure) { setError(failure.message) } finally { setBusy('') }
+        catch (failure) { setError(failureMessage(failure) || '资料搜索失败，请重试。') } finally { setBusy('') }
       }
       const adopt = async doc => {
         setBusy('read'); setError('')
@@ -1413,12 +1449,12 @@ window.__ModuleLoader__.load({
           }
           setFiles(before => before.some(item => item.sha256 === file.sha256) ? before : [...before, file])
           setMatches([])
-        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+        } catch (failure) { setError(failureMessage(failure) || '读取所选资料失败，请重试。') } finally { setBusy('') }
       }
       const deploy = async () => {
         setBusy('rules'); setError('')
         try { const upgrade = rules?.upgradeAvailable === true; await api('/rules/deploy-default', jsonWrite('POST', { confirm: true, upgrade, confirmUpgrade: upgrade })); await refreshRules(); setNotice(upgrade ? '旧规则已备份，新版运行规则已通过完整性校验并重载；故事规则基线已更新。' : '公共规则已通过完整性校验并重载。') }
-        catch (failure) { setError(failure.message); await refreshRules().catch(() => {}) } finally { setBusy('') }
+        catch (failure) { setError(failureMessage(failure) || '公共规则部署失败，请重试。'); await refreshRules().catch(() => {}) } finally { setBusy('') }
       }
       const submit = async event => {
         event.preventDefault(); if (blocked || busy) return
@@ -1596,14 +1632,19 @@ window.__ModuleLoader__.load({
         if (!/^image\/(png|jpeg|webp|gif)$/iu.test(file.type)) throw new Error('图片仅支持 PNG、JPEG、WebP 或 GIF：' + file.name)
         if (file.size > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10 MB。')
         const data = await new Promise((resolve, reject) => {
-          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file)
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+          // FileReader 的 error 事件是 ProgressEvent，没有可显示的 message（F-UI-08）。
+          reader.onerror = () => reject(new Error('无法读取图片「' + file.name + '」，请重试或更换图片。'))
+          reader.onabort = () => reject(new Error('图片「' + file.name + '」读取已取消，请重试。'))
+          reader.readAsDataURL(file)
         })
         return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section, preview: URL.createObjectURL(file) }
       }
       const addImages = async (input, section) => {
         setBusy('images'); setError('')
         try { const added = await Promise.all(Array.from(input || []).map(file => readImage(file, section))); setImages(before => [...before, ...added]) }
-        catch (failure) { setError(failure.message) } finally { setBusy('') }
+        catch (failure) { setError(failureMessage(failure) || '无法读取所选图片，请重试。') } finally { setBusy('') }
       }
       const patchImage = (key, value) => setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image))
       const removeImage = key => setImages(before => {
@@ -1635,14 +1676,14 @@ window.__ModuleLoader__.load({
           if (!rootPath.trim()) throw new Error('请输入你已明确授权读取的资料目录绝对路径。')
           await api('/material-library/roots', jsonWrite('POST', { path: rootPath.trim(), confirm: true }))
           await refreshLibrary(); setNotice('资料目录已保存授权并完成索引。')
-        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+        } catch (failure) { setError(failureMessage(failure) || '保存资料目录授权失败，请重试。') } finally { setBusy('') }
       }
       const search = async () => {
         setBusy('search'); setError('')
         try {
           setMatches((await api('/material-library/search?q=' + encodeURIComponent(query))).documents)
           if (!query.trim()) setError('请输入人物、地点、原作或资料名称。')
-        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+        } catch (failure) { setError(failureMessage(failure) || '资料搜索失败，请重试。') } finally { setBusy('') }
       }
       const adopt = async doc => {
         setBusy('read'); setError('')
@@ -1655,7 +1696,7 @@ window.__ModuleLoader__.load({
           }
           setFiles(before => before.some(item => item.sha256 === file.sha256) ? before : [...before, file])
           setMatches([]); setNotice(`已引用「${doc.name}」，它只作为参考资料，不会自动成为事实。`)
-        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+        } catch (failure) { setError(failureMessage(failure) || '读取所选资料失败，请重试。') } finally { setBusy('') }
       }
       const deploy = async () => {
         setBusy('rules'); setError('')
@@ -1664,7 +1705,7 @@ window.__ModuleLoader__.load({
           await api('/rules/deploy-default', jsonWrite('POST', { confirm: true, upgrade, confirmUpgrade: upgrade }))
           await refreshRules()
           setNotice(upgrade ? '旧规则已备份，新版运行规则已通过完整性校验并重载。' : '公共规则已通过完整性校验并重载。')
-        } catch (failure) { setError(failure.message); await refreshRules().catch(() => {}) } finally { setBusy('') }
+        } catch (failure) { setError(failureMessage(failure) || '公共规则部署失败，请重试。'); await refreshRules().catch(() => {}) } finally { setBusy('') }
       }
       const changeModel = async value => {
         const selection = JSON.parse(value)
@@ -1672,7 +1713,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await remoteFace?.session?.selectModel?.({ sessionId, ...selection })
           if (result?.ok === false) setError(result.error?.message || '模型选择未保存。')
-        } catch (failure) { setError(failure.message || '模型选择未保存。') }
+        } catch (failure) { setError(failureMessage(failure) || '模型选择未保存。') }
       }
       const toggleTeam = async () => {
         const next = !teamEnabled
@@ -1680,7 +1721,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await remoteFace?.agentTeams?.setEnabled?.(sessionId, next)
           if (result?.ok === false) { setTeamEnabled(!next); setError(result.error?.message || 'Team 模式未保存。') }
-        } catch (failure) { setTeamEnabled(!next); setError(failure.message || 'Team 模式未保存。') }
+        } catch (failure) { setTeamEnabled(!next); setError(failureMessage(failure) || 'Team 模式未保存。') }
       }
       const submit = async event => {
         event.preventDefault(); if (busy) return
@@ -1800,7 +1841,7 @@ window.__ModuleLoader__.load({
           notice && h('p', { className: 'sekai-studio-notice', role: 'status' }, notice),
           h('input', { hidden: true, type: 'file', accept: '.txt,.md,.markdown,.json', multiple: true, ref: filePicker, onChange: async event => {
             const chosen = Array.from(event.target.files); event.target.value = ''
-            for (const file of chosen) { try { const item = await readJourneyFile(file); setFiles(before => [...before, item]) } catch (failure) { setError(failure.message) } }
+            for (const file of chosen) { try { const item = await readJourneyFile(file); setFiles(before => [...before, item]) } catch (failure) { setError(failureMessage(failure) || '读取资料文件失败，请检查文件后重试。') } }
           } }),
           h('input', { hidden: true, type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, ref: imagePicker, onChange: event => { void addImages(event.target.files, imageSection.current); event.target.value = '' } })),
         h('style', null, `
@@ -2784,7 +2825,7 @@ window.__ModuleLoader__.load({
           if (!signal?.aborted) {
             const raw = String(failure && failure.message ? failure.message : failure)
             setError(/unknown session|sessions\.retain/iu.test(raw)
-              ? '无法读取该故事的原生会话（宿主日志缺失或损坏：' + raw + '）。故事资料仍可管理：可归档、仅删 SEKAI 资料或删除故事及原生对话；无法读取的会话不会被当作已删除。'
+              ? '无法读取该故事的原生会话（宿主日志缺失或损坏：' + raw + '）。故事资料仍可管理：可归档或仅删 SEKAI 自有数据，不删除原生会话；无法读取的会话不会被当作已删除。'
               : raw)
           }
         } finally {
@@ -4689,9 +4730,20 @@ window.__ModuleLoader__.load({
         const previous = document.activeElement
         dialog.showModal()
         closeButton.current.focus()
-        const frame = window.requestAnimationFrame(() => setEntered(true))
+        // B11/F-UI: opening the maintenance dialog from the host settings overlay races
+        // with the host restoring focus to its own trigger after the overlay closes, which
+        // can drop activeElement on BODY. Re-assert the initial focus once after first paint
+        // (and once after the host restore has settled) only if focus is not inside the modal.
+        const keepInitialFocus = () => {
+          if (!closeButton.current || !dialog.open) return
+          const active = document.activeElement
+          if (!active || active === document.body || !dialog.contains(active)) closeButton.current.focus()
+        }
+        const frame = window.requestAnimationFrame(() => { setEntered(true); keepInitialFocus() })
+        const focusRetry = window.setTimeout(keepInitialFocus, 180)
         return () => {
           window.cancelAnimationFrame(frame)
+          window.clearTimeout(focusRetry)
           if (closeTimer.current) window.clearTimeout(closeTimer.current)
           if (dialog.open) dialog.close()
           if (previous?.isConnected && !previous.closest('[role="dialog"]')) previous.focus()
@@ -4740,21 +4792,27 @@ window.__ModuleLoader__.load({
       const [loading, setLoading] = useState(true)
       const [busyId, setBusyId] = useState(null)
       const [feedback, setFeedback] = useState(null)
+      const [loadError, setLoadError] = useState('')
+      const [archivedError, setArchivedError] = useState('')
       const load = useCallback(async (keepFeedback = false) => {
         setLoading(true)
         if (!keepFeedback) setFeedback(null)
+        setLoadError('')
         try {
-          const [active, archived] = await Promise.all([
+          const [activeResult, archivedResult] = await Promise.allSettled([
             api('/stories'),
-            api('/stories?state=archived').catch(() => ({ stories: [] })),
+            api('/stories?state=archived'),
           ])
+          if (activeResult.status !== 'fulfilled') throw activeResult.reason
+          const active = activeResult.value
+          const archived = archivedResult.status === 'fulfilled' ? archivedResult.value : { stories: [] }
           const merged = [...(active.stories || []), ...(archived.stories || [])]
           const seen = new Set()
           setRows(merged.filter(row => row && row.id && !seen.has(row.id) && seen.add(row.id)))
+          setArchivedError(archivedResult.status === 'fulfilled' ? '' : (failureMessage(archivedResult.reason) || '未知错误'))
         } catch (failure) {
-          if (!keepFeedback) {
-            setFeedback({ kind: 'error', text: '读取故事数据失败：' + (failure instanceof Error ? failure.message : String(failure)) })
-          }
+          // 刷新失败时保留上次成功读取的 rows，由 loadError 明确提示“显示的不是最新结果”。
+          setLoadError(failureMessage(failure) || '未知错误')
         } finally { setLoading(false) }
       }, [])
       useEffect(() => { void load() }, [load])
@@ -4780,10 +4838,11 @@ window.__ModuleLoader__.load({
           const id = encodeURIComponent(story.id)
           if (!archived) await api('/stories/' + id + '/archive', jsonWrite('POST', { title: story.title }))
           await api('/stories/' + id + '/archive/purge', jsonWrite('POST', { title: story.title }))
+          setRows(before => (before || []).filter(row => row.id !== story.id))
           setFeedback({ kind: 'success', text: '已清理「' + story.title + '」的 SEKAI 自有数据。原生会话及其他数据保持原样。' })
           await load(true)
         } catch (failure) {
-          setFeedback({ kind: 'error', text: '清理失败：' + (failure instanceof Error ? failure.message : String(failure)) })
+          setFeedback({ kind: 'error', text: '清理失败：' + (failureMessage(failure) || '未知错误') })
           await load(true)
         } finally { setBusyId(null) }
       }
@@ -4793,7 +4852,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sekai-maint-toolbar-copy' },
             h('div', { className: 'sekai-maint-titleline' },
               h('h2', { tabIndex: -1 }, '选择要清理的故事'),
-              h('span', { className: 'sekai-count-pill', 'aria-label': rows ? rows.length + ' 个可维护故事' : undefined }, rows ? rows.length : '—')),
+              h('span', { className: 'sekai-count-pill', 'aria-label': rows ? rows.length + ' 个可维护故事' + (archivedError ? '（已归档列表读取失败，计数不完整）' : '') : undefined }, rows ? rows.length : '—')),
             h('p', null, '这里只处理 SEKAI 自己的故事数据。日常开局、阅读与故事设定仍在原生会话中完成。')),
           h('button', { type: 'button', className: 'rplab-btn sekai-maint-refresh', onClick: () => { void load() }, disabled: busy },
             h(SekaiIcon, { name: 'refresh', size: 15, className: loading ? 'is-spinning' : '' }), loading ? '正在刷新…' : '刷新')),
@@ -4803,14 +4862,22 @@ window.__ModuleLoader__.load({
         feedback && rows && h('p', { className: 'sekai-maint-feedback ' + (feedback.kind === 'success' ? 'is-success' : 'is-error'), role: feedback.kind === 'error' ? 'alert' : 'status' },
           h(SekaiIcon, { name: feedback.kind === 'success' ? 'check' : 'alert', size: 16 }),
           h('span', null, feedback.text)),
+        rows && archivedError && h('p', { className: 'sekai-maint-feedback is-error', role: 'alert' },
+          h(SekaiIcon, { name: 'alert', size: 16 }),
+          h('span', null, '已归档故事读取失败，列表可能不完整：' + archivedError, ' ',
+            h('button', { type: 'button', className: 'rplab-btn', onClick: () => { void load() }, disabled: busy }, '重试'))),
+        rows && loadError && h('p', { className: 'sekai-maint-feedback is-error', role: 'alert' },
+          h(SekaiIcon, { name: 'alert', size: 16 }),
+          h('span', null, '刷新失败，列表可能不是最新：' + loadError, ' ',
+            h('button', { type: 'button', className: 'rplab-btn', onClick: () => { void load() }, disabled: busy }, '重试'))),
         !rows && loading && h('div', { className: 'sekai-maint-state is-loading', role: 'status', 'aria-live': 'polite' },
           h('span', { className: 'sekai-spinner', 'aria-hidden': 'true' }), '正在读取故事数据…'),
-        !rows && !loading && h('div', { className: 'sekai-maint-state' },
+        !rows && !loading && h('div', { className: 'sekai-maint-state', role: 'alert' },
           h('span', { className: 'sekai-state-icon' }, h(SekaiIcon, { name: 'alert', size: 20 })),
           h('strong', null, '暂时无法读取故事数据'),
-          h('p', null, feedback?.text || '请稍后重试；如果问题持续出现，请检查 SEKAI 服务状态。'),
+          h('p', null, loadError || feedback?.text || '请稍后重试；如果问题持续出现，请检查 SEKAI 服务状态。'),
           h('button', { type: 'button', className: 'rplab-btn', onClick: () => { void load() } }, '重新读取')),
-        rows && rows.length === 0 && h('div', { className: 'sekai-maint-state' },
+        rows && rows.length === 0 && !loadError && !archivedError && h('div', { className: 'sekai-maint-state' },
           h('span', { className: 'sekai-state-icon' }, h(SekaiIcon, { name: 'database', size: 20 })),
           h('strong', null, '没有需要维护的故事'),
           h('p', null, 'SEKAI 还没有可清理的自有故事数据。正常故事请在原生会话中管理。')),
@@ -4835,16 +4902,21 @@ window.__ModuleLoader__.load({
     function WorkbenchLauncher(props) {
       const [summary, setSummary] = useState(null)
       const [error, setError] = useState('')
+      const [archivedError, setArchivedError] = useState('')
       const load = useCallback(async () => {
-        setError('')
+        setError(''); setArchivedError('')
         try {
-          const [active, archived] = await Promise.all([
+          const [activeResult, archivedResult] = await Promise.allSettled([
             api('/stories'),
-            api('/stories?state=archived').catch(() => ({ stories: [] })),
+            api('/stories?state=archived'),
           ])
-          setSummary({ active: active.stories?.length ?? 0, archived: archived.stories?.length ?? 0 })
+          if (activeResult.status !== 'fulfilled') throw activeResult.reason
+          const active = activeResult.value
+          const archivedOk = archivedResult.status === 'fulfilled'
+          setSummary({ active: active.stories?.length ?? 0, archived: archivedOk ? (archivedResult.value.stories?.length ?? 0) : null })
+          setArchivedError(archivedOk ? '' : (failureMessage(archivedResult.reason) || '未知错误'))
         } catch (failure) {
-          setError(failure instanceof Error ? failure.message : String(failure))
+          setError(failureMessage(failure) || '未知错误')
           setSummary(null)
         }
       }, [])
@@ -4853,7 +4925,8 @@ window.__ModuleLoader__.load({
         props?.close?.()
         showWorkbench(target)
       }
-      const total = summary ? summary.active + summary.archived : null
+      const total = summary ? (summary.archived === null ? null : summary.active + summary.archived) : null
+      const countIncomplete = Boolean(error || archivedError)
       return h('div', { className: 'rplab-launcher sekai-settings-card sekai-settings-page' },
         h(WorkbenchStyles),
         h('section', { className: 'sekai-settings-hero' },
@@ -4875,10 +4948,13 @@ window.__ModuleLoader__.load({
               h('span', { className: 'sekai-settings-eyebrow' }, '数据维护'),
               h('h3', null, '清理故事数据'),
               h('p', null, '在故事数据维护中挑选目标故事，逐条确认并清理 SEKAI 自有数据。')),
-            h('div', { className: 'sekai-settings-count' + (error ? ' is-error' : '') },
-              h('strong', null, total === null ? (error ? '—' : '…') : total),
-              h('span', null, error ? '读取失败' : '可维护故事'))),
-          error && h('p', { className: 'sekai-settings-error', role: 'alert' }, '读取故事数量失败：' + error),
+            h('div', { className: 'sekai-settings-count' + (countIncomplete ? ' is-error' : '') },
+              h('strong', null, total === null ? (countIncomplete ? '—' : '…') : total),
+              h('span', null, error ? '读取失败' : archivedError ? '计数不完整' : '可维护故事'))),
+          error && h('p', { className: 'sekai-settings-error', role: 'alert' }, '读取故事数量失败：' + error, ' ',
+            h('button', { type: 'button', className: 'rplab-btn', onClick: () => { void load() } }, '重新读取')),
+          archivedError && h('p', { className: 'sekai-settings-error', role: 'alert' }, '已归档故事读取失败，数量可能不完整：' + archivedError, ' ',
+            h('button', { type: 'button', className: 'rplab-btn', onClick: () => { void load() } }, '重新读取')),
           h('div', { className: 'sekai-settings-action-foot' },
             h('span', { className: 'sekai-settings-reassure' }, h(SekaiIcon, { name: 'shield', size: 14 }), '清理前自动封存，不删除原生会话'),
             h('button', { type: 'button', className: 'rplab-btn primary sekai-settings-open', onClick: () => launch({ maintenance: true }) },
@@ -5388,8 +5464,9 @@ window.__ModuleLoader__.load({
       .sekai-sheet-note.is-error { color:var(--dsw-alias-state-error-primary,#c0392b); }
       .sekai-sheet-note.is-ok { color:var(--dsw-alias-state-success-primary,#2f855a); }
       .sekai-sheet-foot { display:flex; align-items:center; gap:10px; padding:12px 24px 16px; border-top:1px solid var(--dsw-alias-border-l2,#eceef2); }
-      .sekai-sheet-body.is-readonly .sekai-sheet-field, .sekai-sheet-body.is-readonly .sekai-sheet-inline, .sekai-sheet-body.is-readonly .sekai-sheet-results { pointer-events:none; }
+      .sekai-sheet-body.is-readonly .sekai-sheet-inline, .sekai-sheet-body.is-readonly .sekai-sheet-results { pointer-events:none; }
       .sekai-sheet-body.is-readonly .sekai-sheet-field { opacity:.86; }
+      .sekai-sheet textarea[readonly], .sekai-sheet input[readonly] { cursor:default; }
       .sekai-sheet-title-input.is-readonly { display:none; }
       .sekai-sheet-title-input { flex:1; min-width:120px; max-width:320px; }
       .sekai-sheet-title-input input { height:34px; }
@@ -5406,6 +5483,8 @@ window.__ModuleLoader__.load({
       @keyframes sekai-panel-in { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } }
       @media (max-width:640px) { .sekai-sheet-backdrop { padding:10px; } .sekai-sheet { max-height:92vh; border-radius:13px; } .sekai-sheet-header { padding:16px 16px 10px; } .sekai-sheet-tabs { padding:0 12px; } .sekai-sheet-body { padding:14px 16px 10px; } .sekai-sheet-foot { flex-wrap:wrap; padding:10px 16px 12px; } .sekai-sheet-title-input { flex-basis:100%; max-width:none; } .sekai-sheet-actions { margin-left:auto; } }
       @media (prefers-reduced-motion: reduce) { .sekai-hero-brand, .sekai-story-dock, .sekai-dock-mode button, .sekai-dock-chip, .sekai-sheet, .sekai-sheet-backdrop, .sekai-sheet-panel, .sekai-sheet-close, .sekai-sheet-chip, .sekai-sheet-primary, .sekai-dock-start, .sekai-sheet-tabs button, .sekai-sheet-drop-zone { animation:none !important; transition:none !important; } }
+      /* F-UI-05: ActionConfirmation is portaled beside .sekai-sheet, so its own styles must ship with ensureStoryStyle(). */
+      ${confirmLayerCss}
     `
     function ensureStoryStyle() {
       if (typeof document === 'undefined' || document.getElementById('sekai-stage4-style')) return
@@ -5476,6 +5555,8 @@ window.__ModuleLoader__.load({
       const [rules, setRules] = useState(null)
       const [rulesFailed, setRulesFailed] = useState(false)
       const [rulesBusy, setRulesBusy] = useState(false)
+      const [loadError, setLoadError] = useState('')
+      const [loadTick, setLoadTick] = useState(0)
       const startAbort = useRef(null)
       const dockRef = useRef(null)
       const refreshRules = async () => {
@@ -5565,7 +5646,7 @@ window.__ModuleLoader__.load({
         let frame = requestAnimationFrame(align)
         window.addEventListener('resize', align)
         return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', align) }
-      }, [draft?.storyId, draft?.started, preset, summary?.blank])
+      }, [draft?.storyId, draft?.started, preset, summary?.blank, loadError])
       useEffect(() => {
         if (!sessionId) return undefined
         let alive = true
@@ -5579,12 +5660,14 @@ window.__ModuleLoader__.load({
             if (!alive) return
             const nextRules = readiness.ok ? (readiness.value?.readiness ?? null) : null
             setDraft(data); setPickedMode(null); setError('')
+            setLoadError('')
             setRules(nextRules); setRulesFailed(!nextRules)
             updateSetupComposerBlock(sessionId, false)
           } catch (failure) {
             if (!alive || controller.signal.aborted) return
-            setError(failure.message)
-            updateSetupComposerBlock(sessionId, false)
+            // 读取失败时保留已有 draft（若为刷新）并明确停用发送，不能让 null draft
+            // 走回原生聊天，也不能把旧行当作最新设定。
+            setLoadError(failureMessage(failure) || '无法读取故事设定，请重试。')
           }
         }
         const onStory = event => { if (!event?.detail?.sessionId || event.detail.sessionId === sessionId) void load() }
@@ -5592,13 +5675,18 @@ window.__ModuleLoader__.load({
         void load()
         window.addEventListener('sekai-story-change', onStory)
         return () => { alive = false; controller.abort(); window.removeEventListener('sekai-story-change', onStory); updateSetupComposerBlock(sessionId, false); startAbort.current?.abort() }
-      }, [sessionId, summary?.blank, preset])
+      }, [sessionId, summary?.blank, preset, loadTick])
 
       // 已保存图片只能由「开始推演」随结构化设定发送；绑定了草稿但尚未开始时，
       // 阻止直接发送原生消息，避免作者以为图片已随消息附带。未绑定草稿的新会话
       // 在公共规则未部署或无法确认时同样阻止发送，并在 dock 中给出部署入口。
       useEffect(() => {
         if (!sessionId || preset !== 'roleplay-lab') return
+        if (loadError) {
+          if (draft?.started) updateSetupComposerBlock(sessionId, false)
+          else updateSetupComposerBlock(sessionId, true, setupLoadBlockReason)
+          return
+        }
         if (!draft || draft.started) { updateSetupComposerBlock(sessionId, false); return }
         if (draft.storyId === null || draft.storyId === undefined) {
           if (rules?.valid === true) updateSetupComposerBlock(sessionId, false)
@@ -5611,10 +5699,17 @@ window.__ModuleLoader__.load({
         } else {
           updateSetupComposerBlock(sessionId, false)
         }
-      }, [sessionId, preset, draft?.storyId, draft?.started, draft?.opening?.attachments?.length, rules, rulesFailed])
+      }, [sessionId, preset, draft?.storyId, draft?.started, draft?.opening?.attachments?.length, rules, rulesFailed, loadError, loadTick])
 
-      if (!draft || draft.started) return null
       if (preset !== 'roleplay-lab') return null
+      if (!draft) {
+        if (!loadError) return null
+        return h('div', { ref: dockRef, className: 'sekai-story-dock', role: 'group', 'aria-label': '故事设定' },
+          h('div', { className: 'sekai-dock-alert', role: 'alert' },
+            h('span', null, '读取故事设定失败：' + loadError + ' 发送已暂时停用，请重试。'),
+            h('button', { type: 'button', className: 'sekai-dock-chip', onClick: () => setLoadTick(value => value + 1) }, '重试')))
+      }
+      if (draft.started) return null
       // 规则未部署/无法确认时，即使会话因历史失败已不是空白也保留 dock，让作者
       // 重新部署或查看原因；普通空白会话始终保持原有“故事设定”入口。
       if (!draft.storyId && summary?.blank !== true && rules?.valid === true) return null
@@ -5631,7 +5726,8 @@ window.__ModuleLoader__.load({
           ? h('button', { type: 'button', className: 'sekai-dock-chip sekai-dock-rules-action', disabled: rulesBusy, onClick: () => void deployRules() },
             rulesBusy ? (rules.upgradeAvailable ? '正在备份…' : '正在校验并部署…') : (rules.upgradeAvailable ? '备份并升级' : '确认部署公共规则'))
           : null
-      const canStart = rules?.valid === true && Boolean(draft.storyId) && (Boolean((draft.opening?.rawPrompt ?? '').trim()) || STUDIO_TABS.some(item => storyDraftFilled(draft, item.id)))
+      // 刷新失败时 draft 可能是旧值：暂停「开始推演」，与输入栏守卫一起等待重试恢复。
+      const canStart = !loadError && rules?.valid === true && Boolean(draft.storyId) && (Boolean((draft.opening?.rawPrompt ?? '').trim()) || STUDIO_TABS.some(item => storyDraftFilled(draft, item.id)))
       return h('div', { ref: dockRef, className: 'sekai-story-dock', role: 'group', 'aria-label': '故事设定' },
         h('div', { className: 'sekai-dock-leading' },
           h('button', { type: 'button', className: 'sekai-dock-caption', title: '打开故事设定', onClick: () => openStorySetup(sessionId, 'background', mode) }, h(BookMark, { size: 13 }), '故事设定'),
@@ -5660,6 +5756,9 @@ window.__ModuleLoader__.load({
           title: '按已保存的结构化开局开始推演',
           onClick: () => void startStory(),
         }, startBusy ? '正在开始…' : '开始推演'),
+        loadError && h('div', { className: 'sekai-dock-alert', role: 'alert' },
+          h('span', null, '读取故事设定失败：' + loadError + ' 发送已暂时停用，请重试。'),
+          h('button', { type: 'button', className: 'sekai-dock-chip', onClick: () => setLoadTick(value => value + 1) }, '重试')),
         rulesAlert && h('div', { className: 'sekai-dock-alert', role: rules && rules.valid ? 'status' : 'alert' },
           h('span', null, rulesAlert), rulesAction),
         error && h('span', { className: 'sekai-dock-error', role: 'alert' }, error))
@@ -5669,6 +5768,43 @@ window.__ModuleLoader__.load({
       const sheet = useSetupSheet()
       if (!sheet) return null
       return h(StorySetupSheet, { key: sheet.sessionId + ':' + sheet.tab + ':' + (sheet.mode ?? ''), sessionId: sheet.sessionId, initialTab: sheet.tab, preferredMode: sheet.mode ?? null })
+    }
+
+    const MODAL_TABBABLE_SELECTOR = 'button, input, select, textarea, summary, a[href], [tabindex]'
+    function tabbableWithin(root) {
+      if (!root) return []
+      return [...root.querySelectorAll(MODAL_TABBABLE_SELECTOR)].filter(node =>
+        node.tabIndex >= 0 && !node.matches(':disabled') && !node.closest('[inert]') &&
+        node.getClientRects().length > 0 &&
+        (typeof getComputedStyle !== 'function' || getComputedStyle(node).visibility !== 'hidden'))
+    }
+
+    // 将对话框之外的背景从键盘与辅助技术中隔离；关闭时按原始值恢复（F-UI-05）。
+    function isolateModalBackground(node) {
+      const doc = node?.ownerDocument || (typeof document !== 'undefined' ? document : null)
+      if (!doc || !doc.body || !node) return () => {}
+      const touched = []
+      let current = node
+      while (current && current !== doc.body && current.parentElement) {
+        const parent = current.parentElement
+        for (const sibling of Array.from(parent.children || [])) {
+          if (sibling === current || (sibling.nodeType && sibling.nodeType !== 1)) continue
+          touched.push({ element: sibling, inert: sibling.getAttribute('inert'), ariaHidden: sibling.getAttribute('aria-hidden') })
+          sibling.setAttribute('inert', '')
+          try { sibling.inert = true } catch {}
+          sibling.setAttribute('aria-hidden', 'true')
+        }
+        current = parent
+      }
+      return () => {
+        for (let index = touched.length - 1; index >= 0; index -= 1) {
+          const { element, inert, ariaHidden } = touched[index]
+          if (inert === null) { element.removeAttribute('inert'); try { element.inert = false } catch {} }
+          else { element.setAttribute('inert', inert); try { element.inert = true } catch {} }
+          if (ariaHidden === null) element.removeAttribute('aria-hidden')
+          else element.setAttribute('aria-hidden', ariaHidden)
+        }
+      }
     }
 
     function StorySetupSheet({ sessionId, initialTab = 'background', preferredMode = null }) {
@@ -5690,7 +5826,11 @@ window.__ModuleLoader__.load({
       const [dirty, setDirty] = useState(false)
       const [editable, setEditable] = useState(true)
       const [started, setStarted] = useState(false)
+      const [confirmDiscard, setConfirmDiscard] = useState(false)
       const sheetRef = useRef(null)
+      const backdropRef = useRef(null)
+      const previousFocusRef = useRef(null)
+      const pendingSheetFocus = useRef(false)
       const patch = (key, value) => { if (!editable) return; setSections(before => ({ ...before, [key]: value })); setDirty(true) }
       const mark = () => { if (editable) setDirty(true) }
 
@@ -5728,7 +5868,7 @@ window.__ModuleLoader__.load({
           setLoading(false)
         }).catch(failure => {
           if (!alive || controller.signal.aborted) return
-          setError(failure.message)
+          setError(failureMessage(failure) || '无法读取故事设定，请重试。')
           setLoading(false)
         })
         return () => { alive = false; controller.abort() }
@@ -5743,19 +5883,76 @@ window.__ModuleLoader__.load({
         })
       }, [tab, sections, loading])
 
-      const close = () => {
-        if (saving) return
-        if (dirty && !window.confirm('放弃尚未保存的故事设定？')) return
+      const requestClose = () => {
+        if (saving || confirmDiscard) return
+        if (dirty) { setConfirmDiscard(true); return }
         closeStorySetup()
       }
 
+      // 初始焦点、背景隔离与关闭后的焦点恢复（F-UI-05）。
       useEffect(() => {
-        const onKey = event => {
-          if (event.key === 'Escape') { event.preventDefault(); close() }
+        const sheet = sheetRef.current
+        const doc = sheet?.ownerDocument || (typeof document !== 'undefined' ? document : null)
+        if (!sheet || !doc) return undefined
+        previousFocusRef.current = doc.activeElement
+        const restoreBackground = isolateModalBackground(backdropRef.current || sheet)
+        if (!sheet.contains(doc.activeElement)) {
+          try { sheet.focus({ preventScroll: true }) } catch { sheet.focus() }
         }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-      }, [dirty, saving])
+        return () => {
+          restoreBackground()
+          const previous = previousFocusRef.current
+          previousFocusRef.current = null
+          if (previous && previous.isConnected !== false && typeof previous.focus === 'function') {
+            try { previous.focus({ preventScroll: true }) } catch { previous.focus() }
+          }
+        }
+      }, [])
+
+      useEffect(() => {
+        if (confirmDiscard || !pendingSheetFocus.current) return
+        pendingSheetFocus.current = false
+        const sheet = sheetRef.current
+        const doc = sheet?.ownerDocument || (typeof document !== 'undefined' ? document : null)
+        if (sheet && doc && !sheet.contains(doc.activeElement)) {
+          try { sheet.focus({ preventScroll: true }) } catch { sheet.focus() }
+        }
+      }, [confirmDiscard])
+
+      const settleDiscard = result => {
+        if (result) { setConfirmDiscard(false); closeStorySetup(); return }
+        pendingSheetFocus.current = true
+        setConfirmDiscard(false)
+      }
+
+      const onSheetKeyDown = event => {
+        if (event.key === 'Escape') {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (confirmDiscard) return
+          requestClose()
+          return
+        }
+        if (event.key !== 'Tab' || confirmDiscard) return
+        const sheet = sheetRef.current
+        if (!sheet) return
+        const controls = tabbableWithin(sheet)
+        const doc = sheet.ownerDocument || (typeof document !== 'undefined' ? document : null)
+        const active = doc?.activeElement ?? null
+        const inside = Boolean(active && sheet.contains(active))
+        const first = controls[0]
+        const last = controls[controls.length - 1]
+        if (!first || !last) {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          try { sheet.focus({ preventScroll: true }) } catch { sheet.focus() }
+          return
+        }
+        if (event.shiftKey) {
+          if (!inside || active === first || active === sheet) { event.preventDefault(); last.focus() }
+        } else if (!inside || active === last || active === sheet) {
+          event.preventDefault(); first.focus()
+        }
+      }
 
       const refreshRules = async () => {
         const data = await api('/rules/readiness')
@@ -5768,19 +5965,26 @@ window.__ModuleLoader__.load({
         if (!/^image\/(png|jpeg|webp|gif)$/iu.test(file.type)) throw new Error('图片仅支持 PNG、JPEG、WebP 或 GIF：' + file.name)
         if (file.size > 10 * 1024 * 1024) throw new Error('单张图片不能超过 10 MB。')
         const data = await new Promise((resolve, reject) => {
-          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] || ''); reader.onerror = reject; reader.readAsDataURL(file)
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+          // FileReader 的 error 事件是 ProgressEvent，没有可显示的 message（F-UI-08）。
+          reader.onerror = () => reject(new Error('无法读取图片「' + file.name + '」，请重试或更换图片。'))
+          reader.onabort = () => reject(new Error('图片「' + file.name + '」读取已取消，请重试。'))
+          reader.readAsDataURL(file)
         })
         return { key: crypto.randomUUID(), name: file.name, mediaType: file.type, data, note: '', section, preview: URL.createObjectURL(file) }
       }
       const addImages = async (input, section) => {
+        if (!editable) return
         setBusy('images'); setError('')
         try {
           const added = await Promise.all(Array.from(input || []).map(file => readImage(file, section)))
           setImages(before => [...before, ...added]); mark()
-        } catch (failure) { setError(failure.message) } finally { setBusy('') }
+        } catch (failure) { setError(failureMessage(failure) || '无法读取所选图片，请重试。') } finally { setBusy('') }
       }
-      const patchImage = (key, value) => { setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image)); mark() }
+      const patchImage = (key, value) => { if (!editable) return; setImages(before => before.map(image => image.key === key ? { ...image, ...value } : image)); mark() }
       const removeImage = key => {
+        if (!editable) return
         setImages(before => {
           const image = before.find(item => item.key === key)
           if (image?.preview && String(image.preview).startsWith('blob:')) URL.revokeObjectURL(image.preview)
@@ -5788,7 +5992,7 @@ window.__ModuleLoader__.load({
         })
         mark()
       }
-      const imageDropProps = section => ({
+      const imageDropProps = section => editable ? ({
         className: 'sekai-sheet-drop-zone',
         'data-image-drag': dragSection === section ? 'true' : undefined,
         onDragEnter: event => {
@@ -5811,7 +6015,7 @@ window.__ModuleLoader__.load({
           setDragSection(current => current === section ? null : current)
           if (event.dataTransfer?.files?.length) void addImages(event.dataTransfer.files, section)
         },
-      })
+      }) : ({ className: 'sekai-sheet-drop-zone' })
       const imageControls = section => {
         const chosen = images.filter(image => image.section === section)
         if (!chosen.length) return null
@@ -5819,15 +6023,15 @@ window.__ModuleLoader__.load({
           chosen.map(image => h('div', { key: image.key, className: 'sekai-sheet-thumb' },
             h('img', { src: image.preview, alt: image.note || image.name, draggable: false }),
             h('div', { className: 'sekai-sheet-thumb-body' },
-              h('input', { type: 'text', value: image.note ?? '', placeholder: '图片说明（可选）', onChange: event => patchImage(image.key, { note: event.target.value }) }),
+              h('input', { type: 'text', value: image.note ?? '', placeholder: '图片说明（可选）', readOnly: !editable, 'aria-readonly': editable ? undefined : 'true', onChange: event => patchImage(image.key, { note: event.target.value }) }),
               h('span', { className: 'sekai-sheet-thumb-name' }, image.name)),
-            h('button', { type: 'button', className: 'sekai-sheet-icon-btn', title: '移除图片', 'aria-label': '移除图片', onClick: () => removeImage(image.key) }, '×'))))
+            editable && h('button', { type: 'button', className: 'sekai-sheet-icon-btn', title: '移除图片', 'aria-label': '移除图片', onClick: () => removeImage(image.key) }, '×'))))
       }
       const textArea = (key, label, hint, placeholder, max = 300) => h('label', { className: 'sekai-sheet-field' },
         h('span', { className: 'sekai-sheet-label' }, label),
         h('span', { className: 'sekai-sheet-hint' }, hint),
         h('div', imageDropProps(key),
-          h('textarea', { value: sections[key], rows: 2, maxLength: 24000, placeholder, onInput: event => autoGrowTextarea(event, max), onChange: event => patch(key, event.target.value) }),
+          h('textarea', { value: sections[key], rows: 2, maxLength: 24000, placeholder, readOnly: !editable, 'aria-readonly': editable ? undefined : 'true', onInput: event => autoGrowTextarea(event, max), onChange: event => patch(key, event.target.value) }),
           dragSection === key && h('span', { className: 'sekai-sheet-drop-hint', role: 'status' }, '松开鼠标，将图片添加到此分区。'),
           imageControls(key)))
 
@@ -5876,15 +6080,15 @@ window.__ModuleLoader__.load({
         tab === 'world' && textArea('specialWorld', '世界补充', '架空世界、社会共识、原作遵循或明确偏离。', '描述特殊世界观、规则或与原作不同的设定。'),
         tab === 'sources' && textArea('materialDirectives', '人物、资料与读取要求', '资料只作为参考，不会自动成为剧情事实；可直接写明工作区内文件路径，读取受宿主权限与资料授权边界约束。', '描述需要参考的人物、资料及读取要求。'))
 
-      return h('div', { className: 'sekai-sheet-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) close() } },
-        h('section', { ref: sheetRef, className: 'sekai-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': '故事设定' },
+      return h('div', { ref: backdropRef, className: 'sekai-sheet-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) requestClose() } },
+        h('section', { ref: sheetRef, tabIndex: -1, className: 'sekai-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': '故事设定', inert: confirmDiscard ? true : undefined, 'aria-hidden': confirmDiscard ? 'true' : undefined, onKeyDown: onSheetKeyDown },
           h('header', { className: 'sekai-sheet-header' },
             h('div', { className: 'sekai-sheet-heading' },
               h(StudioMark, { size: 20 }),
               h('div', null,
                 h('h2', null, '故事设定'),
                 h('p', null, '只写你需要的那一部分。未填写的预期由 SEKAI 在推演中自然展开。'))),
-            h('button', { type: 'button', className: 'sekai-sheet-close', 'aria-label': '关闭故事设定', onClick: close }, '×')),
+            h('button', { type: 'button', className: 'sekai-sheet-close', 'aria-label': '关闭故事设定', onClick: requestClose }, '×')),
           h('div', { className: 'sekai-sheet-tabs', role: 'tablist', 'aria-label': '开局内容' },
             STUDIO_TABS.map(item => h('button', { key: item.id, type: 'button', role: 'tab', 'aria-selected': tab === item.id, onClick: () => setTab(item.id) }, item.label))),
           h('div', { className: 'sekai-sheet-body' + (editable ? '' : ' is-readonly') },
@@ -5910,9 +6114,13 @@ window.__ModuleLoader__.load({
             notice && h('p', { className: 'sekai-sheet-note is-ok', role: 'status' }, notice)),
           h('footer', { className: 'sekai-sheet-foot' },
             h('div', { className: 'sekai-sheet-actions' },
-              h('button', { type: 'button', className: 'sekai-sheet-ghost', onClick: close, disabled: saving }, editable ? '取消' : '关闭'),
+              h('button', { type: 'button', className: 'sekai-sheet-ghost', onClick: requestClose, disabled: saving }, editable ? '取消' : '关闭'),
               editable && h('button', { type: 'button', className: 'sekai-sheet-primary', onClick: save, disabled: saving || loading || !dirty }, saving ? '保存中…' : '完成')),
-          )))
+          )),
+        confirmDiscard && h(ActionConfirmation, {
+          request: { title: '放弃尚未保存的故事设定？', message: '关闭后，刚才填写、拖入或调整的内容不会保存。', label: '放弃并关闭', tone: 'danger' },
+          onResult: settleDiscard,
+        }))
     }
 
     function BoundStoryRowMark({ sessionId }) {
@@ -5968,6 +6176,9 @@ window.__ModuleLoader__.load({
       const [sceneText, setSceneText] = useState('')
       const [confirmed, setConfirmed] = useState(false)
       const [tick, setTick] = useState(0)
+      const retryTimer = useRef(null)
+      const aliveRef = useRef(true)
+      useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false } }, [])
       useEffect(() => {
         if (!sessionId) return undefined
         let alive = true
@@ -5985,11 +6196,17 @@ window.__ModuleLoader__.load({
             } else {
               setPhase('hidden')
             }
-          } catch {
-            if (alive) setPhase('hidden')
+          } catch (failure) {
+            if (!alive) return
+            setCandidate(null)
+            setError(failureMessage(failure) || '无法读取分支状态，请重试。')
+            setPhase('error')
           }
         })()
-        return () => { alive = false }
+        return () => {
+          alive = false
+          if (retryTimer.current !== null) { window.clearTimeout(retryTimer.current); retryTimer.current = null }
+        }
       }, [sessionId, tick])
       const adopt = async confirmMissing => {
         if (!candidate || busy) return
@@ -6005,6 +6222,7 @@ window.__ModuleLoader__.load({
             payload = { ...candidate, confirmMissing: true, confirmedStateText: true, stateText, sceneConfirmed: true, scene }
           }
           const result = await api('/native-fork/adopt-official', jsonWrite('POST', payload))
+          if (!aliveRef.current) return
           if (result?.status === 'confirmation-required') {
             const missingNow = Array.isArray(result.missing) ? result.missing : []
             if (missingNow.includes('open-cut')) throw new Error('切点位于未完成轮次，当前版本不能用完整历史快照恢复；请在父回合结束后再从官方 Fork 创建分支。未恢复、仍不可发送。')
@@ -6016,10 +6234,11 @@ window.__ModuleLoader__.load({
           if (result?.status !== 'restored') throw new Error('分支认领未完成，仍不可发送；请查看上方说明后重试。')
           setPhase('done'); setNotice('官方分支已认领并绑定；现在可以在本会话继续推演。')
           announceStoryChange(sessionId)
-          window.setTimeout(() => { setTick(value => value + 1) }, 1600)
+          if (retryTimer.current !== null) window.clearTimeout(retryTimer.current)
+          if (aliveRef.current) retryTimer.current = window.setTimeout(() => { retryTimer.current = null; if (aliveRef.current) setTick(value => value + 1) }, 1600)
         } catch (failure) {
-          setError(explainError(failure.message || failure))
-        } finally { setBusy(false) }
+          if (aliveRef.current) setError(explainError(failure.message || failure))
+        } finally { if (aliveRef.current) setBusy(false) }
       }
       if (phase === 'checking' || phase === 'hidden') return null
       if (phase === 'blocked') {
@@ -6030,6 +6249,13 @@ window.__ModuleLoader__.load({
       if (phase === 'done') {
         return h('div', { className: 'rplab-warnings sekai-fork-claim', role: 'status' },
           h('div', null, h('b', null, '官方分支已认领'), ' ', notice))
+      }
+      if (phase === 'error') {
+        return h('div', { className: 'rplab-warnings sekai-fork-claim', role: 'alert' },
+          h('div', null, h('b', null, '暂时无法确认此会话是否需要认领 SEKAI 分支'),
+            ' ', error || '读取分支状态失败。', ' 为避免误发，认领状态确认前发送仍可能被拒绝；请重试。'),
+          h('div', { className: 'sekai-fork-actions' },
+            h('button', { type: 'button', className: 'rplab-btn', onClick: () => { setPhase('checking'); setTick(value => value + 1) } }, '重新检查')))
       }
       if (!candidate) return null
       return h('div', { className: 'rplab-warnings sekai-fork-claim', role: 'alert', 'aria-live': 'polite' },

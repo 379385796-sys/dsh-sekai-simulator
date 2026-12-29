@@ -228,7 +228,9 @@ test('F C2 改写句：有 watch 明确关联则继承权限；仅片段命中�
 })
 
 test('G 主观猜测：审计保留为 info，记忆保留为主观表述，不升级也不静默删除', () => {
-  const text = `鲍勃低声说：「我猜${SECRET}。」`
+  // Phase03 F-04/SE-08：引语内的“我猜”不再触发主观降级，改由归属叙述（引语外）的“不确定”限定；
+  // 本用例继续覆盖“审计保留为 info、记忆保留为主观表述”的既有链路。
+  const text = `鲍勃不确定地低声说：「我猜${SECRET}。」`
   const events = [
     authorEvent({
       id: 'e-1', seq: 1, facts: [{ proposition: SECRET }],

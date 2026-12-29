@@ -31,6 +31,7 @@
 
 import { authorizeHistoryInheritance } from './host-history-prefix.js'
 import { FORK_REFUSAL, FORK_SOURCE_SEKAI } from './native-fork.js'
+import { collectForkLineage } from './history-prefix.js'
 
 export const FORK_HISTORY_VIEW_SCHEMA = 'sekai-fork-history-view/1'
 
@@ -334,7 +335,7 @@ export function resolveForkHistoryView(input = {}, deps = {}) {
     const [code, reason, detail, record] = inspected.refusal
     return viewRefused(code, reason, detail, { identity: identityOf(record, childSessionId) })
   }
-  const { record } = inspected
+  const { record, childStory } = inspected
   const identity = identityOf(record, childSessionId)
 
   // 宿主授权入口：输入完全取自持久化绑定；atSeq 是 Session 域，不做任何换算。
@@ -346,6 +347,15 @@ export function resolveForkHistoryView(input = {}, deps = {}) {
       parentStoryId: record.parentStoryId,
     }, { identity })
   }
+  // FR-01：嵌套 Fork 的父账本原样保留更早祖先的来源命名空间（storyId 为祖先故事），
+  // 沿子故事持久化的 nativeForkOf 链构造允许的来源集合；链循环/损坏即拒绝。
+  const lineage = collectForkLineage(storyDir, childStory)
+  if (!lineage.ok) {
+    return viewRefused(VIEW_REFUSAL.STORY_LINEAGE_MISMATCH, '子故事 nativeForkOf 链不完整或存在循环，无法确定历史来源集合', {
+      childStoryId: record.childStoryId, reason: lineage.reason ?? 'native-fork-lineage-invalid',
+    }, { identity })
+  }
+  const allowedStoryIds = new Set([record.parentStoryId, ...lineage.ancestors.keys()])
 
   let gate
   try {
@@ -411,8 +421,8 @@ export function resolveForkHistoryView(input = {}, deps = {}) {
       identityMismatches.push({ field: 'prefix.events.seq', expected: `1..${gate.N}`, got: row?.seq ?? null })
       break
     }
-    if (typeof row.storyId === 'string' && row.storyId !== record.parentStoryId) {
-      identityMismatches.push({ field: 'prefix.events.storyId', expected: record.parentStoryId, got: row.storyId })
+    if (typeof row.storyId === 'string' && !allowedStoryIds.has(row.storyId)) {
+      identityMismatches.push({ field: 'prefix.events.storyId', expected: [...allowedStoryIds], got: row.storyId })
       break
     }
   }

@@ -3,10 +3,20 @@ import{analyzeDialogue,DIALOGUE_VERSION}from'./dialogue.js'
 import{createHash}from'node:crypto'
 import{excerpt}from'./store.js'
 import{PRESENCE_STATUS,presenceNames,resolvePresence}from'./stage2/presence.js'
+import{resolveEventText}from'./semantic/resolve.js'
 export const COMMUNICATION_VERSION='ctv2-directed/1'
 const canonical=x=>Array.isArray(x)?'['+x.map(canonical).join(',')+']':x&&typeof x==='object'?'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}':JSON.stringify(x)
 export const communicationHash=x=>createHash('sha256').update(typeof x==='string'?x:canonical(x)).digest('hex')
 const clone=x=>JSON.parse(JSON.stringify(x)),message=e=>e?.data?.message??e?.data
+// 共享状态来源（A02）：门禁与确定性听闻路径只读取经哈希核验的 state 帧，
+// 不把整段 requestMessage.text（含作者输入、记忆、规则等）当作状态。
+export function requestStateFrame(request){
+ const frame=request?.requestMessage?.source?.frames?.find(f=>f.name==='state'),text=request?.requestMessage?.text??''
+ const offset=typeof text==='string'?text.indexOf('【状态：'):-1
+ const state=frame&&offset>=0?text.slice(offset,offset+frame.chars):null
+ if(!state||communicationHash(state)!==frame.hash)return null
+ return state
+}
 export const communicationText=m=>typeof m?.content==='string'?m.content:(m?.content??[]).filter(b=>b.type==='text').map(b=>b.text??'').join('')
 // B2：场景证据锚与展示文本分离。展示文本是版本化渲染，不能拿来反推/证明证据；
 // 证据只认结构化快照及其哈希。旧请求没有 anchor 时保留 legacy 展示匹配以自洽。
@@ -78,13 +88,16 @@ function deriveBound(event,nativeEvents){
   }
  }
  if(c.version!==COMMUNICATION_VERSION||seal!==communicationHash(body)||event.seq!==r.ledgerSeq+1||r.storyId!==event.storyId||r.sessionId!==event.evidence.sessionId||c.completion.messageSeq!==event.evidence.messageSeq||c.completion.turnSeq!==event.evidence.turnSeq||c.completion.textHash!==event.evidence.textHash||!sourceMatches||r.requestMessage.source.kind!=='roleplay-lab/context'||r.requestMessage.source.textHash!==communicationHash(r.requestMessage.text)||!r.requestMessage.text.includes(r.sceneText)||r.sceneHash!==communicationHash(r.sceneText)||!sceneMatches(r))return fail('unavailable','provenance-mismatch-or-truncated-body')
+ // B02：正文可能只保留了头尾摘录；只有经账本全文/原生消息哈希核验的完整正文才能用于定位台词。
+ // 坐标与语义链路统一相对同一全文；excerpt-only 保持 fail-closed。
+ const resolved=resolveEventText(event,{nativeEvents})
+ if(!resolved.verified||resolved.tier==='excerpt-only'||resolved.textHash!==event.evidence.textHash||resolved.chars!==event.evidence.textChars)return fail('unavailable','full-text-unverified')
  // Inspect the state component actually sent, not the state file read later.
  // The bounded guard only raises review; it never proves somebody did not hear.
- const frame=r.requestMessage.source.frames?.find(f=>f.name==='state'),offset=r.requestMessage.text.indexOf('【状态：')
- const state=frame&&offset>=0?r.requestMessage.text.slice(offset,offset+frame.chars):null
- if(!state||communicationHash(state)!==frame.hash)return fail('unavailable','request-state-frame-unavailable')
+ const state=requestStateFrame(r)
+ if(!state)return fail('unavailable','request-state-frame-unavailable')
  const present=scenePresence(r.scene)?presenceNames(scenePresence(r.scene)):r.scene.present
- const analysis=analyzeDialogue(quote,{cards:r.cards,present,aliases:r.aliases,state,sound:r.scene.sound})
+ const analysis=analyzeDialogue(resolved.text,{cards:r.cards,present,aliases:r.aliases,state,sound:r.scene.sound})
  const heard=analysis.eligible.map(h=>({...h,via:'heard',understanding:'not-assessed',beliefAssessment:'not-assessed',semanticAuthority:'reported-utterance-not-world',eventId:event.id,eventIds:[event.id],eventSeq:event.seq,sceneVersion:r.sceneVersion,requestMessageId:r.requestMessage.id,sourceRevision:communicationHash(quote)}))
  return{status:heard.length?'accepted-hearing':'review',reason:heard.length?'local-evidence-supported':'no-supported-local-reception',recognizer:DIALOGUE_VERSION,candidates:analysis.candidates,heard}
 }

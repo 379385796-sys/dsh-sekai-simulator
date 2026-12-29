@@ -130,10 +130,13 @@ export function verifyPass(record) {
 }
 
 /**
- * 批次 id 只由"故事 + 窗口 + 触发原因"决定，不含时间戳。
- * 这样同一个窗口的提示是可复现的：重放/对照不会因为一个 id 变化而重新付费生成。
- * 多次处理同一窗口时，靠 pass 记录里的 startedAt 与 seal 区分，不靠 id。
+ * 批次 id 的基础部分只由"故事 + 窗口 + 触发原因"决定，不含时间戳；
+ * 同一窗口的多次真实模型调用用 attempt 后缀区分（第 1 次保持基础 id 兼容历史），
+ * 使 semantic-calls/<batchId>/prompt.json 与 response.json 的对应关系不会被重放覆盖。
+ * 无模型调用的全排除尝试不占用 batchId/call 目录。
  */
-export function batchIdFor({ storyId, fromSeq, toSeq, trigger }) {
-  return `sp-${fromSeq}-${toSeq}-${hashOf(`${storyId}|${fromSeq}|${toSeq}|${trigger}`).slice(0, 8)}`
+export function batchIdFor({ storyId, fromSeq, toSeq, trigger, attempt = 1 }) {
+  const base = `sp-${fromSeq}-${toSeq}-${hashOf(`${storyId}|${fromSeq}|${toSeq}|${trigger}`).slice(0, 8)}`
+  const number = Math.max(1, Math.floor(Number(attempt) || 1))
+  return number > 1 ? `${base}-a${number}` : base
 }

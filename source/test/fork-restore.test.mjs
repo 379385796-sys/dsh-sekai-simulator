@@ -195,6 +195,38 @@ test('BETA2-F8 host session event automatically restores unique official fork wi
   assert.deepEqual(restored.cardIds, ['parent-before'])
 })
 
+test('BETA2-F8b carrier-scoped session/created and agent/created dispatch reaches global automation listeners', async t => {
+  for (const { event, payload } of [
+    { event: 'session/created', payload: { id: 'child' } },
+    { event: 'agent/created', payload: { agent: { id: 'child' } } },
+  ]) {
+    const h = officialHarness(t)
+    h.service.ctx = { get: name => name === 'sessionQuery' ? { readSession: async id => id === 'parent' ? h.parent : h.child } : undefined }
+    const carrier = { scope: 'host-carrier' }
+    const hooks = []
+    // Mirror Cordis: this listener belongs to the plugin child scope, while the
+    // host dispatches these events with a carrier filter that only admits hooks
+    // from its own scope unless they were registered as global.
+    const pluginCtx = {
+      scope: 'plugin-child',
+      on: (name, callback, options = {}) => { hooks.push({ name, callback, options, ctx: pluginCtx }); return () => {} },
+      logger: { info: () => {}, warn: () => {} },
+    }
+    installOfficialForkAutomation(pluginCtx, h.service)
+    for (const name of ['session/created', 'agent/created']) {
+      const hook = hooks.find(item => item.name === name)
+      assert.ok(hook, `${name} listener is registered`)
+      assert.equal(hook.options.global, true, `${name} must be a global listener so carrier-scoped dispatch is not filtered out`)
+    }
+    const matched = hooks.filter(hook => hook.name === event && (hook.options.global === true || hook.ctx.scope === carrier.scope))
+    assert.equal(matched.length, 1, `${event} survives the carrier scope filter`)
+    await matched[0].callback(payload)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(h.bindings.get('child')?.storyId, 'story-fork-child', `${event} automatically binds the official fork`)
+    assert.equal(h.registry.get('child')?.sourceKind, 'official-ui', `${event} automatically claims the official fork`)
+  }
+})
+
 test('Phase 06 F14 automatic adoption never restores the stale discovery snapshot after verification sees a changed parent', async t => {
   const h = officialHarness(t)
   let parentReads = 0

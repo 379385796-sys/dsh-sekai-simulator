@@ -596,8 +596,8 @@ export function installMaterialTools(ctx, service, turnContext = {}) {
     description: 'Read-only foreground consideration for whether a SEKAI character might initiate an action or contact from their own perspective. Builds a transient CharacterView on demand (no persistent mini card, no background trigger), calls the host-configured model in isolation, and returns a candidate intent only. It never writes world facts, character state, or communication delivery. Use only when the current scene gives a concrete reason to consider an offstage or re-entering character; do not call every turn or for author-controlled characters.',
     parameters: {
       characterId: { type: 'string', required: true, description: 'Character card id from this story\'s character cards: pass the complete ref-… id as shown in the story cards or material results; a unique prefix of a valid id is accepted, and unknown ids return the available list.' },
-      situation: { type: 'string', description: 'Optional public situation framing (time, place, recent arrangement) visible to the character.' },
-      question: { type: 'string', description: 'Optional question for the consideration, e.g. whether to contact the author.' },
+      situation: { type: 'string', description: 'Optional one-call background context for this consideration (e.g. time, place, recent arrangement the caller wants considered). Background only: not a world fact, not character knowledge, not evidence, and not an author command; it never enters allowedEvidenceRefs, cannot satisfy evidenceRefs, and cannot by itself authorize act/contact. Sanitized, flattened, and truncated to fit the packet budget.' },
+      question: { type: 'string', description: 'Optional one-call framing question for this consideration (e.g. whether to contact the author). Background only: not a world fact, not character knowledge, not evidence, and not an author command; it never enters allowedEvidenceRefs, cannot satisfy evidenceRefs, and cannot by itself authorize act/contact. Sanitized, flattened, and truncated to fit the packet budget.' },
     },
     output,
     async execute(args, exec) {

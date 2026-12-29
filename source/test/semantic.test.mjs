@@ -23,6 +23,20 @@ const baseTurn = (overrides = {}) => makeBoundEvent({
   scene: { time: '傍晚', location: '测绘站', sound: '安静' },
   state: overrides.state ?? '',
 })
+// F-06/SE-02：弱说话人线索只记录在 accepted 的审计字段里，不硬拒、不授权。
+// speakerAttributionRule 保留弱规则名，便于回归“识别到了但不据此拒绝/放行”。
+const expectWeakClue = (result, rule, label = '') => {
+  assert.equal(result.accepted.length, 1, label)
+  assert.equal(result.rejected.some(item => item.reason === 'speaker-conflict'), false, label)
+  const record = result.accepted[0]
+  assert.equal(record.attributionStrength, 'weak', label)
+  assert.equal(record.evidenceClass, 'weak-heuristic', label)
+  assert.equal(record.permissionAuthority, 'none', label)
+  assert.ok(Array.isArray(record.addressedTo), label)
+  assert.ok(['weak-heuristic', 'named-reception', 'named-vocative', 'direct-address', 'told'].includes(record.attributionBasis), label)
+  if (rule) assert.equal(record.speakerAttributionRule, rule, label)
+  return record
+}
 
 test('resolve: 短正文 ledger-full，长正文 native-full，无原生则 excerpt-only', () => {
   const short = baseTurn()
@@ -214,7 +228,8 @@ test('gate: 局部说话人归属只拒绝同句直接冲突，否定/反应/代
   assert.equal(check(postReaction, P, 'xu', 'cheng', local, CAST).accepted.length, 1)
 
   // 真实 P1 失败样本（2026-12-28）：引语后用“苗婆婆吸着气”补充状态，
-  // 没有前置归属/直接后置谓词时，后置状态归属只作为最低优先级证据。
+  // 没有前置归属/直接后置谓词时，后置状态归属只是弱线索（F-06）：
+  // 记录在 speakerAttributionRule 里供审计，但不再硬拒模型给出的说话人，也不授权。
   const p1Cast = new Map([
     ['miao', { id: 'miao', name: '苗婆婆' }],
     ['xu', { id: 'xu', name: '许棠' }],
@@ -223,12 +238,11 @@ test('gate: 局部说话人归属只拒绝同句直接冲突，否定/反应/代
   const p1Present = ['苗婆婆', '许棠', '程砚']
   const p1Reply = '“别挣，慢慢直起来。哪边疼？”\n\n“右边，腰上这一溜。腿不麻。”苗婆婆吸着气。'
   const p1Correct = check(p1Reply, '右边，腰上这一溜。腿不麻。', 'miao', 'xu', p1Present, p1Cast)
-  assert.equal(p1Correct.accepted.length, 1)
+  const p1CorrectRecord = expectWeakClue(p1Correct, 'post-state')
+  assert.equal(p1CorrectRecord.speakerId, 'miao')
   const p1Wrong = check(p1Reply, '右边，腰上这一溜。腿不麻。', 'xu', 'yan', p1Present, p1Cast)
-  assert.equal(p1Wrong.accepted.length, 0)
-  assert.equal(p1Wrong.rejected[0].reason, 'speaker-conflict')
-  assert.equal(p1Wrong.rejected[0].inferredSpeakerId, 'miao')
-  assert.equal(p1Wrong.rejected[0].inferredRule, 'post-state')
+  const p1WrongRecord = expectWeakClue(p1Wrong, 'post-state')
+  assert.equal(p1WrongRecord.speakerId, 'xu')
 
   // 认知/感知动词、声音来源与“知道”等复合词不能被当成说话人归属。
   const voiceConflict = `许诚提高了声音：“${P}”叶宁明白他在说什么。`
@@ -367,27 +381,23 @@ test('gate: 受族长句主语可确定说话人，但不把句中宾语误当�
   const namedShiftRight = check(`程砚问沈知夏，沈知夏才慢慢说：“${quote}”何秋在旁边听着。`, 'shen', 'qiu')
   assert.equal(namedShiftRight.accepted.length, 1)
 
-  // 末主语是代词时，旧主语不能再被 pre/preLong 推成高置信说话人；
-  // 正确的新主语候选必须仍可进入门禁（不因无法消解而误拒）。
-  for (const { body, inferred } of [
-    { body: `程砚看了她一眼，她才慢慢开口：“${quote}”何秋在旁边听着。`, inferred: null },
-    { body: `程砚问沈知夏，她才慢慢说：“${quote}”何秋在旁边听着。`, inferred: 'shen' },
-    { body: `程砚说完，她才说：“${quote}”何秋在旁边听着。`, inferred: null },
+  // 末主语是代词时，旧主语不能再被 pre/preLong 推成高置信说话人；分句主语切换
+  // 线索按 F-06 只是弱证据：旧主语与新主语候选都记录 weak + none，不硬拒不授权。
+  for (const body of [
+    `程砚看了她一眼，她才慢慢开口：“${quote}”何秋在旁边听着。`,
+    `程砚问沈知夏，她才慢慢说：“${quote}”何秋在旁边听着。`,
+    `程砚说完，她才说：“${quote}”何秋在旁边听着。`,
   ]) {
     const oldSpeaker = check(body, 'cheng', 'qiu')
-    assert.equal(oldSpeaker.accepted.length, 0, body)
-    assert.equal(oldSpeaker.rejected[0].reason, 'speaker-conflict', body)
-    assert.equal(oldSpeaker.rejected[0].inferredSpeakerId, inferred, body)
-    assert.equal(oldSpeaker.rejected[0].excludingSpeaker, true, body)
+    expectWeakClue(oldSpeaker, 'clause-subject-shift', body)
     assert.equal(check(body, 'shen', 'qiu').accepted.length, 1, body)
   }
-  // “有人开口”是未具名发言主语，不是“主语不确定”；按 final-review8 P1-C 整组拒绝。
+  // “有人开口”是未具名发言主语：按 F-06 记为 current-unnamed-speaker 弱线索，
+  // 模型候选保留但 attributionStrength=weak、permissionAuthority=none。
   const unnamedSubjectBody = `程砚抬起头，有人开口：“${quote}”何秋在旁边听着。`
   for (const speakerId of ['cheng', 'shen', 'qiu', 'xutang']) {
     const result = check(unnamedSubjectBody, speakerId, 'qiu' === speakerId ? 'shen' : 'qiu')
-    assert.equal(result.accepted.length, 0, speakerId)
-    assert.equal(result.rejected[0].reason, 'speaker-conflict', speakerId)
-    assert.equal(result.rejected[0].inferredRule, 'current-unnamed-speaker', speakerId)
+    expectWeakClue(result, 'current-unnamed-speaker', speakerId)
   }
 
   // 延续同一主语的逗号分句不能误判成换人。
@@ -401,14 +411,12 @@ test('gate: 受族长句主语可确定说话人，但不把句中宾语误当�
     assert.equal(result.rejected.some(item => item.reason === 'speaker-conflict'), false, continued)
   }
 
-  // 旧分句带具名对象、末分句为代词：单个末分句应推断该对象，不得旧/新双接受。
+  // 旧分句带具名对象、末分句为代词：末分句的切换线索仍是弱证据，旧/新候选都
+  // 保留为 weak + none（不再“旧/新双接受”，但也没有硬拒）。强归属冲突见上文。
   for (const oldClause of ['看着沈知夏', '看了沈知夏一眼', '把信递给沈知夏', '握住沈知夏的手', '对沈知夏笑了笑', '和沈知夏对视一眼']) {
     const body = `程砚${oldClause}，她才慢慢说：“${quote}”何秋在旁边听着。`
     const wrongObject = check(body, 'cheng', 'qiu')
-    assert.equal(wrongObject.accepted.length, 0, body)
-    assert.equal(wrongObject.rejected[0].reason, 'speaker-conflict', body)
-    assert.equal(wrongObject.rejected[0].inferredSpeakerId, 'shen', body)
-    assert.equal(wrongObject.rejected[0].inferredRule, 'clause-subject-shift', body)
+    expectWeakClue(wrongObject, 'clause-subject-shift', body)
     assert.equal(check(body, 'shen', 'qiu').accepted.length, 1, body)
   }
 
@@ -416,7 +424,7 @@ test('gate: 受族长句主语可确定说话人，但不把句中宾语误当�
   // 的 e 用例中保护；真实 F1 的代词归属风险保留在报告里，不拿合法记忆误拒换通过率。
 })
 
-test('gate: 末主语分句只有具名换人才生效，代词复用/跨名后代词不误拒', () => {
+test('gate: 末主语分句的换人线索属弱证据，不硬拒、不授权，仅记录审计字段', () => {
   const cast = new Map([
     ['shen', { id: 'shen', name: '沈知夏' }],
     ['xu', { id: 'xu', name: '许诚' }],
@@ -438,60 +446,53 @@ test('gate: 末主语分句只有具名换人才生效，代词复用/跨名后�
     })
   }
 
-  // 旧主语说完后出现别的角色和一个代词女声：无性别信息时只能确定“不是旧主语”，
-  // 不能把旧主语继续当成本条引语的说话人（真实误归属回归）。
+  // 旧主语说完后出现别的角色和一个代词女声：无性别信息时只能形成“疑似换人”的
+  // 弱线索（clause-subject-shift）；旧/新候选都保留，但均为 weak + none，不授权。
   const pronounAfterOther = `程砚说完，沈知夏低下头，她才慢慢说：“${quote}”何秋在旁边听着。`
   const wrongAfterOther = check(pronounAfterOther, 'cheng', 'he')
-  assert.equal(wrongAfterOther.accepted.length, 0)
-  assert.equal(wrongAfterOther.rejected[0].reason, 'speaker-conflict')
-  assert.equal(wrongAfterOther.rejected[0].inferredSpeakerId, null)
-  assert.equal(wrongAfterOther.rejected[0].inferredRule, 'clause-subject-shift')
-  assert.equal(wrongAfterOther.rejected[0].excludingSpeaker, true)
+  expectWeakClue(wrongAfterOther, 'clause-subject-shift')
   assert.equal(check(pronounAfterOther, 'shen', 'he').accepted.length, 1)
 
-  // 受事角色在中间时，后续代词说话人仍可被识别为受事角色；旧主语不得再入库。
+  // 受事角色在中间时，后续代词说话人仍被记录为 clause-subject-shift 弱线索；
+  // 旧主语候选只拿 weak + none，不再被硬拒。
   const pronounAfterAddressee = `程砚对沈知夏说，她才慢慢说：“${quote}”何秋在旁边听着。`
   assert.equal(check(pronounAfterAddressee, 'shen', 'he').accepted.length, 1)
   const wrongAddressee = check(pronounAfterAddressee, 'cheng', 'he')
-  assert.equal(wrongAddressee.accepted.length, 0)
-  assert.equal(wrongAddressee.rejected[0].inferredSpeakerId, 'shen')
-  assert.equal(wrongAddressee.rejected[0].inferredRule, 'clause-subject-shift')
+  expectWeakClue(wrongAddressee, 'clause-subject-shift')
 
-  // 多分句末主语为代词时，无性别消歧不把旧主语推成强归属；正确的新主语候选不得被误拒。
+  // 多分句末主语为代词时，无性别消歧不把旧主语推成强归属；旧主语只拿 weak + none。
   for (const prefix of ['程砚问沈知夏，叶宁低下头', '程砚看了她一眼，叶宁低下头']) {
     const body = `${prefix}，她才慢慢说：“${quote}”何秋在旁边听着。`
     const oldSpeaker = check(body, 'cheng', 'he')
-    assert.equal(oldSpeaker.accepted.length, 0, body)
-    assert.equal(oldSpeaker.rejected[0].reason, 'speaker-conflict', body)
+    expectWeakClue(oldSpeaker, 'clause-subject-shift', body)
     assert.equal(check(body, 'shen', 'he').accepted.length, 1, body)
   }
 
-  // 最后的主语分句是另一具名角色时，仍应换人并排除前一个具名主语。
+  // 最后的主语分句是另一具名角色时，仍记录为 clause-subject-shift 弱线索：
+  // 正确候选可入，错误候选保留为 weak + none（不再硬拒）。
   const namedShiftBody = `许诚说完，叶宁低下头，何秋走过去，慢慢说：“${quote}”沈知夏在旁边听着。`
   assert.equal(check(namedShiftBody, 'he', 'shen').accepted.length, 1)
   const wrongNamed = check(namedShiftBody, 'ye', 'shen')
-  assert.equal(wrongNamed.accepted.length, 0)
-  assert.equal(wrongNamed.rejected[0].inferredSpeakerId, 'he')
-  assert.equal(wrongNamed.rejected[0].inferredRule, 'clause-subject-shift')
+  expectWeakClue(wrongNamed, 'clause-subject-shift')
 
-  // 同主语代词复现（她才/他才）不能被当成换人而误拒正确说话人。
+  // 同主语代词复现（她才/他才）不能被当成强归属；错误候选只拿 weak + none。
   const sameSubjectShe = `沈知夏抬起头，她才不紧不慢地开口：“${quote}”何秋在旁边听着。`
   assert.equal(check(sameSubjectShe, 'shen', 'he').accepted.length, 1)
   const wrongSameShe = check(sameSubjectShe, 'xu', 'he')
-  assert.equal(wrongSameShe.accepted.length, 0)
-  assert.equal(wrongSameShe.rejected[0].inferredSpeakerId, 'shen')
+  expectWeakClue(wrongSameShe, 'clause-subject-shift')
   const sameSubjectHe = `许诚笑了笑，他才慢慢说：“${quote}”沈知夏在旁边听着。`
   assert.equal(check(sameSubjectHe, 'xu', 'shen').accepted.length, 1)
   const wrongSameHe = check(sameSubjectHe, 'ye', 'shen')
-  assert.equal(wrongSameHe.accepted.length, 0)
-  assert.equal(wrongSameHe.rejected[0].inferredSpeakerId, 'xu')
+  expectWeakClue(wrongSameHe, 'clause-subject-shift')
 
-  // 最后的主语分句重复同一具名角色时不算换人。
+  // 最后的主语分句重复同一具名角色时，仍是显式具名归属，可拒绝其他候选。
   const repeatedNamed = `沈知夏说完，许诚低下头，许诚才慢慢说：“${quote}”何秋在旁边听着。`
   assert.equal(check(repeatedNamed, 'xu', 'he').accepted.length, 1)
   const wrongRepeated = check(repeatedNamed, 'shen', 'he')
   assert.equal(wrongRepeated.accepted.length, 0)
+  assert.equal(wrongRepeated.rejected[0].reason, 'speaker-conflict')
   assert.equal(wrongRepeated.rejected[0].inferredSpeakerId, 'xu')
+  assert.equal(wrongRepeated.rejected[0].inferredRule, 'pre-attribution')
 })
 
 test('gate: 段首唯一主体的动作冒号可作说话人证据，但不把感知/书写当归属', () => {
@@ -526,19 +527,21 @@ test('gate: 段首唯一主体的动作冒号可作说话人证据，但不把�
   assert.equal(wrong.rejected[0].inferredEvidence, '许棠吃了几口，把筷子搁下：')
 
   // 感知/书写叙述虽只有一个具名角色，也不能把该角色推成说话人。
-  // “听见有人喊”则是明确的未具名发言主体（final-review9 P1-2 口径）。
+  // “听见有人喊”是未具名发言主体：按 F-06 只记 current-unnamed-speaker 弱线索，
+  // 模型候选保留但 weak + none；按 F-01，纸面/书写的“引语”直接拒绝为 non-spoken-text。
   const heard = check(`许棠听见有人喊：“${quote}”程砚停了一下。`, 'cheng')
-  assert.equal(heard.accepted.length, 0)
-  assert.equal(heard.rejected[0].reason, 'speaker-conflict')
-  assert.equal(heard.rejected[0].inferredRule, 'current-unnamed-speaker')
-  for (const other of [
-    `许棠看着纸条，上面写着：“${quote}”程砚停了一下。`,
-    `外面的雨还在下。许棠吃了几口，把筷子搁下：“${quote}”程砚停了一下。`,
-  ]) {
-    const result = check(other, 'cheng')
-    assert.equal(result.accepted.length, 1, other)
-    assert.equal(result.rejected.some(item => item.reason === 'speaker-conflict'), false, other)
-  }
+  expectWeakClue(heard, 'current-unnamed-speaker')
+  const written = check(`许棠看着纸条，上面写着：“${quote}”程砚停了一下。`, 'cheng')
+  assert.equal(written.accepted.length, 0)
+  assert.equal(written.rejected[0].reason, 'non-spoken-text')
+  assert.equal(written.rejected[0].nonSpokenWhere, 'before')
+  // 真正口头发言（动作冒号强归属）仍只接受被动作主语指向的说话人。
+  const spoken = `外面的雨还在下。许棠吃了几口，把筷子搁下：“${quote}”程砚停了一下。`
+  assert.equal(check(spoken, 'cheng').rejected[0].reason, 'speaker-conflict')
+  const spokenRight = check(spoken, 'xutang')
+  assert.equal(spokenRight.accepted.length, 1)
+  assert.equal(spokenRight.accepted[0].attributionStrength, 'strong')
+  assert.equal(spokenRight.accepted[0].speakerAttributionRule, 'pre-action-tag')
 })
 
 test('gate: 跨段引介与上一对话轮不能靠在场名单猜说话人', () => {
@@ -583,14 +586,13 @@ test('gate: 跨段引介与上一对话轮不能靠在场名单猜说话人', ()
   assert.equal(shenWrong.rejected[0].inferredSpeakerId, 'shen')
   assert.equal(shenWrong.rejected[0].inferredRule, 'pre-paragraph-attribution')
 
-  // 无名居民在门外开口：不能把门内某个具名角色当成说话人。
+  // 无名居民在门外开口：按 F-06，pre-paragraph-unknown-speaker 只是弱线索，
+  // 不再把门内具名候选整组硬拒；候选保留为 weak + none（不授权）。
   const unnamedQuote = '周婶，这话可不能乱讲啊——谁人为的？'
   const unnamedBody = `周婶在门口重重哼了一声，把木门拨开半扇。门外站着几个撑伞的人，为首的是个穿蓝布褂子的男人：\n\n“${unnamedQuote}”`
   for (const speakerId of ['zhou', 'qiu', 'luo']) {
     const result = check(unnamedBody, unnamedQuote, speakerId, 'cheng')
-    assert.equal(result.accepted.length, 0, speakerId)
-    assert.equal(result.rejected[0].reason, 'speaker-conflict', speakerId)
-    assert.equal(result.rejected[0].inferredRule, 'pre-paragraph-unknown-speaker', speakerId)
+    expectWeakClue(result, 'pre-paragraph-unknown-speaker', speakerId)
   }
 
   // final7b P1：上一段已经是别人的直接引语，下一段孤立引语没有归属时，不能把
@@ -612,15 +614,14 @@ test('gate: 跨段引介与上一对话轮不能靠在场名单猜说话人', ()
   const residentBody = `周婶朝门外看了一眼，其中一个居民说：\n\n“${residentQuote}”`
   for (const speakerId of ['zhou', 'qiu']) {
     const result = check(residentBody, residentQuote, speakerId, 'cheng')
-    assert.equal(result.accepted.length, 0, speakerId)
-    assert.equal(result.rejected[0].reason, 'speaker-conflict', speakerId)
+    expectWeakClue(result, null, speakerId)
   }
   const manBody = `周婶看见一个穿雨衣的男人，男人说：\n\n“${residentQuote}”`
-  assert.equal(check(manBody, residentQuote, 'zhou', 'qiu').accepted.length, 0)
+  expectWeakClue(check(manBody, residentQuote, 'zhou', 'qiu'), null, 'manBody')
   const heardUnknown = `许棠听见有人在门外说：\n\n“${residentQuote}”`
-  assert.equal(check(heardUnknown, residentQuote, 'xu', 'qiu').accepted.length, 0)
+  expectWeakClue(check(heardUnknown, residentQuote, 'xu', 'qiu'), 'pre-paragraph-unknown-speaker', 'heardUnknown')
   const heardCall = `许棠听到门外有人叫她：\n\n“${residentQuote}”`
-  assert.equal(check(heardCall, residentQuote, 'xu', 'qiu').accepted.length, 0)
+  expectWeakClue(check(heardCall, residentQuote, 'xu', 'qiu'), 'pre-paragraph-unknown-speaker', 'heardCall')
   // 双人受话/明确转向众人的引介不能被误判为无名或单人。
   const addressedAll = `周婶转头对大家说：\n\n“${residentQuote}”`
   assert.equal(check(addressedAll, residentQuote, 'qiu', 'xu').accepted.length, 0)
@@ -649,13 +650,12 @@ test('gate: 跨段引介与上一对话轮不能靠在场名单猜说话人', ()
     assert.notEqual(wrong.rejected[0]?.inferredRule, 'pre-paragraph-unknown-speaker', intro)
   }
   // final-review7 P1-3：受话例外遇到第三具名主语后，被指代的是该第三主语；
-  // 代词本身无法消解时只拒绝旧主语，不误拒沈知夏/叶宁等实际候选。
+  // 代词本身无法消解时，旧主语只是 clause-subject-shift 弱线索（不再硬拒），
+  // 沈知夏/叶宁等实际候选照常接受（weak + none）。
   for (const pronoun of ['她', '他']) {
     const addressedThird = `程砚对沈知夏说，叶宁低下头，${pronoun}才慢慢说：“这话我只说一遍。”何秋在旁边听着。`
     const oldAddressed = check(addressedThird, '这话我只说一遍。', 'cheng', 'qiu')
-    assert.equal(oldAddressed.accepted.length, 0, pronoun)
-    assert.equal(oldAddressed.rejected[0].reason, 'speaker-conflict', pronoun)
-    assert.equal(oldAddressed.rejected[0].inferredRule, 'clause-subject-shift', pronoun)
+    expectWeakClue(oldAddressed, 'clause-subject-shift', pronoun)
     // 代词不消解时只排除旧主语；沈知夏/叶宁都不能被误拒（同 P1-2 的取舍）。
     assert.equal(check(addressedThird, '这话我只说一遍。', 'shen', 'qiu').accepted.length, 1, pronoun)
     assert.equal(check(addressedThird, '这话我只说一遍。', 'ye', 'qiu').accepted.length, 1, pronoun)
@@ -665,6 +665,7 @@ test('gate: 跨段引介与上一对话轮不能靠在场名单猜说话人', ()
   for (const speakerId of ['cheng', 'ye']) {
     const result = check(addressedThirdNamed, '这话我只说一遍。', speakerId, 'qiu')
     assert.equal(result.accepted.length, 0, speakerId)
+    assert.equal(result.rejected[0].reason, 'speaker-conflict', speakerId)
     assert.equal(result.rejected[0].inferredSpeakerId, 'shen', speakerId)
   }
   const heardNamed = `许棠听见周婶在门外说：\n\n“${residentQuote}”`
@@ -678,7 +679,9 @@ test('gate: 跨段引介与上一对话轮不能靠在场名单猜说话人', ()
   const onlyPronoun = `许棠说：“${q1}”她低声说：“${q2}”`
   assert.equal(check(onlyPronoun, q2, 'cheng', 'qiu').accepted.length, 1)
   const namedContinuation = `许棠说：“${q1}”沈知夏低头，慢慢说：“${q2}”`
-  assert.equal(check(namedContinuation, q2, 'cheng', 'qiu').accepted.length, 0)
+  const namedContinuationWrong = check(namedContinuation, q2, 'cheng', 'qiu')
+  assert.equal(namedContinuationWrong.accepted.length, 0, 'namedContinuation')
+  assert.equal(namedContinuationWrong.rejected[0].inferredSpeakerId, 'shen', 'namedContinuation')
   assert.equal(check(namedContinuation, q2, 'shen', 'qiu').accepted.length, 1)
   const twoQuotes = `许棠说：“${q1}”叶宁说：“${q2}”`
   assert.equal(check(twoQuotes, q1, 'xu', 'qiu').accepted.length, 1)
@@ -817,8 +820,12 @@ test('deriveKnowledge: 采纳的 H 与确定性听闻合并去重，撤回来源
   const end = start + '明天改走东侧路线，通知码是石径九。'.length
   const accepted = [{
     characterId: 'ye', speakerId: 'xu', speakerName: '许诚', proposition: text.slice(start, end),
+    // A01：新门禁 accepted 行携带契约版本、引文与 proofBasis；消费端据此复验。
+    quote: text.slice(start, end), proofBasis: 'physical-presence', authorityContract: 'sekai-authority/1',
     start, end, reception: 'full', recognizer: 'semantic-subagent/1', sourceTier: resolved.tier,
     textHash: resolved.textHash, eventId: fixture.event.id, eventSeq: 2, sceneVersion: 1, batchId: 'sp-1-2',
+    attributionBasis: 'direct-address', attributionStrength: 'strong', permissionAuthority: 'direct-address',
+    evidenceClass: 'explicit', addressedTo: ['ye'],
   }]
   const dir = mkdtempSync(join(tmpdir(), 'sekai-pass-'))
   const pass = appendPass(dir, {
@@ -839,6 +846,17 @@ test('deriveKnowledge: 采纳的 H 与确定性听闻合并去重，撤回来源
   const after = deriveKnowledge(retracted, { cards: CARDS, semanticPasses: [pass] })
   assert.equal(after.perceptions.filter(item => item.via === 'heard').length, 0)
   assert.ok(after.facts[0].secretFrom.includes('ye'), '撤回听闻来源后回到作者 unknown')
+
+  // F-08：仅凭在场/弱线索的 H 仍可作为听闻记录保留，但不得解除作者不知情声明。
+  const weakDir = mkdtempSync(join(tmpdir(), 'sekai-pass-weak-'))
+  const weakAccepted = { ...accepted[0], attributionBasis: 'physical-presence', attributionStrength: 'weak', permissionAuthority: 'none', evidenceClass: 'physical-presence' }
+  const weakPass = appendPass(weakDir, {
+    storyId: 's', batchId: 'sp-1-2', status: 'ran', window: { fromSeq: 2, toSeq: 2 },
+    decisions: { accepted: [weakAccepted], beliefs: [], undecided: [], rejected: [] }, counts: { accepted: 1 },
+  })
+  const weakKnowledge = deriveKnowledge(events, { cards: CARDS, semanticPasses: [weakPass] })
+  assert.equal(weakKnowledge.perceptions.filter(item => item.via === 'heard').length, 1, '弱依据 H 仍保留为听闻记录')
+  assert.ok(weakKnowledge.facts[0].secretFrom.includes('ye'), '弱依据 H 不解除作者 unknown')
 
   const tamperedPass = { ...pass, counts: { accepted: 5 } }
   const broken = deriveKnowledge(events, { cards: CARDS, semanticPasses: [tamperedPass] })
@@ -1040,9 +1058,7 @@ test('gate: 逗号后置归属不串到下一引语，代词无法消解时不�
   const continuation = `“${q1}”许诚说，“${q2}”`
   assert.equal(check(continuation, q2, 'xu', 'he').accepted.length, 1)
   const continuationWrong = check(continuation, q2, 'ye', 'he')
-  assert.equal(continuationWrong.accepted.length, 0)
-  assert.equal(continuationWrong.rejected[0].inferredSpeakerId, 'xu')
-  assert.equal(continuationWrong.rejected[0].inferredRule, 'previous-post-tag')
+  expectWeakClue(continuationWrong, 'previous-post-tag')
 
   // 标签后还有另一段发言时，不能把它当成上一引语的 post-tag；Q2 归最近前置叶宁。
   const anotherPre = `“${q1}”许诚说，叶宁说：“${q2}”`
@@ -1088,18 +1104,16 @@ test('gate: 连接词、上一引语标签与当前段未具名主语（final-re
     })
   }
 
-  // P1-A：连接词后的第三具名主语是当前分句主语；代词未消解时只排除旧主语程砚，
-  // 不能误推断沈知夏为唯一说话人而拒绝叶宁。
+  // P1-A：连接词后的第三具名主语是当前分句主语；代词未消解时只记录弱换人线索，
+  // 不能误推断沈知夏为唯一说话人而拒绝叶宁，也不硬拒旧主语程砚。
   const p1aQuote = '你先别走。'
   for (const connector of ['然后', '随后', '接着', '于是', '过了一会儿', '片刻之后', '半晌', '沉默片刻后']) {
     const body = `程砚对沈知夏说，${connector}叶宁低下头，她才慢慢说：“${p1aQuote}”何秋在旁边听着。`
     assert.equal(check(body, p1aQuote, 'ye', 'he').accepted.length, 1, connector)
     const old = check(body, p1aQuote, 'cheng', 'he')
-    assert.equal(old.accepted.length, 0, connector)
-    assert.equal(old.rejected[0].reason, 'speaker-conflict', connector)
+    expectWeakClue(old, 'clause-subject-shift', connector)
     const shen = check(body, p1aQuote, 'shen', 'he')
-    assert.equal(shen.accepted.length, 1, connector)
-    assert.equal(shen.rejected.some(item => item.reason === 'speaker-conflict' && item.inferredSpeakerId === 'shen'), false, connector)
+    expectWeakClue(shen, 'clause-subject-shift', connector)
   }
 
   // P1-B：Q1 的 post-tag 不能回灌为 Q2 的 pre；Q2 由自己的 post-tag 归属。
@@ -1121,7 +1135,7 @@ test('gate: 连接词、上一引语标签与当前段未具名主语（final-re
   const p4dXu = check(p4d, p1bQuote, 'xu', 'he')
   assert.equal(p4dXu.rejected.some(item => item.inferredSpeakerId === 'xu'), false)
 
-  // P1-C：当前段未具名发言主语（含“笑了一声，说”跨逗号结构）必须整组拒绝。
+  // P1-C：当前段未具名发言主语（含“笑了一声，说”跨逗号结构）只记弱线索，不硬拒。
   const p1cQuote = '这雨怕是要下到后半夜了。'
   for (const body of [
     `周婶问沈知夏。\n\n有人笑了一声，说：“${p1cQuote}”何秋在旁边听着。`,
@@ -1131,13 +1145,10 @@ test('gate: 连接词、上一引语标签与当前段未具名主语（final-re
     for (const speakerId of present.map(name => [...cast.values()].find(card => card.name === name).id)) {
       // 避免因“说话人=听者”的 self-address 先触发，掩盖我们正在验证的未具名主语拒绝。
       const result = check(body, p1cQuote, speakerId, speakerId === 'he' ? 'xu' : 'he')
-      assert.equal(result.accepted.length, 0, `${body} / ${speakerId}`)
-      assert.equal(result.rejected[0].reason, 'speaker-conflict', `${body} / ${speakerId}`)
-      assert.equal(result.rejected[0].inferredRule, 'current-unnamed-speaker', `${body} / ${speakerId}`)
+      expectWeakClue(result, 'current-unnamed-speaker', `${body} / ${speakerId}`)
     }
   }
-  // final-review9 P1-1：修饰语/动作 + 逗号后再“说”，未具名主语不能因分句
-  // 起始不是已知主语词而整组放行。
+  // final-review9 P1-1：修饰语/动作 + 逗号后再“说”，未具名主语只记弱线索。
   for (const intro of [
     '其中一个居民笑了一声，说',
     '其中一个居民笑了笑，说',
@@ -1151,12 +1162,10 @@ test('gate: 连接词、上一引语标签与当前段未具名主语（final-re
     const body = `${intro}：“${p1cQuote}”何秋在旁边听着。`
     for (const speakerId of ['zhou', 'cheng', 'luo', 'shen', 'ye', 'xu']) {
       const result = check(body, p1cQuote, speakerId, 'he')
-      assert.equal(result.accepted.length, 0, `${body} / ${speakerId}`)
-      assert.equal(result.rejected[0].reason, 'speaker-conflict', `${body} / ${speakerId}`)
-      assert.equal(result.rejected[0].inferredRule, 'current-unnamed-speaker', `${body} / ${speakerId}`)
+      expectWeakClue(result, 'current-unnamed-speaker', `${body} / ${speakerId}`)
     }
   }
-  // final-review9 P1-2：前文具名观察者/感知者不得让未具名发言主体被放过。
+  // final-review9 P1-2：前文具名观察者/感知者不得让未具名发言主体被当成强归属。
   for (const body of [
     `许诚听见有人在门外说：“${p1cQuote}”何秋在旁边听着。`,
     `周婶听见有人在门外说：“${p1cQuote}”何秋在旁边听着。`,
@@ -1166,9 +1175,7 @@ test('gate: 连接词、上一引语标签与当前段未具名主语（final-re
   ]) {
     for (const speakerId of ['zhou', 'cheng', 'luo', 'shen', 'ye', 'xu']) {
       const result = check(body, p1cQuote, speakerId, 'he')
-      assert.equal(result.accepted.length, 0, `${body} / ${speakerId}`)
-      assert.equal(result.rejected[0].reason, 'speaker-conflict', `${body} / ${speakerId}`)
-      assert.equal(result.rejected[0].inferredRule, 'current-unnamed-speaker', `${body} / ${speakerId}`)
+      expectWeakClue(result, 'current-unnamed-speaker', `${body} / ${speakerId}`)
     }
   }
 
@@ -1204,8 +1211,8 @@ test('gate: 感知者发言、时间状语后第三具名与动作旧主语（fi
     })
   }
 
-  // P1-A：连接词/副词插在未具名动作与“说”之间，仍须整组拒绝，且不得把
-  // 前面的具名受话对象当成说话人。
+  // P1-A：连接词/副词插在未具名动作与“说”之间，只记弱线索，且不得把
+  // 前面的具名受话对象当成强说话人。
   for (const intro of [
     '其中一个居民笑了一声，随后说', '一名居民笑了一声，随后说', '旁边的男人笑了一声，然后说',
     '人群里有人笑了一声，然后说', '其中一个穿蓝布褂子的男人笑了一声，随后说', '一个居民笑了一声，随后说',
@@ -1216,9 +1223,7 @@ test('gate: 感知者发言、时间状语后第三具名与动作旧主语（fi
     const body = `${intro}：“${q}”何秋在旁边听着。`
     for (const speakerId of ['zhou', 'cheng', 'luo', 'shen', 'ye', 'xu']) {
       const result = check(body, speakerId)
-      assert.equal(result.accepted.length, 0, `${intro} / ${speakerId}`)
-      assert.equal(result.rejected[0].reason, 'speaker-conflict', `${intro} / ${speakerId}`)
-      assert.equal(result.rejected[0].inferredRule, 'current-unnamed-speaker', `${intro} / ${speakerId}`)
+      expectWeakClue(result, 'current-unnamed-speaker', `${intro} / ${speakerId}`)
     }
   }
 
@@ -1240,7 +1245,7 @@ test('gate: 感知者发言、时间状语后第三具名与动作旧主语（fi
   }
 
   // P1-C：时间状语位于第三具名主语之后时，末句“她”不可消解；不得把
-  // 前一分句的叶宁当唯一新说话人。
+  // 前一分句的叶宁当唯一新说话人，旧主语也只记弱线索。
   for (const intro of [
     '程砚对沈知夏说，叶宁低下头，过了一会儿她才慢慢说',
     '程砚对沈知夏说，叶宁低下头，片刻之后她才慢慢说',
@@ -1250,9 +1255,7 @@ test('gate: 感知者发言、时间状语后第三具名与动作旧主语（fi
   ]) {
     const body = `${intro}：“${q}”何秋在旁边听着。`
     const old = check(body, 'cheng')
-    assert.equal(old.accepted.length, 0, intro)
-    assert.notEqual(old.rejected[0].inferredSpeakerId, 'shen', intro)
-    assert.notEqual(old.rejected[0].inferredSpeakerId, 'ye', intro)
+    expectWeakClue(old, 'clause-subject-shift', intro)
     for (const speakerId of ['ye', 'shen', 'zhou', 'xu', 'luo']) {
       assert.equal(check(body, speakerId).accepted.length, 1, `${intro} / ${speakerId}`)
     }
@@ -1301,7 +1304,7 @@ test('gate: 未具名跨动作、叫喊名字、时间状语、动作旧主语�
   }
   const candidates = ['zhou', 'cheng', 'luo', 'shen', 'ye', 'xu']
 
-  // P1-1：未具名主语与“说”之间隔着动作分句，仍须整组拒绝。
+  // P1-1：未具名主语与“说”之间隔着动作分句，只记弱线索。
   for (const intro of [
     '其中一个居民笑了一声，往门口看了一眼，说',
     '其中一个居民笑了一声，然后伸手把门带上，说',
@@ -1315,9 +1318,7 @@ test('gate: 未具名跨动作、叫喊名字、时间状语、动作旧主语�
     const body = `${intro}：“${q}”何秋在旁边听着。`
     for (const speakerId of candidates) {
       const result = check(body, speakerId)
-      assert.equal(result.accepted.length, 0, `${intro} / ${speakerId}`)
-      assert.equal(result.rejected[0].reason, 'speaker-conflict', `${intro} / ${speakerId}`)
-      assert.equal(result.rejected[0].inferredRule, 'current-unnamed-speaker', `${intro} / ${speakerId}`)
+      expectWeakClue(result, 'current-unnamed-speaker', `${intro} / ${speakerId}`)
     }
   }
 
@@ -1339,7 +1340,8 @@ test('gate: 未具名跨动作、叫喊名字、时间状语、动作旧主语�
     }
   }
 
-  // P1-3：自然时间状语变体（有无逗号、问/对结构）不得把“叶宁”当唯一新说话人。
+  // P1-3：自然时间状语变体（有无逗号、问/对结构）不得把“叶宁”当唯一新说话人；
+  // 旧主语程砚只记弱线索，不再硬拒。
   for (const intro of [
     '程砚对沈知夏说，叶宁低下头，过了好一会儿她才慢慢说',
     '程砚对沈知夏说，叶宁低下头，好一会儿她才慢慢说',
@@ -1353,7 +1355,7 @@ test('gate: 未具名跨动作、叫喊名字、时间状语、动作旧主语�
     '程砚问沈知夏，叶宁低下头，一会儿她才慢慢说',
   ]) {
     const body = `${intro}：“${q}”何秋在旁边听着。`
-    assert.equal(check(body, 'cheng').accepted.length, 0, intro)
+    expectWeakClue(check(body, 'cheng'), 'clause-subject-shift', intro)
     for (const speakerId of ['ye', 'shen', 'zhou', 'xu', 'luo']) {
       assert.equal(check(body, speakerId).accepted.length, 1, `${intro} / ${speakerId}`)
     }
@@ -1374,7 +1376,7 @@ test('gate: 未具名跨动作、叫喊名字、时间状语、动作旧主语�
       '没多会儿', '过了好一会儿工夫', '顿了一会儿',
     ]) {
       const body = `${lead}${time}她才慢慢说：“${q}”何秋在旁边听着。`
-      assert.equal(check(body, 'cheng').accepted.length, 0, `${time} / cheng`)
+      expectWeakClue(check(body, 'cheng'), 'clause-subject-shift', `${time} / cheng`)
       for (const speakerId of ['ye', 'shen', 'zhou', 'xu', 'luo']) {
         assert.equal(check(body, speakerId).accepted.length, 1, `${time} / ${speakerId}`)
       }

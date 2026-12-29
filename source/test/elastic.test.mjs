@@ -93,8 +93,6 @@ const makeAutopilot = (host, config = {}) => new SemanticAutopilot({
   config: { every: 5, maxRounds: 8, batchAgeMs: 180_000, maxAttempts: 2, cooldownBaseMs: 40, resumeDelayMs: 0, idleGraceMs: 0, ...config },
 })
 
-const tick = ms => new Promise(done => setTimeout(done, ms))
-
 // ── A. 纯判定：整数边界，完全确定性 ─────────────────────────────────────────
 test('默认参数：minRounds=5 / maxRounds=8 / batchAgeMs=180000 / idleGraceMs=120000', () => {
   assert.equal(DEFAULT_ELASTIC.minRounds, 5)
@@ -165,9 +163,12 @@ test('配置收敛：maxRounds 必须大于 minRounds；batchAgeMs 允许 0 并�
 })
 
 // ── B. noteTurn 集成：轮次边界、时间起点、批次重置、强制入队 ─────────────────
-test('第 4/5/6/7 轮不触发；第 8 轮强制入队且窗口为 8 轮；判定同步不阻塞', async () => {
+test('第 4/5/6/7 轮不触发；第 8 轮强制入队且窗口为 8 轮；判定同步不阻塞', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 })
   const story = makeStory()
-  const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 3_600_000 })
+  let releaseModel
+  const modelGate = new Promise(done => { releaseModel = done })
+  const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 3_600_000, beforeRun: async () => { await modelGate } })
   const autopilot = makeAutopilot(host, { batchAgeMs: 3_600_000 })
   const base = Date.now()
   for (let i = 0; i < 4; i += 1) {
@@ -182,11 +183,13 @@ test('第 4/5/6/7 轮不触发；第 8 轮强制入队且窗口为 8 轮；判�
     assert.ok(r.waitingMs > 0)
   }
   assert.equal(calls.length, 0)
-  const started = Date.now()
   const forced = autopilot.noteTurn(STORY, story.addTurn(7, { at: base + 7 }))
-  const decisionMs = Date.now() - started
   assert.equal(forced.status, 'queued')
-  assert.ok(decisionMs < 200, 'noteTurn 必须同步返回，不得等待模型')
+  // 模型调用挂起在 gate 上：noteTurn 已同步返回且任务处于 running，结构性证明不阻塞。
+  assert.equal(calls.length, 1, '后台任务已启动但尚未完成')
+  assert.equal(autopilot.snapshot(STORY).inflight, true, 'noteTurn 必须同步返回，不得等待模型')
+  assert.equal(readQueue(story.dir).jobs.at(-1).status, 'running')
+  releaseModel()
   await autopilot.drain()
   assert.equal(calls.length, 1)
   assert.equal(calls[0].windowEvents.length, 8)
@@ -196,7 +199,8 @@ test('第 4/5/6/7 轮不触发；第 8 轮强制入队且窗口为 8 轮；判�
   autopilot.stop()
 })
 
-test('批次重置：成功批次推进 coveredSeq 后，新窗口的时间起点自动前移', async () => {
+test('批次重置：成功批次推进 coveredSeq 后，新窗口的时间起点自动前移', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 50 })
   const autopilot = makeAutopilot(host, { batchAgeMs: 50 })
@@ -211,13 +215,14 @@ test('批次重置：成功批次推进 coveredSeq 后，新窗口的时间起�
   const snap = autopilot.snapshot(STORY)
   assert.equal(snap.pending, 1)
   assert.equal(snap.batchStartedAt, secondAt)
-  assert.ok(snap.batchAgeMs < 1000)
+  assert.equal(snap.batchAgeMs, 0, '新窗口的批次年龄应从未整理首轮 recordedAt 起算')
   assert.equal(autopilot.plan(STORY).trigger, 'below-min')
   assert.equal(pendingTurns(readLedger(story.dir).events, readPasses(story.dir)).length, 1)
   autopilot.stop()
 })
 
-test('快速连续输入不重置年龄钟：按第 1 轮的起点到期，且只调用一次', async () => {
+test('快速连续输入不重置年龄钟：按第 1 轮的起点到期，且只调用一次', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 120 })
   const autopilot = makeAutopilot(host, { batchAgeMs: 120 })
@@ -226,46 +231,49 @@ test('快速连续输入不重置年龄钟：按第 1 轮的起点到期，且�
   assert.equal(autopilot.noteTurn(STORY).status, 'not-due')
   // 连续两轮（间隔 20ms）：每次都重挂钟，但 deadlineAt 是绝对值，不会被推迟。
   for (let i = 5; i < 7; i += 1) {
-    await tick(20)
+    t.mock.timers.tick(20)
     story.addTurn(i, { at: Date.now() })
     const r = autopilot.noteTurn(STORY)
     assert.equal(r.status, 'not-due')
     assert.equal(r.trigger, 'waiting-age')
   }
   assert.equal(calls.length, 0, '等待期内不得调用模型')
-  await tick(220)
+  // 假时钟推进到批次起点 + 120ms 的 deadline：恰好到期并只调用一次。
+  t.mock.timers.tick(80)
   await autopilot.drain()
   assert.equal(calls.length, 1, '年龄钟到期只产生一次调用')
-  assert.ok(calls[0].at - t0 < 400, '应从批次起点计时，不得从最后一轮重新计时')
+  assert.equal(calls[0].at - t0, 120, '应从批次起点计时，不得从最后一轮重新计时')
+  t.mock.timers.tick(200)
+  await autopilot.drain()
+  assert.equal(calls.length, 1, '到期后继续等待不得重复调用')
   assert.equal(readQueue(story.dir).jobs.at(-1).trigger.policy, 'age')
   autopilot.stop()
 })
 
-test('年龄钟跨期竞态：判定采样未到期、挂钟时已越过 deadline，仍会到期入队不丢钟', async () => {
+test('年龄钟跨期竞态：判定采样未到期、挂钟时已越过 deadline，仍会到期入队不丢钟', async t => {
+  // 时钟已越过 deadline（t0+125），但判定快照显式停在 deadline 前 1ms（t0+119）。
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 + 125 })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 120 })
   const autopilot = makeAutopilot(host, { batchAgeMs: 120 })
-  const t0 = Date.now()
+  const t0 = T0
   for (let i = 0; i < 5; i += 1) story.addTurn(i, { at: t0 + i })
-  const realNow = Date.now
-  try {
-    // 模拟高负载下两次读时钟之间的跳变：判定快照停在 deadline 前 1ms，挂钟时已过期。
-    Date.now = () => t0 + 125
-    const r = autopilot.settlePlan(STORY, t0 + 119)
-    assert.equal(r.status, 'not-due')
-    // 时钟停在越过 deadline 之后：0ms 重算必须立即到期入队，不能因丢钟而静默等待。
-    await tick(40)
-    await autopilot.drain()
-  } finally {
-    Date.now = realNow
-  }
+  // 模拟高负载下两次读时钟之间的跳变：判定快照停在 deadline 前 1ms，挂钟时已过期。
+  const r = autopilot.settlePlan(STORY, t0 + 119)
+  assert.equal(r.status, 'not-due')
+  assert.equal(calls.length, 0, '判定未到期时不得提前入队')
+  // 挂钟读到 t0+125 已越过 deadline：0ms 重算必须立即到期入队，不能因丢钟而静默等待。
+  t.mock.timers.tick(0)
+  await autopilot.drain()
   assert.equal(calls.length, 1, '跨期后仍必须触发一次年龄批次，不得丢钟')
+  assert.equal(calls[0].at, t0 + 125, '挂钟越过 deadline 后应立即重算入队')
   assert.equal(readQueue(story.dir).jobs.at(-1).trigger.policy, 'age')
   autopilot.stop()
 })
 
 // ── C. 与 idle-settle 的关系：两条独立的钟，不重复调用 ──────────────────────
-test('长时间停顿：idle-settle 先结算尾窗，年龄钟到期后弃权，全程 1 次调用', async () => {
+test('长时间停顿：idle-settle 先结算尾窗，年龄钟到期后弃权，全程 1 次调用', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 150, idleGraceMs: 30 })
   const autopilot = makeAutopilot(host, { batchAgeMs: 150, idleGraceMs: 30 })
@@ -273,19 +281,25 @@ test('长时间停顿：idle-settle 先结算尾窗，年龄钟到期后弃权�
   for (let i = 0; i < 5; i += 1) story.addTurn(i, { at: base + i })
   autopilot.noteTurn(STORY)
   assert.equal(autopilot.noteIdle(SESSION).status, 'armed')
-  await tick(70)
+  // 静置宽限精确为 30ms：到点先结算尾窗。
+  t.mock.timers.tick(30)
   await autopilot.drain()
   assert.equal(calls.length, 1, 'idle-settle 应先结算')
   assert.equal(calls[0].triggerKind, 'idle-settle')
+  assert.equal(calls[0].at, base + 30, 'idle-settle 应在宽限到期时触发')
   assert.equal(autopilot.snapshot(STORY).pending, 0)
-  // 等到年龄钟本应到期的时刻：pending 已清空，不应再产生第二次调用。
-  await tick(220)
+  // 等到年龄钟本应到期的时刻（t0+150）：pending 已清空，不应再产生第二次调用。
+  t.mock.timers.tick(120)
   await autopilot.drain()
   assert.equal(calls.length, 1, '年龄钟到期不得重复调用')
+  t.mock.timers.tick(300)
+  await autopilot.drain()
+  assert.equal(calls.length, 1, '年龄钟到期后继续等待也不得重复调用')
   autopilot.stop()
 })
 
-test('新一轮撤掉 idle-settle 计时器，但批次年龄钟继续（两条钟不同 key）', async () => {
+test('新一轮撤掉 idle-settle 计时器，但批次年龄钟继续（两条钟不同 key）', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 90, idleGraceMs: 20 })
   const autopilot = makeAutopilot(host, { batchAgeMs: 90, idleGraceMs: 20 })
@@ -294,11 +308,17 @@ test('新一轮撤掉 idle-settle 计时器，但批次年龄钟继续（两条�
   autopilot.noteTurn(STORY)
   autopilot.noteIdle(SESSION)
   autopilot.noteBusy(SESSION)
-  await tick(45)
+  t.mock.timers.tick(45)
+  await autopilot.drain()
   assert.equal(calls.length, 0, 'idle-settle 计时器已被撤掉')
-  await tick(90)
+  // 再推进 45ms 到 base+90 的年龄 deadline：批次年龄钟不依赖会话活跃度，仍然到期。
+  t.mock.timers.tick(45)
   await autopilot.drain()
   assert.equal(calls.length, 1, '年龄钟仍然到期')
+  assert.equal(calls[0].at, base + 90, '年龄钟按原 deadline 到期')
+  t.mock.timers.tick(200)
+  await autopilot.drain()
+  assert.equal(calls.length, 1, '到期后继续等待不得重复调用')
   assert.equal(readQueue(story.dir).jobs.at(-1).trigger.policy, 'age')
   autopilot.stop()
 })
@@ -347,8 +367,10 @@ test('后台任务尚未完成：强制轮次返回 busy，不产生第二个并
   const base = Date.now()
   for (let i = 0; i < 8; i += 1) story.addTurn(i, { at: base + i })
   assert.equal(autopilot.noteTurn(STORY).status, 'queued')
-  await tick(10)
+  // 模型调用挂起在 gate 上：noteTurn 同步返回时任务已启动并处于 running。
+  assert.equal(calls.length, 1)
   assert.equal(autopilot.snapshot(STORY).inflight, true)
+  assert.equal(readQueue(story.dir).jobs.at(-1).status, 'running')
   // 第 9、10 轮仍满足强制条件，但 ACTIVE 单任务闸必须挡住。
   for (let i = 8; i < 10; i += 1) {
     const r = autopilot.noteTurn(STORY, story.addTurn(i, { at: Date.now() }))
@@ -371,19 +393,20 @@ test('非阻塞：noteTurn 在模型调用挂起时立即返回', async () => {
   const autopilot = makeAutopilot(host, { batchAgeMs: 3_600_000 })
   const base = Date.now()
   for (let i = 0; i < 8; i += 1) story.addTurn(i, { at: base + i })
-  const started = Date.now()
   const result = autopilot.noteTurn(STORY)
-  const elapsed = Date.now() - started
   assert.equal(result.status, 'queued')
-  assert.ok(elapsed < 200, `noteTurn 耗时 ${elapsed}ms，不应等待模型`)
+  // 模型调用仍挂在 gate 上，但 noteTurn 已同步返回：结构性证明不等待模型。
   assert.equal(calls.length, 1, '后台任务已启动但尚未完成')
+  assert.equal(autopilot.snapshot(STORY).inflight, true, 'noteTurn 必须同步返回，不得等待模型')
+  assert.equal(readQueue(story.dir).jobs.at(-1).status, 'running')
   release()
   await autopilot.drain()
   autopilot.stop()
 })
 
 // ── E. 重启恢复 ────────────────────────────────────────────────────────────
-test('重启恢复：5–7 轮且年龄未到 180s 只重挂年龄钟，不立即入队', async () => {
+test('重启恢复：5–7 轮且年龄未到 180s 只重挂年龄钟，不立即入队', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 })
   const story = makeStory()
   const { host, calls } = fakeHost({ dir: story.dir, batchAgeMs: 3_600_000 })
   const autopilot = makeAutopilot(host, { batchAgeMs: 3_600_000 })
@@ -391,10 +414,13 @@ test('重启恢复：5–7 轮且年龄未到 180s 只重挂年龄钟，不立�
   for (let i = 0; i < 6; i += 1) story.addTurn(i, { at: base + i })
   autopilot.noteTurn(STORY)
   assert.equal(calls.length, 0)
-  // 模拟进程重启：新建实例并 start()（resumeDelayMs=0）
+  // 模拟进程重启：新建实例并 start()（resumeDelayMs=5）
   const restarted = makeAutopilot(host, { batchAgeMs: 3_600_000, resumeDelayMs: 5 })
   restarted.start()
-  await tick(40)
+  t.mock.timers.tick(4)
+  await restarted.drain()
+  assert.equal(calls.length, 0, '重启延迟未满不得恢复调度')
+  t.mock.timers.tick(1)
   await restarted.drain()
   assert.equal(calls.length, 0, '未到期的窗口不得因重启被提前整理')
   assert.equal(restarted.plan(STORY).trigger, 'waiting-age')

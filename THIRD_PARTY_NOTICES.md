@@ -17,7 +17,7 @@
 
 | 包 | 固定版本 | 许可证 | 分发方式 |
 |---|---|---|---|
-| `zod` | 4.4.3 | MIT | 作为 npm 依赖由 DSH/pnpm 安装；原许可证随本包保存在 `THIRD_PARTY_LICENSES/zod-LICENSE` |
+| `zod` | 4.6.6 | MIT | 作为 npm 依赖由 DSH/pnpm 安装；原许可证随本包保存在 `THIRD_PARTY_LICENSES/zod-LICENSE` |
 
 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-home-paths` 及其他 DSH 组件由宿主提供，属于声明的 peerDependencies，不随本 tgz 重复分发。其许可由 DSH Desktop 的发行材料管理。
 

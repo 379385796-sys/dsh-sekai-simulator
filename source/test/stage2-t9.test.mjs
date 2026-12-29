@@ -76,6 +76,10 @@ test('T9 21 个代表性步骤：驻留、状态、作者控制、脚本化考�
     assert.equal(result.candidate.meta.committed, false)
     assert.equal(result.candidate.meta.worldFact, false)
     assert.equal(providerCalls, beforeCalls + 1)
+    const request = providerMessages.at(-1)
+    assert.match(request.user, /本次考量背景/)
+    assert.ok(request.user.includes(situation))
+    assert.ok(request.user.includes('现在是否要联系作者？'))
     assert.equal(JSON.stringify(current()), beforeStory)
     assert.equal(readFileSync(statePath, 'utf8'), beforeState)
     return result

@@ -46,12 +46,15 @@ test('C 卡罗尔无获知证据也没有排除记录：待审计警告，而不
   assert.deepEqual(hits[0].permission, { excluded: false, entitled: false })
 })
 
-test('D 鲍勃用不确定措辞猜测：保留为主观，不直接判违规', () => {
+test('D 引语内的不确定措辞不降低被排除者的披露：鲍勃说“我猜的”仍判越权警告', () => {
   const result = audit('鲍勃说：“保险箱密码是 4721 吧，我猜的。”')
-  assert.equal(warnings(result).length, 0)
-  const hits = byCode(result, 'knowledge-boundary-hedged-claim')
+  assert.equal(warnings(result).length, 1)
+  const hits = byCode(result, 'knowledge-boundary-nonknower-speaks')
   assert.equal(hits.length, 1)
-  assert.equal(hits[0].certainty, 'subjective')
+  assert.equal(hits[0].characterId, 'bob')
+  assert.equal(hits[0].level, 'warn')
+  assert.equal(hits[0].certainty, 'permission-excluded')
+  assert.equal(byCode(result, 'knowledge-boundary-hedged-claim').length, 0)
 })
 
 test('E 鲍勃声称自己早就知道：无法区分撒谎与越权，标记为待核实主张', () => {

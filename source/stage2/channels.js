@@ -177,10 +177,11 @@ export function closeChannel(state, channelId) {
 
 /**
  * 验证远程 H 的渠道证据。
- * 必须同时满足：渠道存在、消息属于该语义批次轮次、发送者一致、接收者在接收者列表、
+ * 必须同时满足：渠道存在、消息属于该语义批次轮次、发送者一致、候选引语与消息内容
+ * 逐字一致（GPT-02：同轮次回执只能证明该条消息的内容）、接收者在接收者列表、
  * 该接收者的回执为 read/answered。仅 in-person 走物理在场分支。
  */
-export function channelProof(state, { channelId, messageId, eventId, speakerId, hearerId } = {}) {
+export function channelProof(state, { channelId, messageId, eventId, speakerId, hearerId, quote } = {}) {
   if (!state || !Array.isArray(state.channels)) return { ok: false, reason: 'channels-unavailable' }
   const channel = channelId ? state.channels.find(item => item.id === channelId) : null
   if (!channel) return { ok: false, reason: 'channel-not-found' }
@@ -188,6 +189,12 @@ export function channelProof(state, { channelId, messageId, eventId, speakerId, 
   if (!message) return { ok: false, reason: 'message-not-found' }
   if (message.eventId !== eventId) return { ok: false, reason: 'message-event-mismatch' }
   if (message.speakerId !== speakerId) return { ok: false, reason: 'message-speaker-mismatch' }
+  // 回执绑定的是具体内容：候选引语必须与消息的显式 quote（缺省为 content）逐字相等。
+  // 未提供 quote 时保持旧调用兼容；提供时不允许用同轮次/同发送者的另一条消息顶替。
+  if (quote !== undefined && quote !== null && String(quote).length > 0) {
+    const boundText = text(message.quote) || String(message.content ?? '')
+    if (boundText !== String(quote)) return { ok: false, reason: 'message-quote-mismatch' }
+  }
   if (!message.recipientIds.includes(hearerId)) return { ok: false, reason: 'message-hearer-not-recipient' }
   const receipt = message.receipts?.[hearerId]
   if (!receipt || !RECEIVED_STATUSES.includes(receipt.status)) return { ok: false, reason: `receipt-${receipt?.status ?? 'missing'}` }

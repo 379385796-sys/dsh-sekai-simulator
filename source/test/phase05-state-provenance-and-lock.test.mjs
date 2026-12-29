@@ -353,8 +353,10 @@ function makeTinyTgz(entryName, content) {
 test('P5-LOCK: verify-release checks packageJsonSha256 against tarball package/package.json bytes, not source package.json', t => {
   const dir = mkdtempSync(join(tmpdir(), 'sekai-p5-lock-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const packagedPkg = `${JSON.stringify({ name: '@local/dsh-sekai-simulator', version: '1.1.0' }, null, 2)}\n`
-  const tgzName = 'local-dsh-sekai-simulator-1.1.0.tgz'
+  // v1.1.2 legacy 发布锁形状（含 name/build/host，无 sourceCorrespondence）：verify-release 仅对已冻结的
+  // v1.1.2 历史锁保留兼容核验；当前候选版本仍要求 build/name/host/sourceCorrespondence 全套字段。
+  const packagedPkg = `${JSON.stringify({ name: '@local/dsh-sekai-simulator', version: '1.1.2' }, null, 2)}\n`
+  const tgzName = 'local-dsh-sekai-simulator-1.1.2.tgz'
   const tgzBytes = makeTinyTgz('package/package.json', packagedPkg)
   const tgzPath = join(dir, tgzName)
   writeFileSync(tgzPath, tgzBytes)
@@ -365,7 +367,8 @@ test('P5-LOCK: verify-release checks packageJsonSha256 against tarball package/p
   const wManifestRaw = readFileSync(join(repoRoot, 'production-world', 'manifest.json'))
   const wManifest = JSON.parse(wManifestRaw.toString('utf8'))
   const lock = {
-    name: '@local/dsh-sekai-simulator', version: '1.1.0',
+    name: '@local/dsh-sekai-simulator', version: '1.1.2',
+    build: 'phase06-v1.1.2',
     rulePackId: rManifest.id, rulePackVersion: rManifest.version, rulePackFiles: rManifest.files.map(f => f.path),
     packageJsonSha256: sha(Buffer.from(packagedPkg)),
     sourcePackageJsonSha256: sha(readFileSync(join(repoRoot, 'package.json'))),
@@ -376,19 +379,19 @@ test('P5-LOCK: verify-release checks packageJsonSha256 against tarball package/p
       sectionTextSha256: wManifest.sectionTextSha256, sourceFrozenSha256: wManifest.sourceFrozenFile.sha256,
       files: wManifest.files.map(f => ({ id: f.id, path: f.path, sha256: f.sha256 })),
     },
-    host: { desktop: '0.3.0-rc.4' },
+    host: { desktop: '0.4.0-rc.1' },
   }
-  writeFileSync(join(dir, 'release-lock-1.1.0.json'), `${JSON.stringify(lock, null, 2)}\n`)
+  writeFileSync(join(dir, 'release-lock-1.1.2.json'), `${JSON.stringify(lock, null, 2)}\n`)
   writeFileSync(join(dir, 'SHA256SUMS.txt'), `${sha(tgzBytes)}  ${tgzName}\n`)
 
   const verifyScript = join(repoRoot, 'scripts', 'verify-release.mjs')
-  const okRun = spawnSync(process.execPath, [verifyScript, '--dir', dir, '--version', '1.1.0'], { encoding: 'utf8' })
+  const okRun = spawnSync(process.execPath, [verifyScript, '--dir', dir, '--version', '1.1.2'], { encoding: 'utf8' })
   assert.equal(okRun.status, 0, `${okRun.stdout}\n${okRun.stderr}`)
 
   // Reproduce supervisor failure: lock recorded repo source package.json hash instead of packaged entry hash
   const badLock = { ...lock, packageJsonSha256: sha(readFileSync(join(repoRoot, 'package.json'))) }
-  writeFileSync(join(dir, 'release-lock-1.1.0.json'), JSON.stringify(badLock))
-  const badRun = spawnSync(process.execPath, [verifyScript, '--dir', dir, '--version', '1.1.0'], { encoding: 'utf8' })
+  writeFileSync(join(dir, 'release-lock-1.1.2.json'), JSON.stringify(badLock))
+  const badRun = spawnSync(process.execPath, [verifyScript, '--dir', dir, '--version', '1.1.2'], { encoding: 'utf8' })
   assert.equal(badRun.status, 1)
   assert.ok(badRun.stderr.includes('tarball 内 package/package.json'))
 })

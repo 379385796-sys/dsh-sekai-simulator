@@ -49,7 +49,7 @@ const FRAGMENT = /[0-9]{3,}|[a-z]{3,}/giu
 // 让调用方退回 undetermined / none。
 const FUNCTION_CHARS = new Set('的了是在有和与及或就都也还把被给对从向于而且但则若这那其之个们着过很太又再才只我你他她它吗呢吧啊呀哪谁什么怎么')
 const OVERLAP_TOKEN = /[\u3400-\u9fff]|[a-z0-9]+/gu
-const overlapUnits = value => {
+export function overlapUnits(value) {
   const units = []
   for (const match of lower(value).matchAll(OVERLAP_TOKEN)) {
     const token = match[0]
@@ -58,6 +58,7 @@ const overlapUnits = value => {
   }
   return units
 }
+const NUMERIC = /^[a-z0-9]+$/u
 // 方向/位置对立刻意只做冲突否决：同一命题若把“北”改成“南”，即使其余字面高度重合也不得绑定。
 // 同义改写（“下面”/“底下”）不属于同一冲突组，仍由覆盖率决定。
 const CONTRAST_GROUPS = [
@@ -66,18 +67,33 @@ const CONTRAST_GROUPS = [
   new Set(['内', '外']), new Set(['进', '出']), new Set(['开', '关']),
 ]
 
-const overlapShape = (text, fact, { minFactUnits = 4, requireNumeric = true } = {}) => {
-  const factUnits = overlapUnits(fact?.proposition)
-  const textUnits = new Set(overlapUnits(text))
+/** 文本侧预计算：内容单元集合 + 出现的对照组成员下标，供同文档多条事实复用。 */
+export function contrastGroupIndexes(textUnits) {
+  const present = new Set()
+  for (const unit of textUnits) {
+    for (let i = 0; i < CONTRAST_GROUPS.length; i += 1) if (CONTRAST_GROUPS[i].has(unit)) present.add(i)
+  }
+  return present
+}
+
+/**
+ * 预计算形态的 overlapShape：factUnits 来自 overlapUnits(fact.proposition)，
+ * textUnits/textGroupsPresent 来自同一文档，避免每条事实重复分词与扫描对照表。
+ * 返回值与 overlapShape() 完全一致。
+ */
+export function overlapShapeFromPrepared(factUnits, textUnits, textGroupsPresent, { minFactUnits = 4, requireNumeric = true } = {}) {
   if (factUnits.length < minFactUnits) return null
   // 数字/拉丁词元（编号、金额、日期等）默认必须原样出现，不能被其他值替代。
   // 撤回关联允许短事实省略数值，但缺失数值只能产生 undetermined，不能直接绑定。
-  if (requireNumeric && factUnits.filter(unit => /^[a-z0-9]+$/u.test(unit)).some(unit => !textUnits.has(unit))) return null
-  for (const group of CONTRAST_GROUPS) {
+  if (requireNumeric) {
+    for (const unit of factUnits) if (NUMERIC.test(unit) && !textUnits.has(unit)) return null
+  }
+  for (let i = 0; i < CONTRAST_GROUPS.length; i += 1) {
+    const group = CONTRAST_GROUPS[i]
     const factInGroup = factUnits.filter(unit => group.has(unit))
     if (factInGroup.length === 0) continue
     if (factInGroup.some(unit => textUnits.has(unit))) continue
-    if ([...textUnits].some(unit => group.has(unit))) return null
+    if (textGroupsPresent.has(i)) return null
   }
   const shared = factUnits.filter(unit => textUnits.has(unit))
   return {
@@ -85,6 +101,65 @@ const overlapShape = (text, fact, { minFactUnits = 4, requireNumeric = true } = 
     factCoverage: shared.length / factUnits.length,
     textCoverage: shared.length / Math.max(1, textUnits.size),
   }
+}
+
+const overlapShape = (text, fact, options = {}) => {
+  const factUnits = overlapUnits(fact?.proposition)
+  const textUnits = new Set(overlapUnits(text))
+  return overlapShapeFromPrepared(factUnits, textUnits, contrastGroupIndexes(textUnits), options)
+}
+
+export function conservativeOverlapFromShape(shape) {
+  if (!shape) return null
+  const threshold = Math.max(4, Math.ceil(shape.factUnits.length * 0.85))
+  if (shape.shared.length < threshold || shape.factCoverage < 0.85) return null
+  return {
+    status: 'bound',
+    basis: 'conservative-overlap',
+    term: shape.shared.join(''),
+    key: shape.shared.join(' '),
+  }
+}
+
+export function partialOverlapFromShape(shape) {
+  if (!shape) return null
+  if (shape.shared.length < 3 || shape.factCoverage < 0.5 || shape.textCoverage < 0.3) return null
+  return {
+    status: 'undetermined',
+    basis: 'partial-overlap',
+    term: shape.shared.join(''),
+    key: shape.shared.join(' '),
+  }
+}
+
+export function weakOverlapFromShape(shape, excludedUnits) {
+  if (!shape) return null
+  const shared = shape.shared.filter(unit => !excludedUnits.has(unit))
+  if (shared.length === 0) return null
+  return {
+    status: 'undetermined',
+    basis: 'weak-overlap',
+    term: shared.join(''),
+    key: shared.join(' '),
+  }
+}
+
+export function retractionOverlapFromShape(shape, factUnitsFiltered, excludedUnits) {
+  if (factUnitsFiltered.length === 0 || !shape) return null
+  const shared = shape.shared.filter(unit => !excludedUnits.has(unit))
+  if (shared.length === 0) return null
+  const factCoverage = shared.length / factUnitsFiltered.length
+  const hasDistinctive = shared.some(unit => NUMERIC.test(unit))
+  const result = {
+    status: 'undetermined',
+    basis: 'retraction-overlap',
+    term: shared.join(''),
+    key: shared.join(' '),
+  }
+  if (factCoverage >= 0.85 || (shared.length >= 2 && factCoverage >= 0.6) || (hasDistinctive && shared.length >= 2 && factCoverage >= 0.4)) {
+    result.status = 'bound'
+  }
+  return result
 }
 
 /**
@@ -97,16 +172,7 @@ const overlapShape = (text, fact, { minFactUnits = 4, requireNumeric = true } = 
  * @returns {{status: 'bound', basis: 'conservative-overlap', term: string, key: string} | null}
  */
 export function conservativeOverlap(text, fact) {
-  const shape = overlapShape(text, fact)
-  if (!shape) return null
-  const threshold = Math.max(4, Math.ceil(shape.factUnits.length * 0.85))
-  if (shape.shared.length < threshold || shape.factCoverage < 0.85) return null
-  return {
-    status: 'bound',
-    basis: 'conservative-overlap',
-    term: shape.shared.join(''),
-    key: shape.shared.join(' '),
-  }
+  return conservativeOverlapFromShape(overlapShape(text, fact))
 }
 
 /**
@@ -118,15 +184,7 @@ export function conservativeOverlap(text, fact) {
  * @returns {{status: 'undetermined', basis: 'partial-overlap', term: string, key: string} | null}
  */
 export function partialOverlap(text, fact) {
-  const shape = overlapShape(text, fact)
-  if (!shape) return null
-  if (shape.shared.length < 3 || shape.factCoverage < 0.5 || shape.textCoverage < 0.3) return null
-  return {
-    status: 'undetermined',
-    basis: 'partial-overlap',
-    term: shape.shared.join(''),
-    key: shape.shared.join(' '),
-  }
+  return partialOverlapFromShape(overlapShape(text, fact))
 }
 
 /**
@@ -139,17 +197,8 @@ export function partialOverlap(text, fact) {
  * @returns {{status: 'undetermined', basis: 'weak-overlap', term: string, key: string} | null}
  */
 export function weakOverlap(text, fact, { names = [] } = {}) {
-  const shape = overlapShape(text, fact, { minFactUnits: 1 })
-  if (!shape) return null
   const excluded = new Set((Array.isArray(names) ? names : []).flatMap(name => overlapUnits(String(name ?? ''))))
-  const shared = shape.shared.filter(unit => !excluded.has(unit))
-  if (shared.length === 0) return null
-  return {
-    status: 'undetermined',
-    basis: 'weak-overlap',
-    term: shared.join(''),
-    key: shared.join(' '),
-  }
+  return weakOverlapFromShape(overlapShape(text, fact, { minFactUnits: 1 }), excluded)
 }
 
 /**
@@ -164,22 +213,7 @@ export function retractionOverlap(text, fact, { names = [] } = {}) {
   const excluded = new Set((Array.isArray(names) ? names : []).flatMap(name => overlapUnits(String(name ?? ''))))
   const factUnits = overlapUnits(fact?.proposition).filter(unit => !excluded.has(unit))
   if (factUnits.length === 0) return null
-  const shape = overlapShape(text, fact, { minFactUnits: 1, requireNumeric: false })
-  if (!shape) return null
-  const shared = shape.shared.filter(unit => !excluded.has(unit))
-  if (shared.length === 0) return null
-  const factCoverage = shared.length / factUnits.length
-  const hasDistinctive = shared.some(unit => /^[a-z0-9]+$/u.test(unit))
-  const result = {
-    status: 'undetermined',
-    basis: 'retraction-overlap',
-    term: shared.join(''),
-    key: shared.join(' '),
-  }
-  if (factCoverage >= 0.85 || (shared.length >= 2 && factCoverage >= 0.6) || (hasDistinctive && shared.length >= 2 && factCoverage >= 0.4)) {
-    result.status = 'bound'
-  }
-  return result
+  return retractionOverlapFromShape(overlapShape(text, fact, { minFactUnits: 1, requireNumeric: false }), factUnits, excluded)
 }
 
 /**
