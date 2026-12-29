@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 560" width="560" height="560" role="img" aria-label="四层能力结构（移动版）">
+  <title>四层能力结构（移动版）</title>
+  <defs>
+  <linearGradient id="bg-mob-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#101322"/>
+      <stop offset="100%" stop-color="#0B0E1A"/>
+    </linearGradient>
+    <marker id="arr-char-mob-dark" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#A594FF" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-world-mob-dark" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#5FD4C4" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-mem-mob-dark" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#E9BA6A" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-author-mob-dark" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#FF9382" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ink-mob-dark" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#B2B7D0" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+</defs>
+<rect x="0.5" y="0.5" width="559.0" height="559.0" rx="12" fill="url(#bg-mob-dark)" stroke="#313856" stroke-width="1"/><text x="20.0" y="38.0" fill="#ECEBF5" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18.4" font-weight="700" text-anchor="start">四层能力结构</text><text x="20.0" y="60.0" fill="#8088A8" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">从人物与世界，到证据治理与宿主原生协作</text><rect x="20.0" y="80.0" width="520.0" height="92.0" rx="9" fill="#181C30" stroke="#313856" stroke-width="1"/><rect x="20.0" y="80.0" width="520.0" height="3.0" rx="1.5" fill="#A594FF" stroke="none" stroke-width="1"/><circle cx="42.0" cy="112.0" r="4.5" fill="#A594FF" stroke="none" stroke-width="1"/><text x="56.0" y="117.0" fill="#A594FF" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">人物层</text><text x="40.0" y="145.0" fill="#B2B7D0" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">独立人物推演 · 多人物互动 · 动态人物系统 · 人物认知管理</text><rect x="20.0" y="186.0" width="520.0" height="92.0" rx="9" fill="#181C30" stroke="#313856" stroke-width="1"/><rect x="20.0" y="186.0" width="520.0" height="3.0" rx="1.5" fill="#5FD4C4" stroke="none" stroke-width="1"/><circle cx="42.0" cy="218.0" r="4.5" fill="#5FD4C4" stroke="none" stroke-width="1"/><text x="56.0" y="223.0" fill="#5FD4C4" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">世界层</text><text x="40.0" y="251.0" fill="#B2B7D0" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">世界事实 · 自然发展 · 人物—世界统一推演 · 连续性与历史证据</text><rect x="20.0" y="292.0" width="520.0" height="92.0" rx="9" fill="#181C30" stroke="#313856" stroke-width="1"/><rect x="20.0" y="292.0" width="520.0" height="3.0" rx="1.5" fill="#E9BA6A" stroke="none" stroke-width="1"/><circle cx="42.0" cy="324.0" r="4.5" fill="#E9BA6A" stroke="none" stroke-width="1"/><text x="56.0" y="329.0" fill="#E9BA6A" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">记忆与证据层</text><text x="40.0" y="357.0" fill="#B2B7D0" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">长期故事记忆 · 事实账本与证据 · 开放式资料支持 · 资料版本</text><rect x="20.0" y="398.0" width="520.0" height="92.0" rx="9" fill="#181C30" stroke="#313856" stroke-width="1"/><rect x="20.0" y="398.0" width="520.0" height="3.0" rx="1.5" fill="#FF9382" stroke="none" stroke-width="1"/><circle cx="42.0" cy="430.0" r="4.5" fill="#FF9382" stroke="none" stroke-width="1"/><text x="56.0" y="435.0" fill="#FF9382" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">宿主与协作层</text><text x="40.0" y="463.0" fill="#B2B7D0" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">Formal / Pure · 原生会话 · Billion Context 协同 · 推演环境治理</text>
+</svg>

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 750" width="560" height="750" role="img" aria-label="统一推演因果环（移动版）">
+  <title>统一推演因果环（移动版）</title>
+  <defs>
+  <linearGradient id="bg-mob-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FBFAF7"/>
+      <stop offset="100%" stop-color="#F3F1EB"/>
+    </linearGradient>
+    <marker id="arr-char-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#6C55DC" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-world-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#1F8A7E" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-mem-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#B57C25" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-author-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#D45B48" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ink-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#50576F" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+</defs>
+<rect x="0.5" y="0.5" width="559.0" height="749.0" rx="12" fill="url(#bg-mob-light)" stroke="#DCD8CE" stroke-width="1"/><text x="20.0" y="38.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18.4" font-weight="700" text-anchor="start">人物—世界统一推演</text><text x="20.0" y="60.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">人物动机、世界状态与历史证据共同决定下一步</text><rect x="20.0" y="84.0" width="520.0" height="68.0" rx="9" fill="#FFFFFF" stroke="#D45B48" stroke-width="1.1"/><rect x="20.0" y="84.0" width="4.0" height="68.0" rx="2" fill="#D45B48" stroke="none" stroke-width="1"/><text x="42.0" y="112.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">作者设定与输入</text><text x="42.0" y="135.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">引入事件 · 决定自己的行动</text><line x1="280.0" y1="154.0" x2="280.0" y2="176.0" stroke="#D45B48" stroke-width="1.5" stroke-linecap="round" marker-end="url(#arr-ink-mob-light)"/><rect x="20.0" y="180.0" width="520.0" height="68.0" rx="9" fill="#FFFFFF" stroke="#6C55DC" stroke-width="1.1"/><rect x="20.0" y="180.0" width="4.0" height="68.0" rx="2" fill="#6C55DC" stroke="none" stroke-width="1"/><text x="42.0" y="208.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">人物自主推演</text><text x="42.0" y="231.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">性格 · 认知 · 关系 · 动机</text><line x1="280.0" y1="250.0" x2="280.0" y2="272.0" stroke="#6C55DC" stroke-width="1.5" stroke-linecap="round" marker-end="url(#arr-ink-mob-light)"/><rect x="20.0" y="276.0" width="520.0" height="68.0" rx="9" fill="#FFFFFF" stroke="#1F8A7E" stroke-width="1.1"/><rect x="20.0" y="276.0" width="4.0" height="68.0" rx="2" fill="#1F8A7E" stroke="none" stroke-width="1"/><text x="42.0" y="304.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">世界自然演化</text><text x="42.0" y="327.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">环境 · 设施 · 规则 · 传闻</text><line x1="280.0" y1="346.0" x2="280.0" y2="368.0" stroke="#1F8A7E" stroke-width="1.5" stroke-linecap="round" marker-end="url(#arr-ink-mob-light)"/><rect x="20.0" y="372.0" width="520.0" height="68.0" rx="9" fill="#FFFFFF" stroke="#B57C25" stroke-width="1.1"/><rect x="20.0" y="372.0" width="4.0" height="68.0" rx="2" fill="#B57C25" stroke="none" stroke-width="1"/><text x="42.0" y="400.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">历史证据与账本</text><text x="42.0" y="423.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">确认事实 · 记忆 · 时序</text><rect x="20.0" y="474.0" width="520.0" height="76.0" rx="9" fill="#F6F4EF" stroke="#DCD8CE" stroke-width="1"/><text x="38.0" y="500.0" fill="#B57C25" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.9" font-weight="700" text-anchor="start">边界</text><text x="38.0" y="524.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">Scene Seed 与历史证据提供连续约束，不替代作者设定权，</text><text x="38.0" y="542.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">也不改写人物内心或代替人物行动。</text>
+</svg>

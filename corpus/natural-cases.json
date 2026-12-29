@@ -1,0 +1,42 @@
+{
+  "_disclosure": "合成重建夹具（非历史原件）。历史 corpus/natural-cases.json 不可得；本文件按现行 dialogue/communication 生产 API 与测试契约最小重建，expected 为按对话规则手写推导的期望听闻集合，不是从生产输出回抄的历史快照。",
+  "v2Revisions": {},
+  "cases": [
+    {
+      "id": "direct",
+      "body": "许诚对叶宁说：“明天改走东侧路线，通知码是石径九。”",
+      "present": ["许诚", "叶宁"],
+      "state": "NPC可以正常自主交流。",
+      "expected": [
+        { "speaker": "xu", "who": "ye", "text": "明天改走东侧路线，通知码是石径九。" }
+      ]
+    },
+    {
+      "id": "bystander",
+      "body": "许诚说：“明天改走东侧路线，通知码是石径九。”叶宁听见了。",
+      "present": ["许诚", "叶宁"],
+      "state": "NPC可以正常自主交流。",
+      "expected": [
+        { "speaker": "xu", "who": "ye", "text": "明天改走东侧路线，通知码是石径九。" }
+      ]
+    },
+    {
+      "id": "lie",
+      "body": "叶宁对程安说：“明天改走西侧路线，通知码是红桥五。”",
+      "present": ["叶宁", "程安"],
+      "state": "NPC可以正常自主交流。",
+      "expected": [
+        { "speaker": "ye", "who": "cheng", "text": "明天改走西侧路线，通知码是红桥五。" }
+      ]
+    },
+    {
+      "id": "quoted-author",
+      "body": "叶宁对程安说：“听作者说，‘明天改走北侧路线，通知码是松桥六。’”",
+      "present": ["叶宁", "程安"],
+      "state": "NPC可以正常自主交流。",
+      "expected": [
+        { "speaker": "ye", "who": "cheng", "text": "听作者说，‘明天改走北侧路线，通知码是松桥六。’" }
+      ]
+    }
+  ]
+}

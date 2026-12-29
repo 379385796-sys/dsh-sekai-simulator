@@ -1,0 +1,49 @@
+{
+  "name": "@local/dsh-sekai-simulator",
+  "version": "1.0.1-beta.4",
+  "private": true,
+  "type": "module",
+  "description": "SEKAI 运行规则与故事装配服务（Stage 1 R2）；根清单为唯一包身份。",
+  "license": "MIT",
+  "main": "index.js",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
+    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5",
+    "@deepseek-ai/dsh-scope": "0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.5"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./agent": "./agent.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/en.json": "./locale/en.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "dependencies": {
+    "zod": "4.4.3"
+  },
+  "bundledDependencies": [
+    "zod"
+  ]
+}

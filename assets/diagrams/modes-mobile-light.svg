@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 560" width="560" height="560" role="img" aria-label="Formal 与 Pure（移动版）">
+  <title>Formal 与 Pure（移动版）</title>
+  <defs>
+  <linearGradient id="bg-mob-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FBFAF7"/>
+      <stop offset="100%" stop-color="#F3F1EB"/>
+    </linearGradient>
+    <marker id="arr-char-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#6C55DC" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-world-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#1F8A7E" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-mem-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#B57C25" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-author-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#D45B48" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ink-mob-light" viewBox="0 0 10 10" refX="8.5" refY="5"
+      markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="#50576F" stroke-width="1.6"
+      stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+</defs>
+<rect x="0.5" y="0.5" width="559.0" height="559.0" rx="12" fill="url(#bg-mob-light)" stroke="#DCD8CE" stroke-width="1"/><text x="20.0" y="38.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="18.4" font-weight="700" text-anchor="start">Formal / Pure · 两种视角</text><text x="20.0" y="60.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">创建故事前选择，创建后不可变</text><rect x="20.0" y="80.0" width="520.0" height="156.0" rx="10" fill="#FFFFFF" stroke="#6C55DC" stroke-width="1.1"/><rect x="20.0" y="80.0" width="520.0" height="3.0" rx="1.5" fill="#6C55DC" stroke="none" stroke-width="1"/><rect x="40.0" y="100.0" width="92.0" height="26.0" rx="6" fill="#EDE9FE" stroke="none" stroke-width="1"/><text x="86.0" y="118.0" fill="#6C55DC" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="14.3" font-weight="700" text-anchor="middle" letter-spacing="1">FORMAL</text><text x="148.0" y="119.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">正式推演</text><line x1="40.0" y1="140.0" x2="520.0" y2="140.0" stroke="#E9E5DC" stroke-width="1" stroke-linecap="round"/><text x="40.0" y="166.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.9" font-weight="400" text-anchor="start">作者可承担角色与主视角；角色台词、行动与心理描写</text><text x="40.0" y="188.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.9" font-weight="400" text-anchor="start">；适合二创、Roleplay 与原创叙事</text><rect x="20.0" y="256.0" width="520.0" height="156.0" rx="10" fill="#FFFFFF" stroke="#1F8A7E" stroke-width="1.1"/><rect x="20.0" y="256.0" width="520.0" height="3.0" rx="1.5" fill="#1F8A7E" stroke="none" stroke-width="1"/><rect x="40.0" y="276.0" width="92.0" height="26.0" rx="6" fill="#E1F4F0" stroke="none" stroke-width="1"/><text x="86.0" y="294.0" fill="#1F8A7E" font-family="'Segoe UI','Helvetica Neue',Arial,sans-serif" font-size="14.3" font-weight="700" text-anchor="middle" letter-spacing="1">PURE</text><text x="148.0" y="295.0" fill="#1D2138" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="17.4" font-weight="700" text-anchor="start">纯净推演</text><line x1="40.0" y1="316.0" x2="520.0" y2="316.0" stroke="#E9E5DC" stroke-width="1" stroke-linecap="round"/><text x="40.0" y="342.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.9" font-weight="400" text-anchor="start">无固定主视角，第三人称公共连续历史；适合观察式推</text><text x="40.0" y="364.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.9" font-weight="400" text-anchor="start">演与群像</text><rect x="20.0" y="444.0" width="520.0" height="94.0" rx="8" fill="#F6F4EF" stroke="#DCD8CE" stroke-width="1"/><circle cx="40.0" cy="472.0" r="4.5" fill="#B57C25" stroke="none" stroke-width="1"/><text x="56.0" y="477.0" fill="#B57C25" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="16.1" font-weight="700" text-anchor="start">共用同一套核心</text><text x="40.0" y="502.0" fill="#50576F" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.6" font-weight="400" text-anchor="start">事实账本 · 人物认知 · 记忆 · 资料 · 上下文治理</text><text x="40.0" y="524.0" fill="#7B8299" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Hiragino Sans GB',sans-serif" font-size="14.3" font-weight="400" text-anchor="start">正式规则不扩展到 Pure；跨模式请求返回 409</text>
+</svg>

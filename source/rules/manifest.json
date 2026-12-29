@@ -1,0 +1,55 @@
+{
+  "id": "synthetic-formal-v1",
+  "name": "合成规则包 v1",
+  "version": "2026-11-03",
+  "description": "Phase 1 开发验证用合成规则包；不含任何真实推演准则内容。正式接入时替换为作者规则原文。",
+  "files": [
+    {
+      "id": "core",
+      "path": "synthetic-rules.v1.txt",
+      "role": "core",
+      "order": 10,
+      "version": "v1"
+    },
+    {
+      "id": "calltable",
+      "path": "synthetic-calltable.v1.txt",
+      "role": "calltable",
+      "order": 20,
+      "version": "v1"
+    },
+    {
+      "id": "pure-calltable",
+      "path": "synthetic-pure-calltable.v1.txt",
+      "role": "calltable",
+      "order": 20,
+      "version": "v1"
+    },
+    {
+      "id": "pure-guide",
+      "path": "synthetic-pure-guide.v1.txt",
+      "role": "core",
+      "order": 10,
+      "version": "v1"
+    },
+    {
+      "id": "scene-seed",
+      "path": "synthetic-scene-seed.v1.txt",
+      "role": "scene",
+      "order": 30,
+      "version": "v1"
+    }
+  ],
+  "modes": [
+    {
+      "id": "formal",
+      "name": "正式",
+      "include": ["core", "calltable", "scene-seed"]
+    },
+    {
+      "id": "pure",
+      "name": "纯角色",
+      "include": ["pure-calltable", "pure-guide", "scene-seed"]
+    }
+  ]
+}

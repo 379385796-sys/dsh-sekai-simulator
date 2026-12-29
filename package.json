@@ -1,0 +1,74 @@
+{
+  "name": "@local/dsh-sekai-simulator",
+  "version": "1.1.2",
+  "private": true,
+  "type": "module",
+  "description": "SEKAI Simulator：面向 DeepSeek Harness 的二次创作、Roleplay 与长期人物—世界统一推演引擎。",
+  "license": "MIT",
+  "main": "./source/index.js",
+  "icon": "./source/sekai-ui/cover.webp",
+  "exports": {
+    ".": "./source/index.js",
+    "./agent": "./source/agent.js",
+    "./client": "./source/client.js",
+    "./package.json": "./package.json",
+    "./locale/en.json": "./source/locale/en.json",
+    "./icon": "./source/sekai-ui/cover.webp",
+    "./assets/*": "./source/sekai-ui/*"
+  },
+  "files": [
+    "source/**/*.js",
+    "source/**/*.mjs",
+    "source/**/*.json",
+    "source/**/*.txt",
+    "source/**/*.webp",
+    "source/cordis.patch.yml",
+    "!source/test/**",
+    "!source/rules/**",
+    "!source/README.md",
+    "!source/THIRD_PARTY_NOTICES.md",
+    "!source/package.json",
+    "production-rules/**",
+    "production-world/**",
+    "docs/INSTALL.zh-CN.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "THIRD_PARTY_LICENSES/**"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./source/cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "0.4.0-rc.1",
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-scope": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1"
+  },
+  "dependencies": {
+    "zod": "4.4.3"
+  }
+}

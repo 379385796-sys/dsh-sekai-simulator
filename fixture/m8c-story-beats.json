@@ -1,0 +1,4 @@
+{
+  "_disclosure": "合成重建夹具（非历史原件）。历史 fixture/m8c-story-beats.json 不可得；源 captures/ 亦不在树中，realWire 循环对缺失历史 wire 显式 skip（历史原始证据缺失，不计为通过）。本文件只保留场景测试需要的八拍编号。",
+  "beats": [{ "n": 1 }, { "n": 2 }, { "n": 3 }, { "n": 4 }, { "n": 5 }, { "n": 6 }, { "n": 7 }, { "n": 8 }]
+}

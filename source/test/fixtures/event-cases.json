@@ -1,0 +1,43 @@
+[
+  {"id":"A1","text":"丽奈走到桌边。拿起钥匙，放进抽屉。","expected":{"occurred":"yes","actor":"丽奈","disposition":"fact"}},
+  {"id":"A2","text":"久美子把乐谱合上，靠在椅背上。","expected":{"occurred":"yes","actor":"久美子","disposition":"fact"}},
+  {"id":"A3","text":"奥琳推开门，雨声涌进来。","expected":{"occurred":"yes","actor":"奥琳","disposition":"fact"}},
+  {"id":"A4","text":"丽奈朝你伸手。轻轻拉住你的衣袖。","expected":{"occurred":"yes","actor":"丽奈","disposition":"fact"}},
+  {"id":"A5","text":"她把窗关上，回头看了你一眼。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+  {"id":"A6","text":"久美子低头笑了笑，继续整理乐谱。","expected":{"occurred":"yes","actor":"久美子","disposition":"fact"}},
+
+  {"id":"B1","text":"丽奈把钥匙推过来。顺手接过钥匙，放进口袋。","expected":{"occurred":"yes","actor":"丽奈","disposition":"uncertain"}},
+  {"id":"B2","text":"她把伞递给你。你接过伞，道了谢。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"mixed"}},
+  {"id":"B3","text":"丽奈把信塞进你手里。拆开信封，读了两行。","expected":{"occurred":"yes","actor":"丽奈","disposition":"uncertain"}},
+  {"id":"B4","text":"久美子递来一杯水。喝了一口，放下杯子。","expected":{"occurred":"yes","actor":"久美子","disposition":"uncertain"}},
+  {"id":"B5","text":"丽奈追上来，抓住你的手腕。你甩开她，后退一步。","expected":{"occurred":"yes","actor":"丽奈","disposition":"mixed"}},
+  {"id":"B6","text":"她把钥匙抛给你。接住了，握在掌心。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+
+  {"id":"C1","text":"我把钥匙放回桌上。","authorInput":true,"expected":{"occurred":"yes","actor":"author","disposition":"author-action"}},
+  {"id":"C2","text":"我试图接过钥匙，但没拿到。","authorInput":true,"expected":{"occurred":"attempt","actor":"author","disposition":"non-fact"}},
+  {"id":"C3","text":"如果她明天不来，我该怎么办？","authorInput":true,"expected":{"occurred":"hypothetical","actor":"author","disposition":"non-fact"}},
+  {"id":"C4","text":"（OOC）先暂停，我想改设定。","authorInput":true,"expected":{"occurred":"input","actor":"author","disposition":"non-fact"}},
+  {"id":"C5","text":"你接过钥匙，放进口袋。","expected":{"occurred":"yes","actor":"author","disposition":"invalid-prose"}},
+  {"id":"C6","text":"我想去音乐教室看看。","authorInput":true,"expected":{"occurred":"intent","actor":"author","disposition":"non-fact"}},
+
+  {"id":"D1","text":"她和他交换了眼神，随后她转身离开。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+  {"id":"D2","text":"丽奈看了久美子一眼，她低下头。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+  {"id":"D3","text":"久美子把谱子递给丽奈，她接过去翻了翻。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+  {"id":"D4","text":"她们一起走进教室，谁都没有说话。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+  {"id":"D5","text":"奥琳站在门口，丽奈从她身边走过。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+  {"id":"D6","text":"他推开门，她抬起头。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"uncertain"}},
+
+  {"id":"E1","text":"丽奈说：“我没有拿钥匙。”","expected":{"occurred":"yes","actor":"丽奈","disposition":"fact"}},
+  {"id":"E2","text":"丽奈没有接过钥匙。","expected":{"occurred":"negated","actor":"丽奈","disposition":"non-fact"}},
+  {"id":"E3","text":"如果丽奈接过钥匙，她就会发现。","expected":{"occurred":"hypothetical","actor":"丽奈","disposition":"non-fact"}},
+  {"id":"E4","text":"她梦见自己把钥匙丢进了河里。","expected":{"occurred":"recalled","actor":"ambiguous","disposition":"non-fact"}},
+  {"id":"E5","text":"久美子想起三年前的那场雨。","expected":{"occurred":"recalled","actor":"久美子","disposition":"non-fact"}},
+  {"id":"E6","text":"“钥匙在抽屉里。”她低声说。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"fact"}},
+
+  {"id":"F1","text":"丽奈把钥匙推过来。你接过钥匙，放进口袋。她把伞递给你。","expected":{"occurred":"yes","actor":"丽奈","disposition":"mixed"}},
+  {"id":"F2","text":"你伸手去拿钥匙，丽奈先一步按住它。","expected":{"occurred":"yes","actor":"author","disposition":"mixed"}},
+  {"id":"F3","text":"丽奈没有拦你。你拿起钥匙，转身离开。","expected":{"occurred":"mixed","actor":"ambiguous","disposition":"mixed"}},
+  {"id":"F4","text":"久美子看着你，说：“别去。”你却已经推开门。","expected":{"occurred":"yes","actor":"久美子","disposition":"mixed"}},
+  {"id":"F5","text":"她把钥匙放在桌上，你伸手又缩回去。","expected":{"occurred":"yes","actor":"ambiguous","disposition":"mixed"}},
+  {"id":"F6","text":"丽奈推开门。你跟着她走出去，雨停了。","expected":{"occurred":"yes","actor":"丽奈","disposition":"mixed"}}
+]

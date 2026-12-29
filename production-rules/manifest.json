@@ -1,0 +1,62 @@
+{
+  "schema": "sekai-rule-pack/2",
+  "id": "author-production-r3-2026-12-15",
+  "name": "SEKAI 作者运行规则包 R3",
+  "version": "2026-12-15.r3",
+  "description": "基于新版推演机制的编译运行包；仅含运行所需规则与完整性信息，不包含作者研究原稿或旧版原稿。",
+  "source": {
+    "kind": "private-author-compilation",
+    "revision": "2026-12-15-r3",
+    "manuscriptDistributed": false
+  },
+  "files": [
+    {
+      "id": "formal",
+      "path": "formal.runtime.txt",
+      "role": "core",
+      "order": 10,
+      "version": "2026-12-15.r3",
+      "chars": 19709,
+      "lines": 433,
+      "sha256": "62f1464df3f0ea5d57a1c361404e06d7bc99e0de71445a25a8351dab42ba01d8"
+    },
+    {
+      "id": "pure",
+      "path": "pure.runtime.txt",
+      "role": "core",
+      "order": 20,
+      "version": "2026-12-15.r3",
+      "chars": 15291,
+      "lines": 432,
+      "sha256": "59f32830290d9f16ec59733edd946ae7d89dca818b40ff2efda24f6bbcfc13a5"
+    },
+    {
+      "id": "scene-seed",
+      "path": "scene-seed.runtime.txt",
+      "role": "scene",
+      "order": 30,
+      "version": "2026-12-15.r3",
+      "chars": 2336,
+      "lines": 73,
+      "sha256": "b808c9f203decc2d9923bf7087d83ae5b0f23fd288c055b04abfa95e1e8e12ac"
+    }
+  ],
+  "modes": [
+    {
+      "id": "formal",
+      "name": "正式",
+      "include": [
+        "formal",
+        "scene-seed"
+      ]
+    },
+    {
+      "id": "pure",
+      "name": "纯角色",
+      "include": [
+        "pure",
+        "scene-seed"
+      ]
+    }
+  ]
+}

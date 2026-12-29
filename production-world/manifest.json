@@ -1,0 +1,41 @@
+{
+  "schema": "sekai-world-addendum/1",
+  "id": "author-world-v05-r2-frozen",
+  "version": "2026-12-27.world-r2.1",
+  "rulePackR3Unchanged": true,
+  "modes": [
+    "formal",
+    "pure"
+  ],
+  "sourceFrozenFile": {
+    "sha256": "6870e6ece8fa2954b321f638769373658bc39d68cc6614b832ce109a2113552f",
+    "normativeBodySha256": "a269a913b90284a070789c79b77e4990beba929d42f57450a2a443e1de8bca82"
+  },
+  "sectionTextSha256": "3f5f19d915d059877287df10f68a7960bde2be7af25239a0720e524d6f05053f",
+  "files": [
+    {
+      "id": "world",
+      "path": "world.runtime.txt",
+      "order": 10,
+      "section": true,
+      "sha256": "e47cee0a80ea02170fd81471dc7bbaf96175bd2d4a2e1328de7bbeb7be6a8ae0",
+      "chars": 2986
+    },
+    {
+      "id": "bridge",
+      "path": "bridge.runtime.txt",
+      "order": 20,
+      "section": true,
+      "sha256": "2f1c2fe2f2b8ec89a0b824cbf4055768641ae4e83e766dfb18f6e5b8fa25987b",
+      "chars": 565
+    },
+    {
+      "id": "inputPermission",
+      "path": "input-permission.runtime.txt",
+      "order": 30,
+      "section": false,
+      "sha256": "593efc25caea21e90fd8db3432bc4ed539b68ae2a42803752a15f55def5b61d9",
+      "chars": 197
+    }
+  ]
+}

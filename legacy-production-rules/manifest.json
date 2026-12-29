@@ -1,0 +1,78 @@
+{
+  "id": "author-production-2026-11-03",
+  "name": "作者生产准则包（v6.1.3 回滚版）",
+  "version": "2026-11-03",
+  "description": "按生产目录实际文件接入：总则 v6.1.3、角色推演调用表 v1.6.1、纯角色指南 v1.1.5、纯角色调用表 v1.3.3、场景种子卡 v1.4.1。v6.1.4–v6.1.6 为历史归档，不接入。轻量版 v5.1v5 不经正式/纯角色调用表，不放入本包。",
+  "files": [
+    {
+      "id": "general",
+      "path": "角色推演总则 v6.1.3.txt",
+      "role": "core",
+      "order": 10,
+      "version": "v6.1.3",
+      "chars": 14985,
+      "lines": 312,
+      "sha256": "5b539218d9987c1d4341c79a207d7d4e19c00b6925ab5de7b2db41e757facb3d"
+    },
+    {
+      "id": "calltable",
+      "path": "角色推演调用表 v1.6.1.txt",
+      "role": "calltable",
+      "order": 20,
+      "version": "v1.6.1",
+      "chars": 1685,
+      "lines": 44,
+      "sha256": "08349c891e543c3bbe002225d5185173e0ae6febfce4085017918ddb112f535b"
+    },
+    {
+      "id": "scene-seed",
+      "path": "角色推演场景种子卡 v1.4.1.txt",
+      "role": "scene",
+      "order": 30,
+      "version": "v1.4.1",
+      "chars": 2223,
+      "lines": 70,
+      "sha256": "ff224d176c26861bb2895704c623aaf419d553e36eb86ceaa94bf20ab373521a"
+    },
+    {
+      "id": "pure-guide",
+      "path": "纯角色推演指南 v1.1.5.txt",
+      "role": "core",
+      "order": 10,
+      "version": "v1.1.5",
+      "chars": 5594,
+      "lines": 168,
+      "sha256": "44da192d9dfca9bc6e672b7ca6516cab96bdf1cee0a3eba10d8ddffb374ba206"
+    },
+    {
+      "id": "pure-calltable",
+      "path": "纯角色推演调用表 v1.3.3.txt",
+      "role": "calltable",
+      "order": 20,
+      "version": "v1.3.3",
+      "chars": 1715,
+      "lines": 70,
+      "sha256": "2e750beb2239a0c816a496c5f7d5d190c261aaf8b251013692c597fb73008aed"
+    }
+  ],
+  "modes": [
+    {
+      "id": "formal",
+      "name": "正式",
+      "include": [
+        "general",
+        "calltable",
+        "scene-seed"
+      ]
+    },
+    {
+      "id": "pure",
+      "name": "纯角色",
+      "include": [
+        "pure-guide",
+        "pure-calltable",
+        "scene-seed"
+      ]
+    }
+  ]
+}

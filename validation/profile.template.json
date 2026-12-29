@@ -1,0 +1,20 @@
+{
+  "name": "dsh-profile-sekai-beta1-validation",
+  "private": true,
+  "dependencies": {
+    "@local/dsh-sekai-simulator": "__SEKAI_TARBALL_FILE_URL__",
+    "@restregular/dsh-memory": "0.47.0",
+    "billion-context": "0.1.218"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "billion-context",
+        "@restregular/dsh-memory",
+        "@local/dsh-sekai-simulator"
+      ]
+    }
+  }
+}
