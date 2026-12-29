@@ -147,7 +147,7 @@
     "source/test/world-addendum-pack.test.mjs",
     "source/test/world-context-continuity.test.mjs"
   ],
-  "minimumTotalTests": 1405,
+  "minimumTotalTests": 1406,
   "allowedSkips": [
     {
       "name": "M8-H 装配出的 scene 段与 M8-G 八拍真实 wire 逐字一致",
