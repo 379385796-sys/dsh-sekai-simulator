@@ -57,11 +57,21 @@ export const contextProjection = {
   },
 }
 
+export function contextTextOf(parts) {
+  if (!parts) return ''
+  const order = parts.stage2?.enabled === true ? STAGE2_FIELDS : fields
+  return order.map(key => parts[key] ?? '').filter(Boolean).join('\n\n')
+}
+
+export function contextTextHashOf(parts) {
+  return digest(contextTextOf(parts))
+}
+
 export function prepareContext(sessionId, parts, position = {}) {
   if (!parts) return null
   const stage2 = parts.stage2?.enabled === true
   const order = stage2 ? STAGE2_FIELDS : fields
-  const text = order.map(key => parts[key] ?? '').filter(Boolean).join('\n\n')
+  const text = contextTextOf(parts)
   if (!text) return null
   // Scope and source revisions are identities, never authority certifications.
   const revisions = {
@@ -142,13 +152,36 @@ export function reusableContext(session, state, desired) {
  * claim: only the derived message with matching hash/revision proves the surface
  * still carries exactly that frame. Any doubt is reported, never silently reused.
  */
-export function verifyReusedContext(session, state, entry) {
+/**
+ * Metadata-only churn candidate: the active frame was rendered from the exact same
+ * field text this step just derived fresh (`textHash`), while broad source revisions
+ * (ledger append, story metadata, turn-age counters) moved on. Callers must still
+ * pass expectedTextHash = contextTextHashOf(currentParts) to verifyReusedContext so
+ * the retained surface message is proven byte-identical to THIS step's fresh view.
+ */
+export function reusableContentIdenticalContext(session, state, desired) {
+  if (!desired || !state || !Array.isArray(state.active) || state.active.length !== 1) return null
+  const entry = state.active[0]
+  if (!entry || entry.hash !== desired.source.textHash) return null
+  if (entry.sessionId !== String(session.id)) return null
+  if (entry.storyId !== desired.source.storyId) return null
+  // The retained message keeps its original identity metadata (revision,
+  // ledgerSeq, createdTurn/Step). Those fields record when the frame was
+  // written; they are not a claim that the surrounding state is still current.
+  // Callers must re-prove the surface text against this step's fresh parts via
+  // verifyReusedContext and must not reuse a frame already scheduled for
+  // retirement (restore or deactivation).
+  return entry
+}
+
+export function verifyReusedContext(session, state, entry, expectedTextHash) {
   const active = Array.isArray(state?.active) ? state.active : []
   const unique = Boolean(entry) && active.length === 1 && active[0].seq === entry.seq && active[0].revision === entry.revision
   const nodes = new Set(session.surface.nodes)
   const message = unique && nodes.has(entry.seq) ? session.deriveMessages().find(item => item.id === entry.id) : undefined
   const verified = Boolean(unique && message && isOwnedContext(message) &&
-    message.source.textHash === entry.hash && message.source.revision === entry.revision &&
+    message.source.textHash === entry.hash && (expectedTextHash === undefined || message.source.textHash === expectedTextHash) &&
+    message.source.revision === entry.revision &&
     message.source.sessionId === String(session.id) && message.source.storyId === entry.storyId)
   return verified
     ? { verified: true, unresolved: [] }

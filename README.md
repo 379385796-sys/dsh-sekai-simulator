@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="CHANGELOG.md"><img src="assets/badges/version.svg" alt="version v1.1.1" width="146"></a>
+  <a href="CHANGELOG.md"><img src="assets/badges/version.svg" alt="version v1.1.2" width="150"></a>
   <a href="#安装与升级"><img src="assets/badges/host.svg" alt="verified host DSH Desktop 0.4.0-rc.1 / Windows" width="232"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="license MIT" width="112"></a>
   <a href="#一种不同的故事体验"><img src="assets/badges/engine.svg" alt="Character–World Unified Simulation" width="212"></a>
@@ -44,7 +44,7 @@
 </table>
 
 > [!NOTE]
-> **v1.1.1 — DSH 0.4.0-rc.1 兼容维护（正式发行）：** 基于 v1.1.0 正式源码适配 DeepSeek Harness Desktop 0.4.0-rc.1；只更新宿主声明与受影响的原生接口，产品功能、推演规则、数据格式与故事数据不变。发行资产见 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 与本仓库 `release/` 目录；[GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 与更早版本的 Tag、Release、资产保持冻结。改动、验证范围与已知边界见 [CHANGELOG.md](CHANGELOG.md) v1.1.1 节。
+> **v1.1.2 — Simulation Optimization（正式发行）：** 基于 v1.1.1，面向 DeepSeek Harness Desktop **0.4.0-rc.1 / Windows**，保留同一生产规则、世界附录、Formal / Pure 模式不可变与数据兼容边界。发行三件套见 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2)（本仓库 `release/` 保留同版）：`local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt` 与 `release-lock-1.1.2.json`；实际字节数与 SHA-256 以这些文件为准。v1.1.1、v1.1.0 及更早版本的 Tag、Release 与资产保持冻结。改动、验证范围与已知边界见 [CHANGELOG.md](CHANGELOG.md) v1.1.2 节。
 
 ---
 
@@ -571,8 +571,9 @@ Formal 并不要求你每次输入都必须控制作者角色；具体行为以�
 
 ### 已验证环境与兼容范围
 
-- **当前兼容宿主**：DeepSeek Harness Desktop **0.4.0-rc.1 / Windows**（`engines.dsh` 精确声明 `0.4.0-rc.1`）。v1.1.1 只面向该宿主版本做兼容维护；v1.1.0 及更早版本的历史验收与发行记录保持冻结。本包不声明支持 0.3.0-rc.4（请继续使用 v1.1.0）、其他 0.4.0 预发布、未来 0.4.0 正式版或 macOS / Linux。
-- **包声明的依赖范围**：v1.1.1 的 `peerDependencies` 与实测宿主对齐：`@deepseek-ai/cordis` `4.3.0`，`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-tools` 均 `0.4.0-rc.1`。DSH 0.4.0-rc.1 的插件准入以 `engines.dsh` 判定；不匹配的宿主不会加载本包，也不提供绕过开关。
+- **当前兼容宿主**：DeepSeek Harness Desktop **0.4.0-rc.1 / Windows**（`engines.dsh` 精确声明 `0.4.0-rc.1`）。v1.1.2 与 v1.1.1 均面向该宿主版本；v1.1.0 及更早版本的历史验收与发行记录保持冻结。本包不声明支持 0.3.0-rc.4（请继续使用 v1.1.0）、其他 0.4.0 预发布、未来 0.4.0 正式版或 macOS / Linux。
+- **包声明的依赖范围**：v1.1.2 与 v1.1.1 的 `peerDependencies` 相同，并与实测宿主对齐：`@deepseek-ai/cordis` `4.3.0`，`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-scope`、`@deepseek-ai/dsh-tools` 均 `0.4.0-rc.1`。DSH 0.4.0-rc.1 的插件准入以 `engines.dsh` 判定；不匹配的宿主不会加载本包，也不提供绕过开关。
+- **v1.1.2 的变化范围**：在 v1.1.1 的宿主兼容基线上做推演效率与上下文治理优化——仅对 SEKAI Agent 移除重复内联的 CUA 操作说明段（工具 schema 保留）、正文逐字一致时安全复用活动上下文帧、语义整理采用低推理并仅在确认请求未分发时允许一次有界回退、修复恢复守卫下复用与退休交错（含未决退休的恢复状态与水位的失败路径）、长期语义整理对损坏 pass 的覆盖/水位边界，并修复并完善设置页与故事数据维护界面。语义门禁补齐严格同句说话人归属：直接言语主体优先（含“动作句后冒号引出引语”的 `pre-action-tag` 归属）；受语/介引句只有在没有第三具名主语或后续发言时保留旧主语推断（“叫/喊 + 了一声/着他的名字”等动作或受事不计作直接引语谓词，避免把正确旧主语误拒），受话/观察对象为无名者或多人时不会误判为未具名发言主体；分句主语先去掉“然后/随后/接着/于是”等连接词并剥离已列时间状语（含“过了一会儿/好一阵子/不一会儿/半晌/片刻/顿了一下/过了很久/几分钟/几秒钟/半小时/一会儿工夫”等及无逗号变体；仍按显式词表与数量单位组合处理，不是任意句子解析），再从右向左按最后主语分句判断、逗号后具名换主语、声音线索、仅在段首且无其他归属时的直接反应动作，以及仅当上一段可唯一确定发言主体并以冒号收尾时的跨段引介（`pre-paragraph-attribution`）；开头为感知、未具名或换主语时不沿用旧主语，上一段以引语结束或没有具名主语时只阻断跨段归属，不因此拒绝全部候选。相邻引语按标签位置分别归属：上一引语后的逗号 post-tag 仅在其后直接接新引语时归属新引语，同人续说保留；但标签后的 after-tag 出现新主语起句（如“叶宁低头”）时旧标签只归前一引语，不作后一引语的 pre；标签后还有另一发言时按句法取最近前置主语，后一引语的直接归属不得回灌前一引语；对感知/听闻/书写等非发言动词、否定、称呼语和不可靠代词作保守处理；当前段发言主语为未具名者（含“有人/其中一个居民/一名居民/其中一人/旁边的男人/门外的男人/人群里有人/大家”等修饰或限定主语，以及“笑了一声/笑了笑/点了点头，说”“笑了一声，往门口看了一眼，说”“然后伸手把门带上，说”等动作停顿后跨逗号发言（未具名主语跨多个动作分句仍整组拒绝）、“随后说/然后说/才说/又低声说/慢慢说”等连接词或副词插入的发言）时整组拒绝为 `current-unnamed-speaker`；但若句中是具名感知者本人发言、未具名/多人只作其感知宾语（如“许诚听见有人叫他，回头说”“周婶看见大家笑了，说”），则接受该具名者，其余候选以 `speaker-conflict` 拒绝，不整组拒绝；若具名对象只是被感知对象且后接“对/向/朝/跟/给/同/和/与/冲着/对着/朝着/向着/看着/望着 + 受话人 + 说”的受话结构（如“周婶看见叶宁低下头，对许诚说”“周婶听见许诚叹了口气，对叶宁说”），也接受该具名观察者；`perceptionSpeaker` 先剥离“对/向/朝/跟/给/同/和/与/冲着/对着/朝着/向着/看着/望着 + 人名 + 说/道/问/答/喊/叫”的受话短语，不把受话对象误作新发言主语；“听见有人笑，说”这类“说”既可归具名感知者也可归未具名者的真歧义结构除外，保留全候选。当末分句或后置标签用“她/他”等代词、仅凭文本无法消解具体新主体时，只排除已被具名换人线索排除的旧主语，不猜测新说话人，交由候选身份/在场/引文核验；例如上一引语后的“她低声说”会同时放行 cast 中的多名候选，这是已知边界，不是确认归属。中间出现另一具名主语（即使其前带“过了一会儿/片刻之后/半晌/沉默片刻后”等时间状语）时，若旧分句为受话/发言句，则不再把旧受话对象当作唯一说话人，只排除旧主语；若旧分句只是动作/神态且末句“他/她”可能回指旧主语（如“程砚站起身，叶宁跟在后面，他才说”“程砚笑了笑，叶宁点了点头，他才说”），则不排除旧主语，保留候选；中间即使夹有“叶宁看了他一眼/把杯子递给他”等代词宾语，也不据此排除动作旧主语（无性别/角色元数据时以保留候选为安全侧）；在此类没有受话/发言结构、末句为指代不明的“她/他”的结构下（如“程砚笑了笑，叶宁看了他一眼，她才说”及 10 种“她才…”变体），实测 6 个候选（包括中间具名动作主语叶宁）全部通过身份/在场/引文/听者校验，因此“不排除旧主语”不等于唯一归属，也不保证只保留中间动作主语。上一引语 post-tag 后出现新主语动作、但后一引语没有自己的标签时（如“吃完再说。”许诚说，叶宁低头，“你先别走。”），旧标签既不回灌也不据此推断，全部候选仅按身份/在场/引文校验。同一引语的多个候选出现不同说话人时整组拒绝为 `speaker-conflict`；听者不得等于说话人；`reception` 只接受直接听闻，`reported`/`inferred` 不再归一为直接听闻。整理提示新增一条最小约束，避免把引语开头的称呼对象当成说话人。多个强信号相互矛盾时 `localSpeaker` 返回 `null`，模型候选仍可通过身份、在场与引文核验——这是已声明的语义边界，不是“冲突即拒绝”。已知残余边界：末尾“她/他”换主语无法消解、且前文只有具名动作主语时保留多名候选；观察者后接代词新主语（如“周婶看见大家笑了，她叹了口气，说”）会保留具名观察者候选；`叫/喊了一声“许诚”`等姓名宾语与引语两可的结构仍按直接引语处理；受话/被感知者不在 cast、以及多说话人对受话/听者的选择口径，仍由身份与在场校验处理。生产规则包、世界附录、数据目录、故事数据、Formal / Pure 不可变、统一推演引擎与 Stage 2 未接入边界均未改变。
 - **v1.1.0 的实际范围**：在保留既有原生会话、五区故事设定、Formal/Pure 不可变、人物认知与资料治理的基础上，加入独立世界模拟、人物—世界统一因果推演、Scene Seed 与世界规则协作、带可见性治理的历史叙事证据，以及状态来源、撤回、Fork 恢复和语义整理的真实宿主修复。生产规则包仍为 `author-production-r3-2026-12-15@2026-12-15.r3`；新增的世界附录由包内 `production-world/` 提供，不写入作者规则目录。世界模拟不是独立功能开关或后台自主剧情系统；它运行在统一主模型推演链路中。旧版 `client.js` 未增加世界专属界面或报告面板。
 - **v1.1.1 的兼容维护范围**：仅做让 v1.1.0 产品能力在 DSH 0.4.0-rc.1 上恢复原生可用所需的最小改动：`journeyWorkspace` 改用 `Workspace.defaultEnvironmentId` + `environments.mainDirectory(...)` 定位主目录（0.4.0 已移除 `Workspace.path`）；`sessionPreset` 优先使用 `agentPresets.presetForSession(session)`（替代已弃用的 `sessionProjections.stateOf` 读取路径）；客户端服务注入改用 0.4.0 的服务键 `remote:session`、`remote:agentTeams`、`remote:models`，模型目录改由 `remote.models.catalog()` 获取（0.4.0 已移除 `remote.session.modelCatalog`）；测试夹具对齐 `SystemPrompt` 新构造签名。生产规则包、世界附录、数据目录、故事数据、Formal/Pure 不可变、统一推演引擎、Scene Seed、历史叙事证据与自动语义整理均未改动。
 - **共存验证**：在隔离 `DSH_HOME` 的 DSH Desktop 0.4.0-rc.1 web 宿主中同时启用 Prompt Inject 1.1.10 与 SEKAI 1.1.1，完成 1 轮 Formal 真实主模型回合：Prompt Inject 的 `user:prompt-inject`（order 50）模板进入 system prompt，模型回复原样回显测试标记，SEKAI 出站规则校验通过并提交账本 1 回合；未修改生产 Profile 或用户既有故事。该结果只证明该隔离环境下的共存链路，不等同于对所有配置或长时运行的保证。
@@ -580,33 +581,33 @@ Formal 并不要求你每次输入都必须控制作者角色；具体行为以�
 
 ### 下载与校验
 
-v1.1.1 正式发行资产见 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1)（安装包、SHA256SUMS 与发布锁），并在本仓库 `release/` 保留同版三件套；历史 [v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0)、[v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)、[v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2) 与 [v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1) 的 Tag、Release 与资产保持冻结，不再更新：
+**v1.1.2 — Simulation Optimization 已正式发行**，下列三件套可从 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2) 获取，并同步保留在本仓库 `release/`。上一正式版 [v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 与更早的 [v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0)、[v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)、[v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)、[v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1) 的 Tag、Release 与资产保持冻结，不再更新：
 
 | 文件 | 说明 |
 | --- | --- |
-| `local-dsh-sekai-simulator-1.1.1.tgz` | v1.1.1 安装包；字节数、文件清单与 SHA-256 以 `SHA256SUMS.txt` 与发布锁为准 |
+| `local-dsh-sekai-simulator-1.1.2.tgz` | v1.1.2 正式安装包；字节数、文件清单与 SHA-256 以 `SHA256SUMS.txt` 与发布锁为准 |
 | `SHA256SUMS.txt` | 安装包校验和 |
-| `release-lock-1.1.1.json` | 发布锁：包哈希、字节数、规则包与世界附录清单、构建元数据 |
+| `release-lock-1.1.2.json` | 发布锁：包哈希、字节数、规则包与世界附录清单、构建元数据 |
 
-安装包大小、SHA-256 与发布锁内容可与 GitHub Release v1.1.1 附件及本仓库 `release/SHA256SUMS.txt`、`release/release-lock-1.1.1.json` 核对；取得三件套后先在目标目录校验，再安装：
+安装包大小、SHA-256 与发布锁内容可与本仓库 `release/SHA256SUMS.txt`、`release/release-lock-1.1.2.json` 核对；取得三件套后先在目标目录校验，再安装：
 
 ```powershell
 $expected = (Get-Content .\SHA256SUMS.txt -Raw).Trim() -split '\s+' | Select-Object -First 1
-$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.1.1.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
+$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.1.2.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected.ToLowerInvariant()) { throw "SHA-256 mismatch" }
 Write-Host "SHA-256 OK"
 ```
 
-更完整的校验、升级与回退命令见 [安装指南 docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。`SHA256SUMS.txt` 与 `release-lock-1.1.1.json` 用于交叉核对，仓库 `release/SHA256SUMS.txt` 仅列当前版本。v1.1.0 的正式资产仍以 [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 为准。
+更完整的校验、升级与回退命令见 [安装指南 docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)。`SHA256SUMS.txt` 与 `release-lock-1.1.2.json` 用于交叉核对，仓库 `release/SHA256SUMS.txt` 仅列当前正式版本 v1.1.2。上一正式版 v1.1.1 的资产以 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 附件为准；v1.1.0 的资产以 [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 为准。
 
 ### 新用户安装
 
 1. 退出 DSH，备份你准备使用的隔离 Profile 的整个 `roleplay-lab` 数据目录（普通用户建议先在备份后的隔离 Profile 中试用，而不是直接操作生产 Profile）。
 2. 下载并校验上表中的三件套。
-3. 在 DSH 插件管理器选择“从本地文件安装”并指向 `local-dsh-sekai-simulator-1.1.1.tgz`；命令行可用时，也可执行（`<隔离 Profile>` 换为你的 Profile 名）：
+3. 在 DSH 插件管理器选择“从本地文件安装”并指向你取得并校验过的安装包（当前正式版为 `local-dsh-sekai-simulator-1.1.2.tgz`，可从 GitHub Release v1.1.2 或本仓库 `release/` 取得）；命令行可用时，也可执行（`<隔离 Profile>` 换为你的 Profile 名）：
 
    ```powershell
-   dsh plugin --profile <isolated-test-profile> add ".\local-dsh-sekai-simulator-1.1.1.tgz"
+   dsh plugin --profile <isolated-test-profile> add ".\local-dsh-sekai-simulator-1.1.2.tgz"
    ```
 
 4. 确认插件已启用且没有加载错误，然后打开宿主的**新会话**，在原生 Agent 选择器中选择 `DSH Sekai Simulator`。
@@ -617,8 +618,9 @@ Write-Host "SHA-256 OK"
 
 ### 旧规则、旧故事与升级
 
+- **从 1.1.1 升级到 1.1.2（需使用 DSH 0.4.0-rc.1 宿主）**：先退出 DSH 并备份整个 `$DSH_HOME` 与 `$DSH_HOME/roleplay-lab`，再通过插件管理器或 `dsh plugin add` 安装 v1.1.2 正式版的 `local-dsh-sekai-simulator-1.1.2.tgz`。数据目录仍为 `$DSH_HOME/roleplay-lab`，生产规则包仍为 `author-production-r3-2026-12-15@2026-12-15.r3`；v1.1.2 不批量迁移、重写或删除既有故事、人物卡、账本、记忆、绑定与规则，既有故事保留原 Formal/Pure 模式。升级前仍建议保留完整备份，并在隔离 Profile 中先验证你的自定义规则与工作区组合。
 - **从 1.1.0 升级到 1.1.1（需使用 DSH 0.4.0-rc.1 宿主）**：先退出 DSH 并备份整个 `$DSH_HOME` 与 `$DSH_HOME/roleplay-lab`，再通过插件管理器或 `dsh plugin add` 安装 GitHub Release v1.1.1 的 `local-dsh-sekai-simulator-1.1.1.tgz`。数据目录仍为 `$DSH_HOME/roleplay-lab`，生产规则包仍为 `author-production-r3-2026-12-15@2026-12-15.r3`；v1.1.1 不批量迁移、重写或删除既有故事、人物卡、账本、记忆、绑定与规则。既有故事保留原 Formal/Pure 模式；世界附录随插件提供，无需手工写入规则目录。升级前仍建议保留完整备份，并在隔离 Profile 中先验证你的自定义规则与工作区组合。
-- **从 1.0.3、1.0.2、1.0.1-beta.2 及更早版本升级**：v1.1.1 只支持 DSH 0.4.0-rc.1，不能直接安装到旧宿主。仍在 DSH 0.3.0-rc.4 时请使用已冻结的 v1.1.0；使用 0.2.2-rc.5 等更旧宿主时继续使用对应历史包（如 1.0.2）；本版本未在旧宿主或 macOS/Linux 上验证，也不承诺跨多版本的原生会话迁移。插件数据目录仍为 `$DSH_HOME/roleplay-lab`，升级不会自动删除历史数据。
+- **从 1.0.3、1.0.2、1.0.1-beta.2 及更早版本升级**：v1.1.2 与 v1.1.1 只支持 DSH 0.4.0-rc.1，不能直接安装到旧宿主。仍在 DSH 0.3.0-rc.4 时请使用已冻结的 v1.1.0；使用 0.2.2-rc.5 等更旧宿主时继续使用对应历史包（如 1.0.2）；本版本未在旧宿主或 macOS/Linux 上验证，也不承诺跨多版本的原生会话迁移。插件数据目录仍为 `$DSH_HOME/roleplay-lab`，升级不会自动删除历史数据。
 
 - **旧官方规则**：界面若显示“检测到旧版官方规则包”，在你确认后才先备份旧 `rules/` 再升级，故事规则基线随之更新；人物关系、事实、状态、记忆与绑定不变。非官方或自定义规则目录不会被覆盖。
 - **从 1.0.0 升级**：1.0.1 修复了组合包清单缺少根 `package.json` 导致的安装问题；建议先卸载 1.0.0，再安装 1.0.1，数据保留在 `$DSH_HOME/roleplay-lab`。
@@ -748,6 +750,7 @@ Write-Host "SHA-256 OK"
 - **v1.1.0 最终验证**：使用 DeepSeek V4.1 Flash（`deepseek-flash`）完成 3 套原创故事、Formal 与 Pure 共 **21 个真实主模型回合**（12 / 6 / 3 轮），覆盖已建立人物、明确无角色卡的普通 NPC、暴雨停电、码头闸门、传闻扩散、走失儿童、受伤与末班车取舍等连续场景。另行在真实 DSH Desktop 原生界面完成插件安装、规则部署、新建故事与两轮真实交互；界面实际显示工具调用、上下文注入和完整正文，同时运行的原生 Billion Context 相关插件未造成阻断。最终源码的全量自动化为 **1192 项 / 24 套件、1190 通过 / 0 失败 / 2 项既有显式跳过**。
 - **性能数据的范围**：Round 1 真实模型对照中，无卡普通 NPC 场景的重复资料检索由每样本均值 2.333 次降至 1 次，正常已有卡人物查询保持 1 次检索 + 1 次读取（每场景每臂 n=3）；最终 Round 2 的 21 个回合中主模型共调用资料工具 1 次，B/C 的 9 轮普通或无卡互动为 0 次。只证明这些受测条件，不表述为所有模型或所有场景的固定延迟与 Token 承诺。
 - **不覆盖的边界**：真实模型验证限于当前作者账户的 DeepSeek V4.1 Flash；没有外推其他供应商或模型矩阵。两轮真实桌面交互使用 Round 1 候选，其后的 Round 2 修复位于服务端且未改 `client.js`；最终源码已重新做真实模型回归和安装身份核验，不宣称又完成了一轮等价的逐像素长篇浏览器测试。未验证 macOS / Linux、其他 DSH 版本、进程级隔离或无限上下文。
+- **v1.1.2 正式验证**：全量自动化 **1224 项 / 24 套件，1222 通过 / 0 失败 / 2 显式跳过**（Node 24.22.3）。在隔离 `DSH_HOME` 与 Profile 中完成安装/加载、规则部署、推演与设置页/数据维护两段确认及一次性合成故事清理验证；真实模型完成 v1.1.1 与 v1.1.2 各 6 回合 Formal 对照，并在发行前完成 F1 10 回合与 P1 8 回合真实对照。性能观察：6 回合对照总 tokens **−13.9%**、累计墙钟 **−30.5%**；F1 10 回合总 tokens **−38.9%**、累计墙钟 **−43.3%**；首步 System Prompt 减少 **18,300 字符**。以上为有限样本与受测条件，不构成稳定性能承诺。已知限制：F1/P1 两个预审故事仍有用户指令漏项（F1 的 T2 电话内容、T6 工人来电/出门过程、T3 提前透露；P1 的 T2 姜汤、T5 失言台词，以及 P1 的“多的两万”账目错误）；语义整理批次受 `max-tokens` 截断影响（F1 与 P1 的预审批次仍出现无结果 pass，P1 未覆盖 T1–T3），accepted 仅表示通过当前门禁，不构成语义质量等同或零错误保证；听者口径为“感知/听到的人”，不等于直接对话对象。质量盲评两组分歧（v1.1.2 均值 18.5 / v1.1.1 19.75，n=2 对），未发现稳定单向质量差距，也未证明质量等同；v1.1.2 的机制仍可能在长上下文中出现格式漂移。详细证据与边界见 [CHANGELOG.md](CHANGELOG.md) v1.1.2 节；内部报告、原始推演日志与测试证据不随包分发。
 - **v1.1.1 兼容维护验证**：在隔离 `DSH_HOME` 的 DSH 0.4.0-rc.1 真实 web 宿主中完成安装、插件与预设加载、规则部署、原生模型目录读取、五区故事设定保存、“开始推演”建故事、2 轮真实主模型回合（DeepSeek V4.1 Flash 1214 High）与故事面板/记忆记录打开；真实模型两轮均正常完成并进入账本与语义整理队列。自动化在 0.4.0-rc.1 对应依赖下实际收集 **1192 项 / 24 套件，1190 通过 / 0 失败 / 2 显式跳过**，与 v1.1.0 基线一致。此外，在隔离宿主中与 Prompt Inject 1.1.10 同时启用并完成 1 轮 Formal 真实主模型回合：Prompt Inject 的 `user:prompt-inject`（order 50）进入 system prompt、模型回复回显验证标记、SEKAI 规则完整性核验与账本提交均通过（详见 CHANGELOG v1.1.1）。v1.1.1 未重跑 v1.1.0 的 21 轮真实模型样本，历史真实模型证据仍归属 v1.1.0 及更早包；v1.1.1 的两轮与共存 1 轮仅证明兼容链路可用，不构成新的全题材质量结论。
 
 - <picture>
@@ -757,7 +760,16 @@ Write-Host "SHA-256 OK"
 
 ## 版本更新与相关项目
 
-### v1.1.1 — DSH 0.4.0-rc.1 兼容维护（正式发行）
+### v1.1.2 — Simulation Optimization（正式发行）
+
+v1.1.2 基于 v1.1.1 正式源码，面向 DSH Desktop 0.4.0-rc.1 / Windows，已通过 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2) 正式发行；v1.1.1 及更早版本的 Tag、Release 与资产保持冻结。完整变更与验证见 [CHANGELOG.md](CHANGELOG.md)。
+
+- **推演效率与上下文治理**：仅对 SEKAI Agent 移除重复内联的 CUA 操作说明段（CUA 工具与权限闸门保持；首步 System Prompt 减少 18,300 字符）；正文逐字一致的上下文帧安全复用；修复冷恢复 R-1、长期语义整理损坏 pass 覆盖/水位与语义整理低推理有界回退；真实对照总 tokens 下降 13.9%–38.9%，累计墙钟下降 30.5%–43.3%。
+- **语义门禁**：加强严格同句说话人归属、受话/观察对象无名或多人、相邻引语、连接词后主语、时间/受话结构等边界；修复带外层引号、缺省下标的语义候选误拒。语义归属仍由严格同句规则与身份/在场/引文校验共同约束，已知边界见 CHANGELOG。
+- **设置与数据维护**：完善设置页结构、数据范围说明、数据维护列表与两段确认（独立确认层、Esc/焦点圈、过渡与状态反馈），不改变清理范围与宿主原生会话。
+- **验证**：1224 项 / 24 套件（1222 通过、0 失败、2 显式跳过）；真实模型、隔离宿主与已知限制见上及 CHANGELOG。
+
+### v1.1.1 — DSH 0.4.0-rc.1 兼容维护（历史正式发行）
 
 v1.1.1 是面向 DeepSeek Harness Desktop **0.4.0-rc.1** 的最小兼容维护版本，基于 v1.1.0 正式源码，已通过 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 正式发行；v1.1.0 与更早版本的 Tag、Release 与资产保持冻结，不再更新。完整记录见 [CHANGELOG.md](CHANGELOG.md) 与 [安装指南](docs/INSTALL.zh-CN.md)。
 
@@ -813,22 +825,23 @@ v1.0.1 是首个 Stable 版本；完整演进、根因、迁移、废弃设计�
 
 ### 相关项目与链接
 
-- [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1)（当前正式版：安装包、发布锁、SHA256SUMS 与发布说明）
+- [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2)（当前正式版：安装包、发布锁、SHA256SUMS 与发布说明）
+- [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1)（上一正式版；Tag、Release 与资产保持冻结）
 - [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0)（历史正式版；Tag、Release 与资产保持冻结）
-- [v1.1.1 发行时源码](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.1.1) · [v1.1.0 发行时源码](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.1.0)
+- [v1.1.2 发行时源码](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.1.2) · [v1.1.1 发行时源码](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.1.1) · [v1.1.0 发行时源码](https://github.com/379385796-sys/dsh-sekai-simulator/tree/v1.1.0)
 - [GitHub Release v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（历史版本；Tag、Release 与资产保持冻结）
 - [GitHub Release v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)（历史版本；Tag、Release 与资产保持冻结）
 - [GitHub Release v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)（历史版本；Tag、Release 与资产保持冻结）
-- [最新在线 CHANGELOG](https://github.com/379385796-sys/dsh-sekai-simulator/blob/main/CHANGELOG.md)（含 v1.1.1 兼容维护、v1.1.0 世界模拟发行、v1.0.3 rc.4 兼容维护、v1.0.2 最终机制接入与更早历史）
+- [最新在线 CHANGELOG](https://github.com/379385796-sys/dsh-sekai-simulator/blob/main/CHANGELOG.md)（含 v1.1.2 推演优化、v1.1.1 兼容维护、v1.1.0 世界模拟发行、v1.0.3 rc.4 兼容维护、v1.0.2 最终机制接入与更早历史）
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（本插件运行的宿主）
 - [Billion Context](https://github.com/ranxianglei/billion-context)（可选上下文压缩与召回插件）
 - [产品介绍独立页面](docs/SEKAI_Simulator_Introduction.html) · [许可证 MIT](LICENSE) · [第三方许可证](THIRD_PARTY_LICENSES)
 
 ## 文档与维护入口
 
-- [CHANGELOG.md](CHANGELOG.md)：v1.1.1 兼容维护、v1.1.0 世界模拟发行、v1.0.3 兼容维护与 v1.0.2、v1.0.1 的完整演进记录——功能与机制、Bug 根因与解决方式、架构迁移、已废弃设计（请勿恢复）、兼容性变化、设计决策与机制边界、验收结果与已知限制。
+- [CHANGELOG.md](CHANGELOG.md)：v1.1.2 推演优化、v1.1.1 兼容维护、v1.1.0 世界模拟发行、v1.0.3 兼容维护与 v1.0.2、v1.0.1 的完整演进记录——功能与机制、Bug 根因与解决方式、架构迁移、已废弃设计（请勿恢复）、兼容性变化、设计决策与机制边界、验收结果与已知限制。
 - [docs/INSTALL.zh-CN.md](docs/INSTALL.zh-CN.md)：安装、首次规则部署、升级、回退与删除边界。
 - [AGENTS.md](AGENTS.md)：维护者接续要点、硬约束、验证命令与发布边界。
 - 源码、公开测试与发布脚本位于仓库根目录；`scripts/build-release.ps1`、`scripts/check-package.mjs`、`scripts/verify-release.mjs` 用于构建与校验正式包。维护者请先读 CHANGELOG 的「已废弃设计」「重要设计决策与机制边界」与模块索引，再修改机制。
 
-> **在线文档与发行快照**：本 README 与 CHANGELOG 位于 `main`；v1.1.1 为面向 DSH 0.4.0-rc.1 的兼容维护正式发行，发行身份以 tag `v1.1.1` 与 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 为准，仓库 `release/` 保留同版三件套。v1.1.0 及更早版本的公开发行身份以对应 tag 与 Release 为准；其 Tag、Release 与资产保持冻结。从 v1.1.0 升级到 v1.1.1 需使用 DSH 0.4.0-rc.1 宿主，请按安装指南核对 `release/SHA256SUMS.txt` 与 `release/release-lock-1.1.1.json`。
+> **在线文档与发行快照**：本 README 与 CHANGELOG 位于 `main`；v1.1.2 为面向 DSH 0.4.0-rc.1 的 Simulation Optimization 正式发行，发行身份以 tag `v1.1.2` 与 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2) 为准，仓库 `release/` 保留同版三件套。v1.1.1、v1.1.0 及更早版本为历史正式版本，其 Tag、Release 与资产保持冻结。从 v1.1.1 升级到 v1.1.2 需使用 DSH 0.4.0-rc.1 宿主，请按安装指南核对 `release/SHA256SUMS.txt` 与 `release/release-lock-1.1.2.json`。

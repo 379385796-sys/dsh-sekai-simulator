@@ -1,26 +1,26 @@
-# SEKAI Simulator 1.1.1：安装、升级、回退与删除边界
+# SEKAI Simulator 1.1.2：安装、升级、回退与删除边界
 
-> 状态：**v1.1.1 — DSH 0.4.0-rc.1 兼容维护（正式发行）**。发行资产见 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1)（`local-dsh-sekai-simulator-1.1.1.tgz`、`SHA256SUMS.txt`、`release-lock-1.1.1.json`），本仓库 `release/` 保留同版三件套；历史 [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 与 v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结。
+> 状态：**v1.1.2 — Simulation Optimization（正式发行）**。发行三件套见 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2)（本仓库 `release/` 保留同版）：`local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt`、`release-lock-1.1.2.json`。上一正式版 [v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 与更早的 [GitHub Release v1.1.0](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.0) 及 v1.0.3、v1.0.2、v1.0.1 的 Tag、Release 与资产保持冻结。
 > 宿主：DeepSeek Harness Desktop `0.4.0-rc.1` / Windows；`engines.dsh` 精确声明 `0.4.0-rc.1`，`engines.node` 为 `^24.22.3 || >=26.13.1`；peer 依赖对齐 `@deepseek-ai/cordis` `4.3.0` 与 `@deepseek-ai/dsh-llm` / `dsh-home-paths` / `dsh-scope` / `dsh-tools` `0.4.0-rc.1`。本包只适用于 0.4.0-rc.1，不适用于 0.3.0-rc.4（继续使用 0.3.0-rc.4 请安装冻结的 v1.1.0）、0.2.2 系列或其他 0.4.0 预发布/未来正式版。
-> v1.1.1 基于 v1.1.0 正式源码，仅更新宿主/依赖声明与 0.4.0-rc.1 原生接口的最小适配：工作区主目录改由 `defaultEnvironmentId` + `environments.mainDirectory(...)` 获取、预设读取优先 `agentPresets.presetForSession`、客户端服务键与模型目录改为 `remote:session` / `remote:agentTeams` / `remote:models` + `remote.models.catalog()`。v1.1.0 既有的人物推演、独立世界模拟、人物—世界统一因果推演、Scene Seed 与历史叙事证据能力不变：基础规则仍为 R3，世界附录随包提供，Formal/Pure 创建后仍不可变。旧故事无需手工迁移，规则与数据目录不变；升级前请备份。实际修复、性能数据与已知边界见“六、验证边界”及 [CHANGELOG](../CHANGELOG.md)。
+> v1.1.2 基于 v1.1.1 正式源码，做上下文与推演效率优化及界面修复：仅在 SEKAI Agent 的 system prompt 中按需移除宿主内联的 `computer-use:dsh-cua` 说明段（保留 CUA 工具 schema 与宿主权限闸门）；正文逐字一致时安全复用旧上下文帧，并对新鲜 `textHash`、请求准入、证据与撤回/Fork 严格校验；修复冷恢复时陈旧帧退休悬空的 R-1；自动语义整理请求使用低推理（`off`）并在模型明确不支持且尚未消耗 token 时有界回退一次；修复“设置 → 故事世界 → 数据维护”的清理确认无反馈并完善布局、过渡与反馈。**不修改** R3 生产规则、World v0.5-R2 世界附录、Formal/Pure 运行模式锁定、故事数据格式、Stage 2 接入边界或既有故事数据，不做批量迁移。v1.1.1 的历史兼容适配（工作区主目录、预设、客户端服务键与模型目录）继续保留。实际改动、独立复核、真实对照与已知边界见“六、验证边界”及 [CHANGELOG](../CHANGELOG.md)。
 > 历史公开版本：[v1.0.3](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.3)（面向 DSH 0.3.0-rc.4 的兼容维护）、[v1.0.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.2)、[v1.0.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1)（保持冻结）；更早为 [v1.0.1-beta.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.0.1-beta.2)。
 
 ## 一、安装
 
 1. 先备份 `$DSH_HOME`（至少含整个 `$DSH_HOME/roleplay-lab` 数据目录）。确认宿主为 DSH Desktop `0.4.0-rc.1` / Windows；升级时先退出 DSH。首次安装到现有个人环境前，建议先用隔离 Profile 验证你的自定义规则与工作区组合。不要在未备份时进行实验性或破坏性测试。
-2. 从 GitHub Release v1.1.1 取得 `local-dsh-sekai-simulator-1.1.1.tgz`、`SHA256SUMS.txt` 与 `release-lock-1.1.1.json`（仓库 `release/` 目录保留同版副本），可与 `release-lock-1.1.1.json` 交叉核对。
+2. 安装 v1.1.2 时，从 [GitHub Release v1.1.2](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.2) 或本仓库 `release/` 取得 `local-dsh-sekai-simulator-1.1.2.tgz`、`SHA256SUMS.txt` 与 `release-lock-1.1.2.json`。先用 `release-lock-1.1.2.json` 交叉核对字节数与 SHA-256，再安装。
 3. 校验包：
 
 ```powershell
 $expected = (Get-Content .\SHA256SUMS.txt).Split()[0].Trim()
-$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.1.1.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
+$actual = (Get-FileHash .\local-dsh-sekai-simulator-1.1.2.tgz -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw "SHA-256 mismatch" }
 ```
 
 4. 在 DSH 插件管理器选择“从本地文件安装”；命令行也可执行（示例使用隔离 Profile；日常安装换成你的 Profile 名）：
 
 ```powershell
-   dsh plugin --profile <your-profile> add ".\local-dsh-sekai-simulator-1.1.1.tgz"
+   dsh plugin --profile <your-profile> add ".\local-dsh-sekai-simulator-1.1.2.tgz"
 ```
 
 5. 打开宿主**新会话**，通过原生 Agent 选择器选择 `DSH Sekai Simulator`。界面保留原生新会话布局，显示 SEKAI 标识、Formal/Pure 创建前选择与创建后的只读模式显示，以及“故事设定”入口；左侧没有独立“开启旅程”入口。故事创建后运行模式不可切换，界面只读展示当前模式；故事信息中不提供“自动记忆整理”用户开关。会话的新建、切换、Fork、归档、恢复与 Rewind 等均由 DSH 原生会话系统提供；本插件不提供独立的故事列表、归档、恢复或分支管理界面，也不依赖 `dsh-archive-manager` 等第三方会话管理插件。Provider 与凭据由用户另行配置，本包不包含任何凭据、Token 或私人路径。
@@ -35,7 +35,7 @@ if ($actual -ne $expected) { throw "SHA-256 mismatch" }
 
 故事标题从作者开局原文的第一句可读子句派生，并通过宿主公开的 `sessionTitle.rename` 以 `user` 来源钉住、与原生会话标题同步；已固定的标题不会被宿主自动 `fallback` 或 Provider 标题覆盖，作者手动重命名（宿主 `user` 来源标题）同步更新故事标题。标题不混入【分区】标签或 Markdown 标记，也不会被 40 字节截断在半句上。故事标题与原生会话标题保持一致，只用于展示与索引。
 
-五个结构化分区的图片直接拖入对应分区的输入区域即可，不再提供常驻的“添加图片”按钮；图片预览、说明、移除及分区归属保留。“人物与资料”分区仅保留一个自然语言输入区域，用于描述人物、角色卡、身体卡、原作资料、工作区内文件路径及读取要求；正常开局不再显示授权资料库、授权并索引、独立搜索或手动添加资料文件控件。资料库、授权目录、索引与历史资料文件继续保留在数据与既有工具能力中，不会因界面精简而删除；本包不再提供独立的资料授权管理界面与旧版工作台入口，低频数据维护在设置页“故事世界 → 打开数据维护”中提供（仅“清理 SEKAI 数据”：先封存再只删除 SEKAI 自身数据，不删除原生会话与外部原始资料）。
+五个结构化分区的图片直接拖入对应分区的输入区域即可，不再提供常驻的“添加图片”按钮；图片预览、说明、移除及分区归属保留。“人物与资料”分区仅保留一个自然语言输入区域，用于描述人物、角色卡、身体卡、原作资料、工作区内文件路径及读取要求；正常开局不再显示授权资料库、授权并索引、独立搜索或手动添加资料文件控件。资料库、授权目录、索引与历史资料文件继续保留在数据与既有工具能力中，不会因界面精简而删除；本包不再提供独立的资料授权管理界面与旧版工作台入口，低频数据维护在设置页“故事世界 → 打开数据维护”中提供（仅“清理 SEKAI 数据”：先封存再只删除 SEKAI 自身数据，不删除原生会话与外部原始资料；v1.1.2 使用两段式确认、明确的清理中状态与成功/失败反馈，不会误删原生会话、外部 Memory、Billion Context、原始素材或其他插件数据）。
 
 ## 二、首次规则部署
 
@@ -63,7 +63,7 @@ node "$pkg\source\deploy-production-rules.mjs" --source "$pkg\production-rules" 
 - 原生 Fork 由宿主发起；SEKAI 依据 Fork 的精确前缀与助手 `messageSeq` 见证定位历史 State/Scene 切点，并在恢复完成后绑定新会话。未认领的原生 Fork 子会话会在会话内显示“此会话是尚未认领的 SEKAI 原生分支”，认领前发送被可见阻止；点“核对并认领此分支”后，证据充分且父故事唯一时自动恢复并绑定，缺少历史快照时要求分别提供并确认 State 与 Scene；缺证据、前缀不符或父故事歧义时 fail-closed 拒绝。父故事最新世界、前置剧情、开局资料、身份和切点后动态人物不会被用作历史替代；未证明的开局资料会标记缺失。
 - 标题是展示与索引，不替代作者确认的事实。
 - 事实权威在 SEKAI 的故事账本与作者确认流程；Billion Context 只承担上下文压缩与召回，其摘要不作为权威事实。记忆召回与上下文压缩不承诺物理删除外部存储或无限上下文。
-- 自动语义记忆整理为基础后台机制，默认静默运行：宿主已配置模型时，按每 5 轮、5–7 轮批次年龄约 180 秒或空闲约 120 秒的既有弹性调度整理已落账对白，只生成可失效的派生知识，不写事实账本、不驱动人物行动。无需用户开启或逐故事设置；v1.0.2 移除“自动记忆整理”用户开关、设置接口与环境变量入口。历史故事中的语义关闭记录不再阻止运行且不被批量迁移/改写；内部调度配置仅用于测试与故障保护。自动整理会产生额外模型调用与费用，证据不完整时不产生派生知识。
+- 自动语义记忆整理为基础后台机制，默认静默运行：宿主已配置模型时，按每 5 轮、5–7 轮批次年龄约 180 秒或空闲约 120 秒的既有弹性调度整理已落账对白，只生成可失效的派生知识，不写事实账本、不驱动人物行动。无需用户开启或逐故事设置；v1.0.2 移除“自动记忆整理”用户开关、设置接口与环境变量入口。历史故事中的语义关闭记录不再阻止运行且不被批量迁移/改写；内部调度配置仅用于测试与故障保护。自动整理会产生额外模型调用与费用，证据不完整时不产生派生知识。v1.1.2 仅让语义整理模型请求使用低推理（`reasoningEffort: 'off'`）；若宿主/模型明确返回参数不支持且尚未消耗输出 token，则对同一批次有界回退一次，不降低门禁、不改变提取内容边界。真实模型对照中初版“极简推理”曾导致 5 批中 4 批输出被截断，因此最终采用低推理并保留完整输出与校验门禁。
 - 插件准入（`<dataDir>/plugin-admission.json`）：默认白名单为 `billion-context`、`dsh-prompt-inject` 两类稳定包名；可用 `allow`/`deny` 自定义，显式 deny 优先；空白名单会剔除全部可稳定归因的第三方包（`dsh-mnemon`、`dsh-prompt-inject`）；`billion-context` 的注入没有稳定归因段名或来源标签，默认授权但无法由 allow/deny 精准剔除——排除需禁用/卸载对应插件，或用策略中的显式 `promptPrefixes`/`toolPrefixes` 匹配，不能只凭空白名单；配置损坏时按最窄集合 fail-closed，并给出诊断。`@local/` 命名空间不会整体豁免（仅 SEKAI 自身确切包名例外）；SEKAI 自身上下文帧（`roleplay-lab/context`、`roleplay-lab/context-retired`）始终放行；`kind: "plugin:<pkg>"` 按其中 `<pkg>` 归属判定；`dsh-prompt-inject` 的 `user:prompt-inject` 已知段落归因到该包，`deny` 或空白名单时会被剔除。工具注册变化（`tools/change`）且在 `tools.resolve` 之前（`agent/created`、`agent/inbox/claimed`）按该 Agent 可见工具视图（`agent.ctx.tools.definitions`）收窄，晚注册的非白名单工具不会留在请求里。准入 pre-step 被提升到 agent 钩子最外层（`internal/dispatch`/`agent/created`/`agent/inbox/claimed`），`next()` 返回后先按准入策略过滤本轮全部注入消息再交给宿主落盘，因此默认策略下 `dsh-mnemon` 等插件追加的消息不会写入本轮请求、也不会触发不可变请求错误；冻结后的出站校验只做受控拒绝，不静默放行。作者若确需允许某插件注入，应在 `plugin-admission.json` 的 `allow` 中显式加入其稳定包名并自行评估内容。无法按包名归因（无 source/裸 kind）的全局 hook、全局 fetch 与模型流拦截不在本机制可拦截范围内，本插件不宣称进程级隔离能力。以上门控只作用于 `roleplay-lab` 预设会话；普通非 SEKAI 会话（standard 等）完全不进入准入、资料工具、开局与绑定路径，mnemon 等插件的注入与工具保持原样。
 
 ## 四、原生会话生命周期、归档与删除
@@ -73,12 +73,19 @@ node "$pkg\source\deploy-production-rules.mjs" --source "$pkg\production-rules" 
 - **原生 Fork**：按宿主 Fork 点与历史证据恢复 SEKAI 状态；见“使用边界”。
 - **归档与恢复**：由 DSH 原生会话操作触发；SEKAI 随原生会话归档/恢复保持故事数据与绑定一致。归档保留所有故事、聊天和外部记忆，可从宿主原生入口恢复。
 - **Rewind**：按原生回退点与历史证据校准故事状态，不使用父故事最新状态冒充历史切点。
-- **仅删 SEKAI 数据（“清理 SEKAI 数据”）**：在设置页“故事世界 → 打开数据维护”中执行；先封存再只删除 SEKAI 自己的故事文件、账本、快照与绑定记录，保留原生会话、聊天记录与全部外置原始资料（Memory、Billion Context、授权目录、原始角色卡、图片等）。
+- **仅删 SEKAI 数据（“清理 SEKAI 数据”）**：在设置页“故事世界 → 打开数据维护”中执行；先封存再只删除 SEKAI 自己的故事文件、账本、快照与绑定记录，保留原生会话、聊天记录与全部外置原始资料（Memory、Billion Context、授权目录、原始角色卡、图片等）。v1.1.2 的界面先显示第一次确认，再在独立确认层中显示第二次确认（该确认层不嵌套宿主原生 `<dialog>`，避免焦点与点击被宿主吞掉）；清理进行中禁用操作并显示状态，结束后显示成功或失败消息与刷新后的故事列表。确认文案明确列出清理范围与“不可恢复”，不会扩大清理范围，也不会删除当前或同工作区其他原生会话；确认取消/Esc 不执行任何删除。
 - **删除故事及原生对话**：仅通过宿主公开的 `workspaceRegistry.deleteSession` 适配器删除作者明确选择的原生会话，并逐项核验；不直接删除宿主原生会话数据文件，不依赖 `dsh-archive-manager` 等第三方删除插件。DeepSeek Harness 0.2.2-rc.5 核心不提供该公开能力时，此任务保持 fail-closed 阻断（不删除任何内容，可改用“清理 SEKAI 数据”），并保留任务供重试。在独立 Sandbox 中单独安装具备该能力的第三方适配器时，可验证兼容路径、成功删除、对账与重试；该能力属于适配器，不属于 rc.5 原生能力。部分失败会保留原任务供重试，已核验资源不重复删除；删除成功必须由生产级身份与资源核验确认，不能只凭目录不存在推断。
 
 ## 五、升级与回退
 
-从 1.0.3 升级到 1.1.0（继续使用 DSH 0.3.0-rc.4 的历史路径；当前 0.4.0-rc.1 请直接按 v1.1.1 安装/升级）：
+从 1.1.1 升级到 1.1.2（宿主要求 DSH 0.4.0-rc.1；当前正式版）：
+
+1. 退出 DSH，备份整个 `$DSH_HOME`（至少含 `$DSH_HOME/roleplay-lab`）与当前隔离/日常 Profile 快照（至少含 `package.json`、`cordis.patch.yml` 与已安装插件清单）。建议先在隔离 Profile 试用，不用既有故事做清理或破坏性验证。
+2. 通过插件管理器或 `dsh plugin --profile <your-profile> add ".\local-dsh-sekai-simulator-1.1.2.tgz"` 安装正式包；确认界面显示版本 1.1.2、插件已启用且无 `engines.dsh` 不匹配错误（本包精确要求 `0.4.0-rc.1`），再刷新客户端。
+3. 数据目录仍为 `$DSH_HOME/roleplay-lab`；生产规则仍为 `author-production-r3-2026-12-15@2026-12-15.r3`，世界附录 `production-world/` 随包独立校验且不写入作者 `rules/`；既有故事、人物卡、账本、记忆、绑定、运行模式与语义关闭记录不变，不做批量迁移或改写。设置页“故事世界 → 数据维护”的清理操作仍只针对 SEKAI 自有数据，确认和不误删边界见“四”。
+4. 回退：退出 DSH，按备份恢复 Profile 与 v1.1.1 的 `local-dsh-sekai-simulator-1.1.1.tgz` 安装包（上一正式版仍可从 [GitHub Release v1.1.1](https://github.com/379385796-sys/dsh-sekai-simulator/releases/tag/v1.1.1) 取得）；故事数据未被 v1.1.2 改写，无需数据迁移。不要同时保留两个版本，也不要用旧包覆盖未备份的数据。
+
+从 1.0.3 升级到 1.1.0（继续使用 DSH 0.3.0-rc.4 的历史路径；0.4.0-rc.1 请使用 v1.1.1 或 v1.1.2）：
 
 1. 退出 DSH，备份 `$DSH_HOME`（至少含 `$DSH_HOME/roleplay-lab` 整个数据目录）。
 2. 通过插件管理器安装 `local-dsh-sekai-simulator-1.1.0.tgz`（或按你的流程先移除旧插件再安装）；确认界面显示版本 1.1.0 并刷新客户端。
@@ -113,11 +120,13 @@ dsh plugin --profile <isolated-test-profile> add ".\local-dsh-sekai-simulator-1.
 
 ## 六、验证边界
 
-- **v1.1.1 兼容维护验证**：在 DSH 0.4.0-rc.1 对应依赖（Node 24.22.3、`@deepseek-ai/cordis` 4.3.0、`@deepseek-ai/dsh-*` 0.4.0-rc.1）下全量自动化实际为 **1192 项 / 24 套件、1190 通过 / 0 失败 / 2 显式跳过**（与 v1.1.0 基线一致，未新增 skip、未放宽断言）。隔离 `DSH_HOME` 的 DSH 0.4.0-rc.1 真实 web 宿主完成安装、插件/预设加载、规则部署、原生模型目录读取、五区设定保存、建故事与 **2 轮**真实主模型回合（DeepSeek V4.1 Flash 1214 High），并打开故事面板与故事记忆记录。另在隔离宿主中与 Prompt Inject 1.1.10 同时启用并完成 1 轮 Formal 真实主模型回合：Prompt Inject 的 `user:prompt-inject`（order 50）进入 system prompt，模型回复回显验证标记，SEKAI 规则完整性核验通过并提交账本 1 回合（隔离环境，未修改生产 Profile 或既有故事）。v1.1.1 未重跑 v1.1.0 的 21 轮真实模型样本与对照实验；2 轮真实推演与 1 轮共存推演仅证明 0.4.0-rc.1 兼容链路与原故事机制可用；未验证 macOS/Linux、其他宿主版本或其他供应商/模型。
+- **v1.1.2 正式验证**：在 DSH 0.4.0-rc.1 对应依赖（Node 24.22.3、`@deepseek-ai/cordis` 4.3.0、`@deepseek-ai/dsh-*` 0.4.0-rc.1）下全量自动化实际收集 **1224 项 / 24 套件，1222 通过 / 0 失败 / 2 显式跳过**；两项固定跳过仍为 M8-H 历史 wire 证据缺失与 `R2-FX2`（本地作者规则夹具不在公开仓库），未新增 skip、未放宽断言。验证覆盖：语义低推理与“不支持且未耗 token 才回退一次”、背景语义读取最新模型与角色过滤、外层引号且缺省下标的门禁修复、合法下标包引号与 `modelSpan` 落盘保留、同句/受族长句/段首反应/动作冒号/跨段引介（含未具名主体与换主语边界）/多引语/声音线索/听者非说话人/受话或观察对象为无名者或多人/相邻逗号后置归属/受话例外加第三具名主语/双说话人冲突/直接接收与转述拒绝等归属回归；上下文帧正文一致复用、陈旧/篡改/跨会话/分支/撤回/恢复准入、R-1 与未决恢复、损坏 pass 覆盖与手动水位、CUA 段仅从 SEKAI Agent 移除与请求准入、宿主 `llm/stream` 协议；设置/数据维护界面与一次性合成故事两段确认、加载反馈、清理结果、当前原生会话与其他故事保留验证，未使用作者真实故事。发行前 F1/P1 真实预审批次采集早于部分门禁与归属边界修正，相关质量与语义限制见 CHANGELOG 与 README；后续修复由合成回归、全量自动化与真实 boot 验证覆盖，详细历史证据不随包分发。
+  - 真实模型对照：隔离 `DSH_HOME`、相同 Profile/bundles/R3 故事/输入下，v1.1.1 与 v1.1.2 各 6 个 Formal 主回合。首步 system 字符 48,407 → 30,107；prompt tokens 339,038 → 291,850（-13.9%；非缓存输入 40,542 → 38,538，-4.9%；缓存读取 298,496 → 253,312，-15.1%）；输出 17,883 → 15,634；总 tokens 356,921 → 307,484（-13.9%）；主模型请求数均 8；持久化帧 7 → 6。A/B 两对盲评 25 分制：v1.1.2 均值 18.5 / 基线 19.75，一组 v1.1.2 胜、一组基线胜；v1.1.2 两篇更短，其中一篇出现系统格式回执。样本有限，只报告消耗改善与观察到的质量风险，不宣称稳定质量优势或等同。上述 A/B 为门禁修复前测量；其 manual 语义安排在 6 回合之后，不改变已测主回合用量。历史低推理真实批次 5/5 完整 `stop`；独立复核指出历史工具效率子样本中 5 个计数里 3 个不足 5 且 `offscreen` 日志为 0，工具准确性收益证据不足。门禁修复后，另在全新隔离 `DSH_HOME` 与新故事完成 6 回合真实推演，再执行一次真实 `semanticPass`：`status=ran`、`finish=stop`、usage 1,635 输入 / 1,366 输出 / 256 缓存读取 / 3,257 总 tokens，耗时 3,843 ms，8/8 候选接受、0 拒绝。该复验仅为单故事单次 manual pass，不保证长期自动调度或更大样本的语义质量。性能采集与并发功能测试分开，未做高并发吞吐压测。未验证 macOS/Linux、其他宿主版本或其他供应商/模型，也不保证其他 Profile 下 CUA 工具 schema 能安全隐藏。
+- **v1.1.1 兼容维护验证（历史）**：在 DSH 0.4.0-rc.1 对应依赖（Node 24.22.3、`@deepseek-ai/cordis` 4.3.0、`@deepseek-ai/dsh-*` 0.4.0-rc.1）下全量自动化实际为 **1192 项 / 24 套件、1190 通过 / 0 失败 / 2 显式跳过**（与 v1.1.0 基线一致，未新增 skip、未放宽断言）。隔离 `DSH_HOME` 的 DSH 0.4.0-rc.1 真实 web 宿主完成安装、插件/预设加载、规则部署、原生模型目录读取、五区设定保存、建故事与 **2 轮**真实主模型回合（DeepSeek V4.1 Flash 1214 High），并打开故事面板与故事记忆记录。另在隔离宿主中与 Prompt Inject 1.1.10 同时启用并完成 1 轮 Formal 真实主模型回合：Prompt Inject 的 `user:prompt-inject`（order 50）进入 system prompt，模型回复回显验证标记，SEKAI 规则完整性核验通过并提交账本 1 回合（隔离环境，未修改生产 Profile 或既有故事）。v1.1.1 未重跑 v1.1.0 的 21 轮真实模型样本与对照实验；2 轮真实推演与 1 轮共存推演仅证明 0.4.0-rc.1 兼容链路与原故事机制可用；未验证 macOS/Linux、其他宿主版本或其他供应商/模型。
 - **v1.1.0 自动化回归**：在 DSH 0.3.0-rc.4 对应依赖（Node 24.22.3、`@deepseek-ai/cordis` 4.2.1、`@deepseek-ai/dsh-*` 0.3.0-rc.4）下，使用仓库文档环境变量运行最终提交全量测试，实际为 **1192 项 / 24 套件、1190 通过 / 0 失败 / 2 显式跳过**。两项跳过仍为 M8-H 历史 wire 证据缺失与 `R2-FX2` 缺作者本地规则夹具；未新增 skip、未放宽断言、未伪造夹具。完整 TAP、源码提交与构建身份以 Release/CHANGELOG 为准。
 - **v1.1.0 真实模型与真实前端**：真实模型（DeepSeek V4.1 Flash）完成 A/B/C 三套原创故事 21 个主回合（Formal 12 轮、Pure 6 轮、Pure 3 轮）和 Round 1 的 12 个对照样本，覆盖有卡人物、明确无卡普通 NPC、World R2、Scene Seed、历史证据、状态/账本连续、长链与截断语义整理恢复。实测工具效率见 CHANGELOG；属有限样本，不是跨模型/全题材 SLA。真实 DSH 桌面完成安装、规则部署、新建故事和两轮聊天；最终包从最终提交重建后重新安装生效，源码与包身份一致，并用最终源码重跑真实模型与自动化。真实桌面两轮交互发生在 Round 1 候选，Round 2 修复不改 `client.js`；不把它表述为同一最终包再次进行长时桌面回归。
 - 真实宿主与真实模型（Stage 5 最终候选包，927,620 字节 / 77 文件）：在独立 Sandbox Profile 与全新 `DSH_HOME` 中完成全新安装、首次启动规则缺失提示与显式部署、首回合真实模型回复、故事标题与手动重命名、未认领原生 Fork 的可见阻止→核对认领→再次发送、归档/恢复、重启后绑定与标题一致、“删除故事及原生对话”在 rc.5 缺少公开删除能力时的 fail-closed、规则 manifest 损坏时发送被可见拒绝并保持账本不变；Formal 真实模型回合（mnemon lifecycle 默认开启、插件准入默认配置）、Pure 真实模型回合、图片真实模型回合（原生图片内容块，模型识别主要视觉特征；表盘时间“约 6:40”为模型估计，不宣称像素级还原）以及 Billion Context 0.1.219 压缩续写复验；历史证据包含《留影斋的底片》Formal 6 轮真实模型创作（含一次模型自主 `character_consider`）。普通非 SEKAI 会话在真实宿主中不受本插件门控影响（48 个工具、含 17 个 mnemon 工具保持原样）；SEKAI 首轮仅暴露 4 个相关工具。
 - v1.0.2 历史正式包验证（76 文件）：全量自动化回归 1143 项 / 24 套件（公开工作树 1141 通过 / 0 失败 / 2 显式跳过）；`check-package --tarball`、`verify-release`、公开干净克隆全量测试与隔离安装/启动冒烟在最终树/正式包上执行。v1.0.2 针对性隔离宿主验证（故事信息无用户语义开关、历史关闭记录不阻止自动语义整理、Pure 创建前选择/创建后只读、bound-empty 编辑、开始推演、官方 Fork 继承与认领）在同源码候选包上完成，最终包仅再更新文档/发行记录后重建；并发锁回归由自动化测试覆盖。v1.0.2 正式包未重复运行全部 Stage 5 真实模型/图片/BC 长链路或大规模真实模型样本；相关历史证据来自 Stage 5 候选包、v1.0.1 期间的语义修正候选与模式修正候选，不能表述为同一个包的复验。
 - v1.0.3 发行包验证（76 文件，面向 DSH 0.3.0-rc.4 / Windows）：`check-package --tarball`、`verify-release`、隔离 `DSH_HOME` 下 `dsh plugin --profile web add` 真实安装 v1.0.3 tgz 与加载/启动结果见 CHANGELOG「v1.0.3 — DSH 0.3.0-rc.4 最小兼容维护」与 Release 正文。运行源码仅做 rc.4 宿主接口的最小适配（工具注册/发现与首轮安装顺序、规则 section 边沿 trim、客户端 inject 完整包名），不改推演规则；在 rc.4 依赖下全量公开树测试实际为 1147 项 / 24 套件、1145 通过 / 0 失败 / 2 跳过（详见 CHANGELOG）；未在 rc.4 上重跑真实模型/图片/BC 全链路，旧 0.2.2 Profile 跨宿主迁移未验证。
 - Stage 2 核对中未接入产品链路的机制（动态状态/目标自动写入、通信渠道与回执、后台状态维护、后台 Worker、后台自主剧情等）未启用；真实模型覆盖为有限场景样本，不构成对所有模型、供应商、创作主题或视觉模型的普遍保证；离线/脚本化验证只证明宿主与插件工程链。
-- 真实模型验证限于当前作者账户的 DeepSeek V4.1 Flash 1214；未验证 macOS/Linux、其他 DSH 版本、进程级隔离或无限上下文，未进行破坏性故障注入。真实桌面验证在作者授权的本机安装与专属测试故事中进行，并使用隔离 `DSH_HOME`/独立宿主端口做真实模型回归；没有把作者既有故事作为风险实验。正式安装包是干净白名单，不含研究档案、测试夹具、日志、缓存、个人配置或凭据；内部报告与真实推演证据保留在开发工作区，不随包分发。完整演进、根因、验收数字与限制见仓库 `CHANGELOG.md` 与 GitHub Release v1.1.0。
+- 真实模型验证限于当前作者账户的 DeepSeek V4.1 Flash 1214；未验证 macOS/Linux、其他 DSH 版本、进程级隔离或无限上下文，未进行破坏性故障注入。真实桌面验证在作者授权的本机安装与专属测试故事中进行，并使用隔离 `DSH_HOME`/独立宿主端口做真实模型回归；没有把作者既有故事作为风险实验。安装包是干净白名单，不含研究档案、测试夹具、日志、缓存、个人配置或凭据；内部报告与真实推演证据保留在开发工作区，不随包分发。完整演进、根因、验收数字与限制见仓库 `CHANGELOG.md`、维护报告与各版 GitHub Release。

@@ -10,6 +10,7 @@
  */
 import { admissionDeniedStream } from './request-admission.js'
 import { installMaterialTools } from './material-tools.js'
+import { filterRoleplayPlatformSections } from './roleplay-platform-hygiene.js'
 import {
   deniedToolNames,
   filterInjectedMessages,
@@ -278,7 +279,8 @@ export function apply(ctx) {
       }
     }
     try {
-      return filterPromptAssembly(readAdmissionPolicy(ctx.roleplayLab.dataDir), result).assembly
+      const roleplayAssembly = filterRoleplayPlatformSections(result)
+      return filterPromptAssembly(readAdmissionPolicy(ctx.roleplayLab.dataDir), roleplayAssembly).assembly
     } catch (error) {
       ctx.logger?.warn?.('roleplay-lab admission prompt filter: %s', error)
       return result
@@ -427,7 +429,7 @@ export function apply(ctx) {
     const message = prepared?.message ?? null
     // `reuse` carries the active frame instead of a new message: the step keeps
     // the exact identity already on the surface, so nothing is appended twice.
-    const plan = { parts, message, reuse: prepared?.reuse ?? null, turn, step }
+    const plan = { parts, message, reuse: prepared?.reuse ?? null, restoreRetirements: prepared?.restoreRetirements ?? null, turn, step }
     pending.set(agent, plan)
     pendingSessions.set(agent.session, plan)
     if (injected.removed > 0) ctx.logger?.info?.('roleplay-lab admission: 移除 %d 条未授权插件注入消息', injected.removed)

@@ -28,7 +28,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { pendingTurns, semanticConfig, isAuthorAsk } from './scheduler.js'
-import { readPasses } from './pass.js'
+import { readPasses, verifyPass } from './pass.js'
 import { elasticConfig, elasticDecision, batchStartOf } from './elastic.js'
 
 export const QUEUE_FILE = 'semantic-queue.json'
@@ -41,7 +41,7 @@ const liveRuns = new Map()
 
 function committedPass(passes, job) {
   return passes.find(pass => {
-    if (pass.status !== 'ran') return false
+    if (pass.status !== 'ran' || !verifyPass(pass).ok) return false
     if (pass.batchId && pass.batchId === job.batchId) return true
     const eventIds = job.window?.eventIds
     if (!eventIds?.length || !pass.window) return false
@@ -140,6 +140,20 @@ export function writeQueue(storyDir, queue) {
   return next
 }
 
+function ranCoveredSeq(passes) {
+  return passes
+    .filter(pass => pass.status === 'ran' && verifyPass(pass).ok)
+    .reduce((max, pass) => Math.max(max, Number(pass.window?.toSeq) || 0), 0)
+}
+
+/** 手动整理成功后同步既有队列水位；队列不存在时保持“不凭空创建”。 */
+export function syncQueueWatermark(storyDir) {
+  const queue = readQueue(storyDir)
+  if (!queue) return null
+  queue.watermarkSeq = ranCoveredSeq(readPasses(storyDir))
+  return writeQueue(storyDir, queue)
+}
+
 /** 窗口指纹：事件 id + 序号 + 正文哈希。模型返回后用它确认"看到的还是同一批文字"。 */
 export function windowDigest(events, eventIds) {
   const byId = new Map(events.map(event => [event.id, event]))
@@ -223,7 +237,7 @@ export class SemanticAutopilot {
         eventIds: pending.map(event => event.id),
       },
       watermarkSeq: queue.watermarkSeq ?? 0,
-      coveredSeq: passes.filter(pass => pass.status === 'ran').reduce((max, pass) => Math.max(max, Number(pass.window?.toSeq) || 0), 0),
+      coveredSeq: this.coveredSeq(passes),
       cooldownUntil: queue.cooldownUntil ?? 0,
       failureStreak: queue.failureStreak ?? 0,
       adaptiveTurns: queue.adaptiveTurns ?? null,
@@ -639,7 +653,7 @@ export class SemanticAutopilot {
       target = { fromSeq: slice[0].seq, toSeq: slice.at(-1).seq, eventIds: slice.map(event => event.id), turns: slice.length }
     }
     // 已完成的批次覆盖过这个窗口：不再重复调用。
-    const covered = passes.find(pass => pass.status === 'ran' && Number(pass.window?.fromSeq) <= target.fromSeq && Number(pass.window?.toSeq) >= target.toSeq)
+    const covered = passes.find(pass => pass.status === 'ran' && verifyPass(pass).ok && Number(pass.window?.fromSeq) <= target.fromSeq && Number(pass.window?.toSeq) >= target.toSeq)
     if (covered) {
       queue.stats.skippedDuplicate = (queue.stats.skippedDuplicate ?? 0) + 1
       writeQueue(dir, queue)
@@ -965,7 +979,7 @@ export class SemanticAutopilot {
   }
 
   coveredSeq(passes) {
-    return passes.filter(pass => pass.status === 'ran').reduce((max, pass) => Math.max(max, Number(pass.window?.toSeq) || 0), 0)
+    return ranCoveredSeq(passes)
   }
 
   backoffMs(streak) {

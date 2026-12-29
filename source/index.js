@@ -82,7 +82,8 @@ import { knowledgeBoundaryWarnings, speakerAuditEvidence } from './speaker-audit
 import { attachSecretVisibility, classifyCharacterMemoryVisibility, memoryVisibilityContext } from './memory-visibility.js'
 import { buildEvidencePacket, observeEvidencePacket, authorInputTrustFor } from './evidence.js'
 import {
-  CONTEXT_SOURCE, contextProjection, prepareContext, reconcileContext, reusableContext, verifyReusedContext,
+  CONTEXT_SOURCE, contextProjection, contextTextHashOf, prepareContext, reconcileContext,
+  reusableContentIdenticalContext, reusableContext, verifyReusedContext,
 } from './context-lifecycle.js'
 import {
   RESTORE_REFUSAL, assessRestoreEnvelope, buildRestoreRetirement, inspectRestoredFrames,
@@ -93,7 +94,7 @@ import {
   deactivationReason, deactivationRecord, hasOpenTurn, lastTurnOf, planDeactivationFrames, revalidationReason, revalidationRecord,
 } from './deactivation.js'
 import { captureCommunicationRequest, bindCommunication } from './communication.js'
-import { SemanticAutopilot, appendQueueLog, autopilotConfig } from './semantic/autopilot.js'
+import { SemanticAutopilot, appendQueueLog, autopilotConfig, syncQueueWatermark } from './semantic/autopilot.js'
 import { runSemanticPass } from './semantic/runner.js'
 import { messageText } from './semantic/resolve.js'
 import { semanticConfig, coveredSeq } from './semantic/scheduler.js'
@@ -703,9 +704,21 @@ export class RoleplayLabService extends Service {
     // 重新启用后的重检：必须写出一份新的当前帧，旧帧留到 agent/request 内
     // 与替代帧一起按合法 surfaceOp 退休；不能在这里复用旧帧。
     const pendingRetirement = this.pendingDeactivationOf(String(nativeSession.id)) !== null
-    const reuse = pendingRetirement ? null : reusableContext(nativeSession, this.contextStateOf(nativeSession), desired)
+    const state = this.contextStateOf(nativeSession)
     const restoreState = this.restoreStates?.get(nativeSession)
     const restoreRetirements = restoreState?.status === 'deferred' ? restoreState.retirements ?? null : null
+    // M5-C: a cold-restored frame whose revision went stale is already scheduled
+    // for `restore-stale` retirement even when its rendered text happens to be
+    // identical to this step's fresh view. Reusing it would skip that retirement
+    // and leave the restore record deferred forever, so the scheduled frame must
+    // go through the normal reconcile path (write the fresh frame, retire the old
+    // one in the same open step).
+    const restoreRetireActive = Boolean(
+      restoreRetirements && Array.isArray(state?.active) && state.active.some(entry => restoreRetirements.has(entry.seq)),
+    )
+    const reuse = pendingRetirement || restoreRetireActive
+      ? null
+      : (reusableContext(nativeSession, state, desired) ?? reusableContentIdenticalContext(nativeSession, state, desired))
     return { message: reuse ? null : desired, reuse, restoreRetirements }
   }
 
@@ -737,7 +750,9 @@ export class RoleplayLabService extends Service {
       // Continuous step with an unchanged view: prove the active frame is still
       // exactly this frame, then write nothing. A failed proof is reported as
       // unresolved so M5-A admission fails closed instead of reusing blindly.
-      const check = verifyReusedContext(nativeSession, state, reuse)
+      // Re-prove the retained surface text equals THIS step's freshly derived parts text;
+      // metadata revisions on the historical message stay honest and are never rewritten.
+      const check = verifyReusedContext(nativeSession, state, reuse, parts ? contextTextHashOf(parts) : undefined)
       if (check.verified) {
         if (parts) this.captureContextAdmission(nativeSession, parts)
         this.contextDiagnostics.set(nativeSession, {
@@ -762,12 +777,23 @@ export class RoleplayLabService extends Service {
     this.contextDiagnostics.set(nativeSession, { version: 1, enabled: this.contextLifecycleEnabled(), storyId: parts?.meta.storyId ?? null, desiredRevision: desired?.source.revision ?? null, ...result, message: undefined })
     const restoreState = this.restoreStates?.get(nativeSession)
     if (restoreState?.status === 'deferred') {
-      restoreState.status = 'done'
-      restoreState.retired = result.retired ?? []
-      this.recordRestore(String(nativeSession.id), {
-        status: 'done', code: null, reason: 'restore-checked', storyId: restoreState.storyId ?? null,
-        preset: restoreState.preset ?? null, retired: result.retired ?? [], kept: restoreState.kept ?? [],
-      })
+      const unresolved = Array.isArray(result.unresolved) ? result.unresolved : []
+      if (unresolved.length === 0) {
+        restoreState.status = 'done'
+        restoreState.retired = result.retired ?? []
+        this.recordRestore(String(nativeSession.id), {
+          status: 'done', code: null, reason: 'restore-checked', storyId: restoreState.storyId ?? null,
+          preset: restoreState.preset ?? null, retired: result.retired ?? [], kept: restoreState.kept ?? [],
+        })
+      } else {
+        // A restored frame that could not be verified must not be marked handled:
+        // keep the restore deferred so a later step can still retire it.
+        restoreState.retired = result.retired ?? []
+        this.recordRestore(String(nativeSession.id), {
+          status: 'deferred', code: null, reason: 'restore-checked-unresolved', storyId: restoreState.storyId ?? null,
+          preset: restoreState.preset ?? null, retired: result.retired ?? [], kept: restoreState.kept ?? [], unresolved,
+        })
+      }
     }
     // 停用重检的退休发生在 agent/request（开放 step）内。只有当旧帧已经全部
     // 被本步 retirement 遮蔽、且没有未决冲突时，才解除准入闸门。
@@ -4537,13 +4563,24 @@ export class RoleplayLabService extends Service {
     const startedAt = Date.now()
     const inputText = `${system}\n\n${user}`
     try {
-      const meta = await this.completeText({
+      const runCall = reasoningEffort => this.completeText({
         ...target, sessionId,
         maxTokens: Math.max(256, Math.min(8192, Number(maxTokens) || 1600)),
         purpose, signal,
+        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
         messages: [{ role: 'user', content: [{ type: 'text', text: inputText }] }],
         returnMetadata: true,
       })
+      // Real A/B on a 6-turn rich batch: default implicit 'high' reasoning hit maxTokens
+      // 4/4 and 'low' hit maxTokens 3/3 (reasoning burned the cap, 0–partial JSON).
+      // With thinking disabled the strict JSON contract finishes 5/5 within cap.
+      // Prompt, gate and watermark rules stay unchanged; character-consider keeps its
+      // reasoning. Models without 'off' effort reject locally before dispatch with
+      // UNSUPPORTED_REASONING_EFFORT and usage=null, so retry once without the override.
+      let meta = await runCall(purpose === 'roleplay-semantic' ? 'off' : undefined)
+      const preflightRejected = meta && typeof meta === 'object' && meta?.text === '' && meta?.usage == null &&
+        meta?.finish?.kind === 'error' && meta?.finish?.failure?.code === 'UNSUPPORTED_REASONING_EFFORT'
+      if (purpose === 'roleplay-semantic' && preflightRejected) meta = await runCall(undefined)
       // 兼容旧 completeText 桩（返回字符串）；生产 completeText 返回带 finish/usage 的对象。
       const legacyText = typeof meta === 'string'
       const resultText = legacyText ? meta : meta?.text
@@ -4630,7 +4667,15 @@ export class RoleplayLabService extends Service {
       signal,
     })
     signal.throwIfAborted()
-    if (result.status === 'ran') this.rebuildStoryKnowledge(storyId)
+    if (result.status === 'ran') {
+      try {
+        this.rebuildStoryKnowledge(storyId)
+      } finally {
+        // 手动成功也覆盖了当前账本：若已有队列，水位必须同步，否则未覆盖/已覆盖判断
+        // 会停在旧值；队列不存在时不凭空创建。重建抛错时也要让水位反映已有日志。
+        syncQueueWatermark(dir)
+      }
+    }
     return result
   }
 
@@ -5864,7 +5909,7 @@ export class RoleplayLabService extends Service {
   }
 
   /** 一次纯文本补全（复用宿主 LLM 服务，不新增会话、不写入叙事历史）。 */
-  async completeText({ provider, model, messages, sessionId, maxTokens = 900, purpose = 'roleplay-settlement', signal, returnMetadata = false }) {
+  async completeText({ provider, model, messages, sessionId, maxTokens = 900, purpose = 'roleplay-settlement', signal, returnMetadata = false, reasoningEffort }) {
     const llm = this.ctx.get('llm')
     if (!llm || typeof llm.stream !== 'function') throw new Error('宿主未提供 LLM 流接口，无法执行结算')
     let text = ''
@@ -5878,6 +5923,7 @@ export class RoleplayLabService extends Service {
       sessionId,
       purpose,
     }
+    if (reasoningEffort !== undefined) request.reasoningEffort = reasoningEffort
     if (signal !== undefined) request.signal = signal
     storyAuxiliaryRequests.add(request)
     try {
@@ -5904,7 +5950,7 @@ export class RoleplayLabService extends Service {
       if (returnMetadata) {
         return {
           text,
-          finish: finish ?? { kind: signal?.aborted ? 'aborted' : 'error', failure: { message: String(error?.message ?? error) } },
+          finish: finish ?? { kind: signal?.aborted ? 'aborted' : 'error', failure: { ...(typeof error?.code === 'string' ? { code: error.code } : {}), message: String(error?.message ?? error) } },
           usage,
           aborted: Boolean(signal?.aborted),
           error: String(error?.message ?? error),

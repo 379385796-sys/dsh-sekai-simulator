@@ -7,14 +7,14 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { makeBoundEvent, authorFactEvent, CARDS } from '../../probes/lib/bound.mjs'
 import { readLedger, rebuildKnowledge } from '../store.js'
-import { appendPass, readPasses } from '../semantic/pass.js'
+import { appendPass, readPasses, PASS_FILE } from '../semantic/pass.js'
 import { pendingTurns } from '../semantic/scheduler.js'
-import { SemanticAutopilot, readQueue, writeQueue, emptyQueue, windowDigest, windowValidity, QUEUE_FILE } from '../semantic/autopilot.js'
+import { SemanticAutopilot, readQueue, writeQueue, emptyQueue, syncQueueWatermark, windowDigest, windowValidity, QUEUE_FILE } from '../semantic/autopilot.js'
 import { runSemanticPass } from '../semantic/runner.js'
 import { semanticConfig } from '../semantic/scheduler.js'
 import { installAutopilot } from '../index.js'
@@ -107,6 +107,44 @@ test('调度：不满窗口不排队，够窗口才排队，且窗口不重复',
   await autopilot.drain()
   assert.equal(calls.length, 1)
   assert.equal(readQueue(story.dir).watermarkSeq, 4)
+})
+
+test('调度：坏 seal 的 ran 批次不算已覆盖，不能推水位或跳过重跑', async () => {
+  const story = makeStory()
+  // 伪造一个覆盖 2..4 的 ran 记录：seal 与内容不匹配，deriveKnowledge 不会采信。
+  writeFileSync(join(story.dir, PASS_FILE), JSON.stringify({
+    version: 'sekai-semantic/1', batchId: 'forged-2-4', status: 'ran',
+    window: { fromSeq: 2, toSeq: 4, eventIds: [] }, seal: '0'.repeat(64),
+  }) + '\n', 'utf8')
+  const { host, calls } = fakeHost({ dir: story.dir, every: 3 })
+  const autopilot = makeAutopilot(host)
+  assert.equal(autopilot.noteTurn(STORY, story.addTurn(0)).status, 'not-due')
+  assert.equal(autopilot.noteTurn(STORY, story.addTurn(1)).status, 'not-due')
+  const queued = autopilot.noteTurn(STORY, story.addTurn(2))
+  assert.equal(queued.status, 'queued')
+  assert.equal(readQueue(story.dir).watermarkSeq, 0)
+  await autopilot.drain()
+  assert.equal(calls.length, 1)
+  assert.equal(readQueue(story.dir).watermarkSeq, 4)
+})
+
+test('调度：手动整理后同步既有队列水位，坏批次不推高水位且无队列不创建', () => {
+  const story = makeStory()
+  assert.equal(syncQueueWatermark(story.dir), null)
+  assert.equal(existsSync(join(story.dir, QUEUE_FILE)), false)
+  writeQueue(story.dir, emptyQueue(STORY))
+  appendPass(story.dir, {
+    storyId: STORY, batchId: 'manual-2-4', status: 'ran',
+    window: { fromSeq: 2, toSeq: 4 }, trigger: { kind: 'manual', detail: null },
+    decisions: { accepted: [], beliefs: [], undecided: [], rejected: [] },
+  })
+  const synced = syncQueueWatermark(story.dir)
+  assert.equal(synced.watermarkSeq, 4)
+  appendFileSync(join(story.dir, PASS_FILE), JSON.stringify({
+    version: 'sekai-semantic/1', batchId: 'forged-2-9', status: 'ran',
+    window: { fromSeq: 2, toSeq: 9, eventIds: [] }, seal: 'f'.repeat(64),
+  }) + '\n', 'utf8')
+  assert.equal(syncQueueWatermark(story.dir).watermarkSeq, 4)
 })
 
 test('调度：运行中重复触发返回 busy，不产生并发批次', async () => {

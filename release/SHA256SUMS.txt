@@ -1,1 +1,1 @@
-849c38e1de3a8a072122dbe782928015b895f263485b22fb452add8efc6c5d2d  local-dsh-sekai-simulator-1.1.1.tgz
+5bfaf2eebbb3e5951393a05a87fd844eea62190191c3ef2d3d2a10f6913578a0  local-dsh-sekai-simulator-1.1.2.tgz

@@ -351,6 +351,174 @@ window.__ModuleLoader__.load({
       :is(.rplab-overlay, .sekai-confirm, .rplab-launcher, .rplab-dock, .sekai-panel, .sekai-native-story) button:disabled { opacity: .5; cursor: default; }
     `
 
+    // Stage 5: settings and story-data maintenance surfaces. These use DSH's
+    // native alias colors (with local fallbacks for the aliases DSH leaves
+    // empty) so light/dark themes, focus rings and disabled states follow the
+    // host instead of introducing a second visual system.
+    const maintenanceCss = `
+      .rplab-launcher.sekai-settings-page,
+      .sekai-maint-overlay,
+      .sekai-confirm-layer {
+        --sekai-hairline: color-mix(in srgb, var(--sekai-text) 11%, transparent);
+        --sekai-hairline-strong: color-mix(in srgb, var(--sekai-text) 19%, transparent);
+        --sekai-soft: color-mix(in srgb, var(--sekai-text) 3.5%, var(--sekai-surface));
+        --sekai-raised: var(--dsw-alias-bg-layer-2, var(--sekai-surface));
+        --sekai-positive: color-mix(in srgb, var(--sekai-success) 72%, var(--sekai-text));
+        --sekai-ease: cubic-bezier(.22, .8, .24, 1);
+      }
+      .sekai-icon { flex: none; display: block; }
+      .rplab-launcher.sekai-settings-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: 100%; max-width: 680px; padding: 2px 0 8px; animation: sekai-settings-enter 280ms var(--sekai-ease) both; }
+      .sekai-settings-hero { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
+      .sekai-settings-mark { flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; background: var(--sekai-soft); border: 1px solid var(--sekai-hairline); color: var(--sekai-text); }
+      .sekai-settings-head { display: grid; gap: 4px; min-width: 0; }
+      .sekai-settings-kicker { font-size: 11px; font-weight: 600; letter-spacing: .12em; color: var(--sekai-muted); }
+      .sekai-settings-page .rplab-launcher-title { font-size: 22px; font-weight: 650; line-height: 1.35; letter-spacing: -.015em; }
+      .sekai-settings-lead { margin: 0; color: var(--sekai-muted); font-size: 13px; line-height: 1.75; }
+      .sekai-settings-scope { display: grid; padding: 4px 14px; border: 1px solid var(--sekai-hairline); border-radius: 14px; background: var(--sekai-soft); }
+      .sekai-scope-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 0; }
+      .sekai-scope-row + .sekai-scope-row { border-top: 1px solid var(--sekai-hairline); }
+      .sekai-scope-label { display: inline-flex; align-items: center; gap: 5px; margin-top: 1px; font-size: 12px; font-weight: 600; color: var(--sekai-text); white-space: nowrap; }
+      .sekai-scope-row[data-tone="danger"] .sekai-scope-label { color: var(--sekai-error); }
+      .sekai-scope-row[data-tone="safe"] .sekai-scope-label { color: var(--sekai-positive); }
+      .sekai-scope-text { font-size: 13px; line-height: 1.65; color: var(--sekai-muted); overflow-wrap: anywhere; }
+      .sekai-settings-action { display: grid; gap: 16px; padding: 16px 18px; border: 1px solid var(--sekai-hairline); border-radius: 14px; background: var(--sekai-raised); box-shadow: 0 1px 2px rgb(15 17 21 / 4%); }
+      :where([data-ds-dark-theme]) .sekai-settings-action { background: color-mix(in srgb, var(--sekai-text) 3%, var(--sekai-surface)); box-shadow: none; }
+      .sekai-settings-action-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+      .sekai-settings-action-copy { display: grid; gap: 4px; min-width: 0; }
+      .sekai-settings-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .08em; color: var(--sekai-muted); }
+      .sekai-settings-action-copy h3 { margin: 0; font-size: 15px; font-weight: 640; }
+      .sekai-settings-action-copy p { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--sekai-muted); }
+      .sekai-settings-error { margin: 0; color: var(--sekai-error); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+      .sekai-settings-count { flex: none; display: grid; justify-items: end; align-content: start; gap: 1px; padding-top: 2px; }
+      .sekai-settings-count strong { font-size: 26px; font-weight: 650; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+      .sekai-settings-count span { font-size: 11.5px; color: var(--sekai-muted); white-space: nowrap; }
+      .sekai-settings-count.is-error strong { color: var(--sekai-muted); }
+      .sekai-settings-action-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-top: 14px; border-top: 1px solid var(--sekai-hairline); }
+      .sekai-settings-reassure { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--sekai-muted); }
+      .sekai-settings-reassure .sekai-icon { color: var(--sekai-positive); }
+      .sekai-settings-open { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; min-height: 34px; }
+      .sekai-settings-open .sekai-icon { transition: transform 160ms ease; }
+      .sekai-settings-open:hover:not(:disabled) .sekai-icon { transform: translateX(2px); }
+      .rplab-launcher.sekai-settings-page .rplab-btn.primary { background: var(--sekai-accent); border-color: var(--sekai-accent); color: var(--sekai-surface); font-weight: 600; }
+      .rplab-launcher.sekai-settings-page .rplab-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-accent) 86%, var(--sekai-surface)); border-color: var(--sekai-accent); color: var(--sekai-surface); }
+      .sekai-settings-page .rplab-btn:not(.primary) { border-radius: 10px; }
+
+      dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay {
+        width: min(840px, calc(100% - 40px)); height: fit-content; max-height: min(720px, calc(100% - 56px)); margin: auto;
+        border-radius: 18px; overflow: hidden;
+        box-shadow: 0 24px 70px rgb(15 17 21 / 20%), 0 2px 8px rgb(15 17 21 / 8%);
+        opacity: 0; transform: translateY(10px) scale(.985);
+        transition: opacity 200ms ease, transform 240ms var(--sekai-ease);
+      }
+      dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay.is-open { opacity: 1; transform: none; }
+      dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay.is-closing { opacity: 0; transform: translateY(6px) scale(.992); pointer-events: none; }
+      dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay::backdrop { background: rgb(15 17 21 / 26%); opacity: 0; transition: opacity 220ms ease; }
+      dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay.is-open::backdrop { opacity: 1; }
+      dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay.is-closing::backdrop { opacity: 0; }
+      :where([data-ds-dark-theme]) dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay { box-shadow: 0 24px 70px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 5%); }
+      :where([data-ds-dark-theme]) dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay::backdrop { background: rgb(0 0 0 / 55%); }
+      .sekai-maint-overlay .rplab-overlay-shell.rplab-manager-shell { display: flex; flex-direction: column; width: 100%; max-width: none; height: auto; max-height: inherit; min-height: 0; margin: 0; padding: 0; overflow: hidden; }
+      .sekai-maint-overlay .sekai-modal-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 22px; background: var(--sekai-surface); border-bottom: 1px solid var(--sekai-hairline); }
+      .sekai-maint-overlay .sekai-modal-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
+      .sekai-maint-mark { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--sekai-soft); border: 1px solid var(--sekai-hairline); color: var(--sekai-text); }
+      .sekai-maint-overlay .sekai-modal-title-copy { display: grid; gap: 1px; min-width: 0; }
+      .sekai-maint-overlay .sekai-modal-title-copy strong { font-size: 15px; font-weight: 650; letter-spacing: .005em; }
+      .sekai-maint-overlay .sekai-modal-subtitle { font-size: 11.5px; color: var(--sekai-muted); }
+      .sekai-maint-overlay .rplab-btn { border-radius: 10px; }
+      .sekai-maint-overlay .rplab-close { flex: none; min-height: 32px; padding-inline: 14px; }
+      .sekai-maint-overlay .rplab-manager { flex: 1; min-height: 0; margin: 0; padding: 22px 22px 20px; overflow: auto; display: grid; align-content: start; gap: 14px; max-width: none; overscroll-behavior: contain; scrollbar-gutter: stable; }
+      .sekai-maint-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+      .sekai-maint-toolbar-copy { display: grid; gap: 4px; min-width: 0; }
+      .sekai-maint-titleline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+      .sekai-maint-toolbar h2 { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.4; letter-spacing: -.01em; }
+      .sekai-count-pill { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: var(--sekai-soft); border: 1px solid var(--sekai-hairline); color: var(--sekai-muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+      .sekai-maint-toolbar p { margin: 0; color: var(--sekai-muted); font-size: 12.5px; line-height: 1.65; }
+      .sekai-maint-refresh { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+      .sekai-maint-refresh .sekai-icon.is-spinning { animation: sekai-spin 900ms linear infinite; }
+      .sekai-maint-promise { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--sekai-hairline); background: var(--sekai-soft); color: var(--sekai-muted); font-size: 12px; line-height: 1.6; }
+      .sekai-maint-promise .sekai-icon { margin-top: 1px; color: var(--sekai-positive); }
+      .sekai-maint-feedback { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; animation: sekai-feedback-in 200ms var(--sekai-ease) both; }
+      .sekai-maint-feedback .sekai-icon { margin-top: 2px; }
+      .sekai-maint-feedback.is-success { color: var(--sekai-text); background: color-mix(in srgb, var(--sekai-success) 9%, var(--sekai-surface)); border-color: color-mix(in srgb, var(--sekai-success) 35%, transparent); }
+      .sekai-maint-feedback.is-success .sekai-icon { color: var(--sekai-positive); }
+      .sekai-maint-feedback.is-error { color: var(--sekai-error); background: color-mix(in srgb, var(--sekai-error) 7%, var(--sekai-surface)); border-color: color-mix(in srgb, var(--sekai-error) 34%, transparent); }
+      .sekai-maint-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+      .sekai-maint-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 14px; border: 1px solid var(--sekai-hairline); border-radius: 12px; background: var(--sekai-surface); animation: sekai-row-in 240ms var(--sekai-ease) both; animation-delay: calc(var(--sekai-row-index, 0) * 35ms); transition: border-color 160ms ease, background-color 160ms ease; }
+      .sekai-maint-list li:hover { border-color: var(--sekai-hairline-strong); background: color-mix(in srgb, var(--sekai-text) 1.5%, var(--sekai-surface)); }
+      .sekai-maint-story { display: grid; gap: 5px; min-width: 0; }
+      .sekai-maint-titleline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+      .sekai-maint-story strong { font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+      .sekai-status { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--sekai-hairline); border-radius: 999px; background: var(--sekai-surface); color: var(--sekai-muted); font-size: 10.5px; line-height: 1.5; white-space: nowrap; }
+      .sekai-status i { display: block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+      .sekai-status.is-active { color: var(--sekai-positive); border-color: color-mix(in srgb, var(--sekai-positive) 30%, transparent); background: color-mix(in srgb, var(--sekai-success) 7%, var(--sekai-surface)); }
+      .sekai-status.is-archived { color: var(--sekai-muted); }
+      .sekai-mode-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: var(--sekai-soft); color: var(--sekai-muted); font-size: 10.5px; line-height: 1.5; white-space: nowrap; }
+      .sekai-maint-meta { font-size: 11.5px; line-height: 1.55; color: var(--sekai-muted); }
+      .sekai-maint-overlay .sekai-purge { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 11px; color: var(--sekai-text); background: var(--sekai-surface); border: 1px solid var(--sekai-hairline-strong); }
+      .sekai-maint-overlay .sekai-purge:hover:not(:disabled) { color: var(--sekai-error); border-color: color-mix(in srgb, var(--sekai-error) 55%, transparent); background: color-mix(in srgb, var(--sekai-error) 6%, var(--sekai-surface)); }
+      .sekai-maint-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 40px 16px 44px; text-align: center; color: var(--sekai-muted); }
+      .sekai-maint-state .sekai-state-icon { width: 40px; height: 40px; display: grid; place-items: center; margin-bottom: 2px; border-radius: 12px; background: var(--sekai-soft); border: 1px solid var(--sekai-hairline); color: var(--sekai-muted); }
+      .sekai-maint-state strong { color: var(--sekai-text); font-size: 14px; font-weight: 600; }
+      .sekai-maint-state p { margin: 0; max-width: 360px; font-size: 12.5px; line-height: 1.7; }
+      .sekai-maint-state.is-loading { flex-direction: row; justify-content: flex-start; padding: 26px 4px; font-size: 12.5px; }
+      .sekai-spinner { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1.8px solid color-mix(in srgb, var(--sekai-text) 16%, transparent); border-top-color: var(--sekai-text); animation: sekai-spin 800ms linear infinite; }
+
+      .sekai-confirm-layer { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(15 17 21 / 24%); opacity: 0; transition: opacity 160ms ease; }
+      .sekai-confirm-layer.is-open { opacity: 1; }
+      .sekai-confirm-layer.is-closing { opacity: 0; pointer-events: none; }
+      :where([data-ds-dark-theme]) .sekai-confirm-layer { background: rgb(0 0 0 / 45%); }
+      .sekai-confirm-card { box-sizing: border-box; width: min(440px, 100%); display: grid; gap: 14px; padding: 22px; border: 1px solid var(--sekai-hairline); border-radius: 16px; background: var(--sekai-raised); box-shadow: 0 18px 50px rgb(15 17 21 / 22%), 0 2px 8px rgb(15 17 21 / 8%); opacity: 0; transform: translateY(8px) scale(.98); transition: opacity 180ms ease, transform 200ms var(--sekai-ease); }
+      .sekai-confirm-layer.is-open .sekai-confirm-card { opacity: 1; transform: none; }
+      .sekai-confirm-layer.is-closing .sekai-confirm-card { opacity: 0; transform: translateY(4px) scale(.99); }
+      :where([data-ds-dark-theme]) .sekai-confirm-card { box-shadow: 0 22px 60px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 5%); }
+      .sekai-confirm-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; border: 1px solid var(--sekai-hairline); background: var(--sekai-soft); color: var(--sekai-text); }
+      .sekai-confirm-icon.is-danger { color: var(--sekai-error); background: color-mix(in srgb, var(--sekai-error) 8%, var(--sekai-surface)); border-color: color-mix(in srgb, var(--sekai-error) 24%, transparent); }
+      .sekai-confirm-copy { display: grid; gap: 6px; }
+      .sekai-confirm-card h2 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+      .sekai-confirm-card p { margin: 0; color: var(--sekai-muted); font-size: 13px; line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .sekai-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+      .sekai-confirm-card .rplab-btn { min-width: 68px; padding: 7px 14px; border-radius: 10px; }
+      .sekai-confirm-card .rplab-btn.primary { background: var(--sekai-accent); border-color: var(--sekai-accent); color: var(--sekai-surface); font-weight: 600; }
+      .sekai-confirm-card .rplab-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-accent) 86%, var(--sekai-surface)); border-color: var(--sekai-accent); color: var(--sekai-surface); }
+      .sekai-confirm-card .rplab-btn.danger { background: color-mix(in srgb, var(--sekai-error) 86%, #000); border-color: transparent; color: #fff; font-weight: 600; }
+      .sekai-confirm-card .rplab-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--sekai-error) 94%, #000); color: #fff; }
+
+      @keyframes sekai-settings-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+      @keyframes sekai-row-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+      @keyframes sekai-feedback-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+      @keyframes sekai-spin { to { transform: rotate(360deg); } }
+      @media (max-width: 720px) {
+        .sekai-settings-action-head { flex-direction: column; gap: 10px; }
+        .sekai-settings-count { grid-auto-flow: column; justify-items: start; align-items: baseline; gap: 6px; }
+        .sekai-settings-action-foot { align-items: flex-start; flex-direction: column; }
+        .sekai-maint-overlay .sekai-modal-head { padding: 14px 16px; }
+        .sekai-maint-overlay .rplab-manager { padding: 18px 16px; }
+      }
+      @media (max-width: 560px) {
+        dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay { width: calc(100% - 20px); max-height: calc(100% - 24px); border-radius: 14px; }
+        .sekai-settings-scope { padding: 2px 12px; }
+        .sekai-scope-row { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+        .sekai-maint-toolbar { flex-wrap: wrap; }
+        .sekai-maint-list li { flex-direction: column; align-items: stretch; gap: 10px; }
+        .sekai-maint-overlay .sekai-purge { align-self: flex-start; }
+        .sekai-confirm-layer { padding: 16px; }
+        .sekai-confirm-card { padding: 18px; }
+      }
+      @media (max-width: 390px) {
+        .sekai-settings-hero { gap: 10px; }
+        .sekai-settings-mark { width: 36px; height: 36px; border-radius: 10px; }
+        .sekai-settings-page .rplab-launcher-title { font-size: 20px; }
+        .sekai-confirm-actions .rplab-btn { flex: 1 1 auto; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .rplab-launcher.sekai-settings-page, .sekai-maint-list li, .sekai-maint-feedback { animation: none !important; }
+        dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay,
+        dialog.rplab-overlay.sekai-management-overlay.sekai-maint-overlay::backdrop,
+        .sekai-confirm-layer, .sekai-confirm-card, .sekai-settings-open .sekai-icon { transition: none !important; transform: none !important; }
+        .sekai-spinner, .sekai-maint-refresh .sekai-icon.is-spinning { animation: none !important; }
+      }
+    `
+
     function WorkbenchStyles() {
       return h('style', null, beta2Motion + `
         .rplab-root { display: flex; gap: 20px; min-height: 560px; height: calc(100vh - 160px); color: inherit; font-family: inherit; }
@@ -1004,6 +1172,7 @@ window.__ModuleLoader__.load({
         }
         .rplab-launcher p { opacity: 1; color: var(--sekai-muted); }
         .rplab-launcher summary { cursor: pointer; }
+        ${maintenanceCss}
       `)
     }
 
@@ -1904,7 +2073,7 @@ window.__ModuleLoader__.load({
     // two surfaces never share a mounted hook order.
     function Workbench(props) {
       if (props?.target?.maintenance === true || props?.target?.management === true) {
-        return h(React.Fragment, null, h(WorkbenchStyles), h(MaintenancePanel, { confirmAction: props.confirmAction }))
+        return h(React.Fragment, null, h(WorkbenchStyles), h(MaintenancePanel, { confirmAction: props.confirmAction, onBusyChange: props.onBusyChange }))
       }
       return h(WorkbenchCore, props)
     }
@@ -4366,22 +4535,103 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const sekaiIconPaths = {
+      database: [
+        'M3 4.2c0-1.1 2.2-1.9 5-1.9s5 .8 5 1.9-2.2 1.9-5 1.9-5-.8-5-1.9Z',
+        'M3 4.2v3.3c0 1.1 2.2 1.9 5 1.9s5-.8 5-1.9V4.2',
+        'M3 7.5v3.3c0 1.1 2.2 1.9 5 1.9s5-.8 5-1.9V7.5',
+      ],
+      shield: [
+        'M8 2.2 12.9 4v3.7c0 2.9-1.9 5-4.9 6.1-3-1.1-4.9-3.2-4.9-6.1V4L8 2.2Z',
+        'm5.7 8 1.6 1.6 3-3.2',
+      ],
+      trash: [
+        'M3 4.6h10M6.1 4.6V3.1h3.8v1.5M4.5 4.6l.6 8.3h5.8l.6-8.3',
+        'M6.8 7v3.6M9.2 7v3.6',
+      ],
+      refresh: ['M12.8 8a4.8 4.8 0 1 1-1.4-3.4', 'M12.9 2.9v2.8h-2.8'],
+      arrow: ['M3.5 8h9', 'm9.3 4.8 3.2 3.2-3.2 3.2'],
+      check: ['M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2Z', 'm5.2 8.1 1.9 1.9 3.7-3.8'],
+      alert: ['M8 2.5 14 13H2L8 2.5Z', 'M8 6.2v3.4', 'M8 11.3v.1'],
+      info: ['M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2Z', 'M8 7.2v3.5', 'M8 4.9v.1'],
+    }
+
+    function SekaiIcon({ name, size = 16, className = '' }) {
+      return h('svg', {
+        className: 'sekai-icon' + (className ? ' ' + className : ''),
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
+        'aria-hidden': true, focusable: 'false',
+      }, (sekaiIconPaths[name] ?? []).map((d, index) => h('path', {
+        key: index, d, stroke: 'currentColor', strokeWidth: 1.45,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      })))
+    }
+
+    function reducedMotion() {
+      return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    }
+
     function ActionConfirmation({ request, onResult }) {
-      const modal = useRef(null)
+      const card = useRef(null)
       const cancel = useRef(null)
+      const settled = useRef(false)
+      const timer = useRef(null)
+      const [entered, setEntered] = useState(false)
+      const [closing, setClosing] = useState(false)
       useEffect(() => {
-        const dialog = modal.current
-        dialog.showModal()
-        cancel.current.focus()
-        return () => { if (dialog.open) dialog.close() }
+        const first = requestAnimationFrame(() => setEntered(true))
+        const focus = requestAnimationFrame(() => cancel.current?.focus())
+        return () => {
+          cancelAnimationFrame(first)
+          cancelAnimationFrame(focus)
+          if (timer.current) window.clearTimeout(timer.current)
+        }
       }, [])
-      return h('dialog', { ref: modal, className: 'sekai-confirm', 'aria-label': request.title,
-        onCancel: event => { event.preventDefault(); onResult(false) }, onKeyDown: trapModalTab },
-        h('h2', null, request.title),
-        h('p', null, request.message),
-        h('div', { className: 'sekai-page-actions' },
-          h('button', { className: 'rplab-btn', ref: cancel, onClick: () => onResult(false) }, '取消'),
-          h('button', { className: 'rplab-btn primary', onClick: () => onResult(true) }, request.label)))
+      const complete = result => {
+        if (settled.current) return
+        settled.current = true
+        setClosing(true)
+        const wait = reducedMotion() ? 0 : 160
+        timer.current = window.setTimeout(() => onResult?.(result), wait)
+      }
+      const onKeyDown = event => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          complete(false)
+          return
+        }
+        if (event.key !== 'Tab') return
+        const controls = [...(card.current?.querySelectorAll('button:not(:disabled)') ?? [])]
+        const first = controls[0]
+        const last = controls.at(-1)
+        if (!first) return
+        if (event.shiftKey && (document.activeElement === first || !card.current?.contains(document.activeElement))) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && (document.activeElement === last || !card.current?.contains(document.activeElement))) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+      const tone = request.tone === 'danger' ? 'danger' : 'primary'
+      const className = 'sekai-confirm-layer' + (entered ? ' is-open' : '') + (closing ? ' is-closing' : '')
+      return h('div', {
+        className, onKeyDown,
+        onMouseDown: event => { if (event.target === event.currentTarget) complete(false) },
+      },
+        h('div', {
+          ref: card, className: 'sekai-confirm-card', role: 'alertdialog', 'aria-modal': 'true',
+          'aria-labelledby': 'sekai-confirm-title', 'aria-describedby': 'sekai-confirm-message',
+        },
+          h('span', { className: 'sekai-confirm-icon' + (tone === 'danger' ? ' is-danger' : '') },
+            h(SekaiIcon, { name: tone === 'danger' ? 'alert' : 'info', size: 19 })),
+          h('div', { className: 'sekai-confirm-copy' },
+            h('h2', { id: 'sekai-confirm-title' }, request.title),
+            h('p', { id: 'sekai-confirm-message' }, request.message)),
+          h('div', { className: 'sekai-confirm-actions' },
+            h('button', { type: 'button', className: 'rplab-btn', ref: cancel, onClick: () => complete(false) }, '取消'),
+            h('button', { type: 'button', className: 'rplab-btn ' + tone, onClick: () => complete(true) }, request.label))))
     }
 
     function WorkbenchOverlay() {
@@ -4393,11 +4643,11 @@ window.__ModuleLoader__.load({
     function useWorkbenchConfirmation(fallback) {
       const [request, setRequest] = useState(null)
       const pending = useRef(null)
-      const confirmAction = useCallback((title, message, label = '确认作废') => {
+      const confirmAction = useCallback((title, message, label = '确认作废', options = {}) => {
         if (pending.current) return Promise.resolve(false)
         return new Promise(resolve => {
           pending.current = { resolve, previous: document.activeElement }
-          setRequest({ title, message, label })
+          setRequest({ title, message, label, tone: options?.tone === 'danger' ? 'danger' : 'primary' })
         })
       }, [])
       const finishConfirm = result => {
@@ -4414,47 +4664,69 @@ window.__ModuleLoader__.load({
           }
         })
       }
-      useEffect(() => () => pending.current?.resolve(false), [])
+      useEffect(() => () => {
+        const current = pending.current
+        pending.current = null
+        current?.resolve(false)
+      }, [])
       return { request, pending, confirmAction, finishConfirm }
     }
 
     function WorkbenchDialog({ target }) {
       const [dirty, setDirty] = useState(false)
       const [busy, setBusy] = useState(false)
+      const [entered, setEntered] = useState(false)
+      const [closing, setClosing] = useState(false)
       const modal = useRef(null)
       const closeButton = useRef(null)
+      const closeTimer = useRef(null)
+      const maintenanceOnly = target?.maintenance === true || target?.management === true
+      const editOnly = target?.editOnly === true
+      const title = maintenanceOnly ? '故事数据维护' : editOnly ? '编辑故事设定' : '旧版推演工作台'
       const { request, pending, confirmAction, finishConfirm } = useWorkbenchConfirmation(() => closeButton.current)
       useEffect(() => {
         const dialog = modal.current
         const previous = document.activeElement
         dialog.showModal()
         closeButton.current.focus()
+        const frame = window.requestAnimationFrame(() => setEntered(true))
         return () => {
+          window.cancelAnimationFrame(frame)
+          if (closeTimer.current) window.clearTimeout(closeTimer.current)
           if (dialog.open) dialog.close()
           if (previous?.isConnected && !previous.closest('[role="dialog"]')) previous.focus()
         }
       }, [])
       const requestClose = async () => {
-        if (busy) return
+        if (busy || closing) return
         if (dirty && !(await confirmAction('关闭工作台？', '当前草稿有未保存修改，关闭将丢弃这些修改。', '丢弃并关闭'))) return
-        setOverlayOpen(false)
+        if (!maintenanceOnly || reducedMotion()) {
+          setOverlayOpen(false)
+          return
+        }
+        setClosing(true)
+        closeTimer.current = window.setTimeout(() => setOverlayOpen(false), 200)
       }
-      const managementOnly = target?.management === true
-      const maintenanceOnly = target?.maintenance === true || managementOnly
-      const editOnly = target?.editOnly === true
-      const title = maintenanceOnly ? '故事数据维护' : editOnly ? '编辑故事设定' : '旧版推演工作台'
-      return h('dialog', { ref: modal, className: maintenanceOnly ? 'rplab-overlay sekai-management-overlay sekai-maint-overlay' : editOnly ? 'rplab-overlay sekai-management-overlay' : 'rplab-overlay',
-        'aria-label': title,
+      const className = (maintenanceOnly ? 'rplab-overlay sekai-management-overlay sekai-maint-overlay' : editOnly ? 'rplab-overlay sekai-management-overlay' : 'rplab-overlay') +
+        (maintenanceOnly ? (closing ? ' is-closing' : entered ? ' is-open' : '') : '')
+      return h('dialog', { ref: modal, className,
+        'aria-label': title, 'aria-busy': busy || closing ? 'true' : undefined,
         onCancel: event => {
           event.preventDefault()
-          if (event.target === modal.current && !pending.current) void requestClose()
+          if (event.target === modal.current && !pending.current && !busy && !closing) void requestClose()
         },
         onKeyDown: event => { if (event.target.closest('dialog') === modal.current) trapModalTab(event) } },
         h(WorkbenchStyles),
         h('div', { className: maintenanceOnly || editOnly ? 'rplab-overlay-shell rplab-manager-shell' : 'rplab-overlay-shell' },
           h('header', { className: 'sekai-modal-head' },
-            h('strong', null, title),
-            h('button', { className: 'rplab-btn rplab-close', ref: closeButton, onClick: requestClose, disabled: busy }, '关闭')),
+            maintenanceOnly
+              ? h('div', { className: 'sekai-modal-title' },
+                  h('span', { className: 'sekai-maint-mark' }, h(SekaiIcon, { name: 'database', size: 18 })),
+                  h('div', { className: 'sekai-modal-title-copy' },
+                    h('strong', null, title),
+                    h('span', { className: 'sekai-modal-subtitle' }, '仅管理 SEKAI 自有故事数据')))
+              : h('strong', null, title),
+            h('button', { type: 'button', className: 'rplab-btn rplab-close', ref: closeButton, onClick: () => { void requestClose() }, disabled: busy || closing }, '关闭')),
           h(Workbench, { onDirtyChange: setDirty, onBusyChange: setBusy, target, confirmAction })),
         request && h(ActionConfirmation, { key: request.title, request, onResult: finishConfirm }))
     }
@@ -4463,12 +4735,14 @@ window.__ModuleLoader__.load({
     // Stage 4: the everyday entry is the native hero editor. Settings keeps a
     // deliberately small data-maintenance destination for old or orphaned data;
     // it does not duplicate the story list, archive, restore or branch UI.
-    function MaintenancePanel({ confirmAction }) {
+    function MaintenancePanel({ confirmAction, onBusyChange }) {
       const [rows, setRows] = useState(null)
-      const [error, setError] = useState('')
+      const [loading, setLoading] = useState(true)
       const [busyId, setBusyId] = useState(null)
-      const load = useCallback(async () => {
-        setError('')
+      const [feedback, setFeedback] = useState(null)
+      const load = useCallback(async (keepFeedback = false) => {
+        setLoading(true)
+        if (!keepFeedback) setFeedback(null)
         try {
           const [active, archived] = await Promise.all([
             api('/stories'),
@@ -4478,65 +4752,137 @@ window.__ModuleLoader__.load({
           const seen = new Set()
           setRows(merged.filter(row => row && row.id && !seen.has(row.id) && seen.add(row.id)))
         } catch (failure) {
-          setError(failure instanceof Error ? failure.message : String(failure))
-          setRows([])
-        }
+          if (!keepFeedback) {
+            setFeedback({ kind: 'error', text: '读取故事数据失败：' + (failure instanceof Error ? failure.message : String(failure)) })
+          }
+        } finally { setLoading(false) }
       }, [])
       useEffect(() => { void load() }, [load])
-      const confirm = (title, message, label) => confirmAction
-        ? confirmAction(title, message, label)
+      useEffect(() => {
+        onBusyChange?.(loading || Boolean(busyId))
+        return () => onBusyChange?.(false)
+      }, [loading, busyId, onBusyChange])
+      const confirm = (title, message, label, options) => confirmAction
+        ? confirmAction(title, message, label, options)
         : Promise.resolve(window.confirm(title + '\n\n' + message))
       const remove = async story => {
-        if (busyId) return
+        if (loading || busyId) return
         const archived = Boolean(story.archivedAt || story.deletedAt)
         if (!(await confirm('清理 SEKAI 数据「' + story.title + '」？',
           (archived ? '' : '将先封存这个故事，然后') +
           '只清除 SEKAI 自己的故事文件、账本、快照与绑定记录。' +
           '原生会话及其聊天记录不会被删除，绝对不触碰 Memory、Billion Context、原始角色卡、图片、授权目录或其他故事。' +
-          '此操作不可恢复。', '继续'))) return
-        if (!(await confirm('最后确认', '将清理 SEKAI 数据（原生会话保留）：' + story.title, '清理 SEKAI 数据'))) return
+          '此操作不可恢复。', '继续', { tone: 'primary' }))) return
+        if (!(await confirm('再次确认清理', '即将清理 SEKAI 数据（原生会话保留）：' + story.title, '清理 SEKAI 数据', { tone: 'danger' }))) return
         setBusyId(story.id)
-        setError('')
+        setFeedback(null)
         try {
           const id = encodeURIComponent(story.id)
           if (!archived) await api('/stories/' + id + '/archive', jsonWrite('POST', { title: story.title }))
           await api('/stories/' + id + '/archive/purge', jsonWrite('POST', { title: story.title }))
-          await load()
+          setFeedback({ kind: 'success', text: '已清理「' + story.title + '」的 SEKAI 自有数据。原生会话及其他数据保持原样。' })
+          await load(true)
         } catch (failure) {
-          setError(failure instanceof Error ? failure.message : String(failure))
-          await load().catch(() => {})
+          setFeedback({ kind: 'error', text: '清理失败：' + (failure instanceof Error ? failure.message : String(failure)) })
+          await load(true)
         } finally { setBusyId(null) }
       }
+      const busy = loading || Boolean(busyId)
       return h('div', { className: 'rplab-manager sekai-maintenance' },
-        h('header', { className: 'sekai-maint-head' },
-          h('div', null, h('h2', { tabIndex: -1 }, '选择要清理的故事'),
-            h('p', null, '日常开局、阅读和故事设定都在原生会话里完成。这里只保留低频的 SEKAI 自身数据清理；不会删除原生会话，也不会触碰外部记忆与你的原始资料。')),
-          h('button', { type: 'button', className: 'rplab-btn', onClick: load, disabled: Boolean(busyId) }, '刷新')),
-        error && h('p', { className: 'rplab-error', role: 'alert' }, error),
-        !rows && h('p', { role: 'status', className: 'rplab-muted' }, '正在读取故事数据…'),
-        rows && rows.length === 0 && h('p', { className: 'rplab-muted' }, '没有需要维护的故事数据。'),
-        rows && rows.length > 0 && h('ul', { className: 'sekai-maint-list' }, rows.map(story => h('li', { key: story.id },
-          h('div', { className: 'sekai-maint-copy' },
-            h('strong', null, story.title),
-            h('span', null, (story.mode === 'pure' ? '纯粹推演' : '正式推演') + ' · ' + (story.archivedAt || story.deletedAt ? '已封存' : '活跃'))),
-          h('div', { className: 'sekai-maint-actions' },
-            h('button', { type: 'button', className: 'rplab-btn sekai-purge', disabled: Boolean(busyId), onClick: () => remove(story) },
-              busyId === story.id ? '正在处理…' : '清理 SEKAI 数据'))))))
+        h('div', { className: 'sekai-maint-toolbar' },
+          h('div', { className: 'sekai-maint-toolbar-copy' },
+            h('div', { className: 'sekai-maint-titleline' },
+              h('h2', { tabIndex: -1 }, '选择要清理的故事'),
+              h('span', { className: 'sekai-count-pill', 'aria-label': rows ? rows.length + ' 个可维护故事' : undefined }, rows ? rows.length : '—')),
+            h('p', null, '这里只处理 SEKAI 自己的故事数据。日常开局、阅读与故事设定仍在原生会话中完成。')),
+          h('button', { type: 'button', className: 'rplab-btn sekai-maint-refresh', onClick: () => { void load() }, disabled: busy },
+            h(SekaiIcon, { name: 'refresh', size: 15, className: loading ? 'is-spinning' : '' }), loading ? '正在刷新…' : '刷新')),
+        h('div', { className: 'sekai-maint-promise' },
+          h(SekaiIcon, { name: 'shield', size: 16 }),
+          h('span', null, '清理前会先封存故事；原生会话及其聊天记录始终保留，操作不可恢复。')),
+        feedback && rows && h('p', { className: 'sekai-maint-feedback ' + (feedback.kind === 'success' ? 'is-success' : 'is-error'), role: feedback.kind === 'error' ? 'alert' : 'status' },
+          h(SekaiIcon, { name: feedback.kind === 'success' ? 'check' : 'alert', size: 16 }),
+          h('span', null, feedback.text)),
+        !rows && loading && h('div', { className: 'sekai-maint-state is-loading', role: 'status', 'aria-live': 'polite' },
+          h('span', { className: 'sekai-spinner', 'aria-hidden': 'true' }), '正在读取故事数据…'),
+        !rows && !loading && h('div', { className: 'sekai-maint-state' },
+          h('span', { className: 'sekai-state-icon' }, h(SekaiIcon, { name: 'alert', size: 20 })),
+          h('strong', null, '暂时无法读取故事数据'),
+          h('p', null, feedback?.text || '请稍后重试；如果问题持续出现，请检查 SEKAI 服务状态。'),
+          h('button', { type: 'button', className: 'rplab-btn', onClick: () => { void load() } }, '重新读取')),
+        rows && rows.length === 0 && h('div', { className: 'sekai-maint-state' },
+          h('span', { className: 'sekai-state-icon' }, h(SekaiIcon, { name: 'database', size: 20 })),
+          h('strong', null, '没有需要维护的故事'),
+          h('p', null, 'SEKAI 还没有可清理的自有故事数据。正常故事请在原生会话中管理。')),
+        rows && rows.length > 0 && h('ul', { className: 'sekai-maint-list', 'aria-busy': busyId ? 'true' : undefined }, rows.map((story, index) => {
+          const archived = Boolean(story.archivedAt || story.deletedAt)
+          const removing = busyId === story.id
+          return h('li', { key: story.id, style: { '--sekai-row-index': index } },
+            h('div', { className: 'sekai-maint-story' },
+              h('div', { className: 'sekai-maint-titleline' },
+                h('strong', null, story.title),
+                h('span', { className: 'sekai-status ' + (archived ? 'is-archived' : 'is-active') }, h('i', { 'aria-hidden': 'true' }), archived ? '已封存' : '活跃'),
+                h('span', { className: 'sekai-mode-pill' }, story.mode === 'pure' ? '纯粹推演' : '正式推演')),
+              h('span', { className: 'sekai-maint-meta' }, archived
+                ? '仅移除 SEKAI 自有数据，原生会话及其聊天记录保留。'
+                : '清理时先封存故事，再移除 SEKAI 自有数据；原生会话及其聊天记录保留。')),
+            h('button', { type: 'button', className: 'rplab-btn sekai-purge', disabled: busy, onClick: () => { void remove(story) } },
+              removing ? h('span', { className: 'sekai-spinner', 'aria-hidden': 'true' }) : h(SekaiIcon, { name: 'trash', size: 15 }),
+              removing ? '正在清理…' : '清理 SEKAI 数据'))
+        })))
     }
 
     function WorkbenchLauncher(props) {
+      const [summary, setSummary] = useState(null)
+      const [error, setError] = useState('')
+      const load = useCallback(async () => {
+        setError('')
+        try {
+          const [active, archived] = await Promise.all([
+            api('/stories'),
+            api('/stories?state=archived').catch(() => ({ stories: [] })),
+          ])
+          setSummary({ active: active.stories?.length ?? 0, archived: archived.stories?.length ?? 0 })
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : String(failure))
+          setSummary(null)
+        }
+      }, [])
+      useEffect(() => { void load() }, [load])
       const launch = target => {
         props?.close?.()
         showWorkbench(target)
       }
-      return h('div', { className: 'rplab-launcher sekai-settings-card' },
+      const total = summary ? summary.active + summary.archived : null
+      return h('div', { className: 'rplab-launcher sekai-settings-card sekai-settings-page' },
         h(WorkbenchStyles),
-        h('section', { className: 'sekai-settings-head' },
-          h('span', { className: 'sekai-settings-kicker' }, '故事世界'),
-          h('h2', { className: 'rplab-launcher-title' }, '作者数据维护'),
-          h('p', { className: 'rplab-muted' }, '开局、阅读与故事设定都在原生会话里完成。这里只保留低频的数据清理。')),
-        h('div', { className: 'sekai-action-row' },
-          h('button', { className: 'rplab-btn primary', onClick: () => launch({ maintenance: true }) }, '打开数据维护')))
+        h('section', { className: 'sekai-settings-hero' },
+          h('span', { className: 'sekai-settings-mark' }, h(SekaiIcon, { name: 'database', size: 20 })),
+          h('div', { className: 'sekai-settings-head' },
+            h('span', { className: 'sekai-settings-kicker' }, '故事世界'),
+            h('h2', { className: 'rplab-launcher-title' }, '作者数据维护'),
+            h('p', { className: 'sekai-settings-lead' }, '开局、阅读与故事设定都在原生会话里完成。这里只保留低频的 SEKAI 自有数据清理；原生会话与外部记忆不会受到影响。'))),
+        h('div', { className: 'sekai-settings-scope', 'aria-label': '数据清理范围' },
+          h('div', { className: 'sekai-scope-row', 'data-tone': 'safe' },
+            h('span', { className: 'sekai-scope-label' }, h(SekaiIcon, { name: 'shield', size: 13 }), '会保留'),
+            h('span', { className: 'sekai-scope-text' }, '原生会话及其聊天记录、Memory、Billion Context、原始角色卡、图片、授权目录，以及其他故事或插件数据。')),
+          h('div', { className: 'sekai-scope-row', 'data-tone': 'danger' },
+            h('span', { className: 'sekai-scope-label' }, h(SekaiIcon, { name: 'trash', size: 13 }), '会清理'),
+            h('span', { className: 'sekai-scope-text' }, '仅此故事在 SEKAI 内的故事文件、账本、快照与绑定记录。活跃故事会先封存；操作不可恢复。'))),
+        h('div', { className: 'sekai-settings-action' },
+          h('div', { className: 'sekai-settings-action-head' },
+            h('div', { className: 'sekai-settings-action-copy' },
+              h('span', { className: 'sekai-settings-eyebrow' }, '数据维护'),
+              h('h3', null, '清理故事数据'),
+              h('p', null, '在故事数据维护中挑选目标故事，逐条确认并清理 SEKAI 自有数据。')),
+            h('div', { className: 'sekai-settings-count' + (error ? ' is-error' : '') },
+              h('strong', null, total === null ? (error ? '—' : '…') : total),
+              h('span', null, error ? '读取失败' : '可维护故事'))),
+          error && h('p', { className: 'sekai-settings-error', role: 'alert' }, '读取故事数量失败：' + error),
+          h('div', { className: 'sekai-settings-action-foot' },
+            h('span', { className: 'sekai-settings-reassure' }, h(SekaiIcon, { name: 'shield', size: 14 }), '清理前自动封存，不删除原生会话'),
+            h('button', { type: 'button', className: 'rplab-btn primary sekai-settings-open', onClick: () => launch({ maintenance: true }) },
+              '打开数据维护', h(SekaiIcon, { name: 'arrow', size: 15 })))))
     }
 
     const WORKBENCH_PANEL = 'roleplay-lab.workbench'

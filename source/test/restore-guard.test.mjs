@@ -136,6 +136,80 @@ test('R2 陈旧自有帧：首轮请求前退休，原始事件仍在', async ()
   assert.equal(framesOf(env.session).length, 1)
 })
 
+test('R2b 恢复后正文相同但帧身份陈旧：不复用旧帧，首轮退休并写入新帧', async () => {
+  const env = await fixture()
+  const oldParts = partsFor(env.storyId, '状态一')
+  const oldMessage = writeFrame(env.service, env.session, oldParts)
+  // Same rendered text, new source revision (scene metadata moved on while the
+  // frame body stayed byte-identical). This is the common stateTurnsSinceConfirm
+  // shape in production.
+  const fresh = partsFor(env.storyId, '状态一')
+  fresh.evidenceInputs.story.sceneVersion = 2
+  assert.equal(prepareContext(env.session.id, oldParts).source.textHash, prepareContext(env.session.id, fresh).source.textHash)
+  assert.notEqual(prepareContext(env.session.id, oldParts).source.revision, prepareContext(env.session.id, fresh).source.revision)
+  env.service.noteAgentRestored(env.agent, 'resume')
+  const position = { turn: 2, step: 1 }
+  const guard = env.service.applyRestoreGuard(env.agent, fresh, { ...position, defer: true })
+  assert.equal(guard.ok, true)
+  assert.equal(guard.deferred, true)
+  assert.equal(guard.retirements, 1)
+  const prepared = env.service.prepareContextView(env.session, fresh, position)
+  assert.equal(prepared.reuse, null, 'a frame scheduled for restore retirement must not be reused by content identity')
+  assert.ok(prepared.message)
+  env.service.reconcileContextView(env.session, fresh, position, prepared)
+  env.session.append('user/message', prepared.message, { surfaceOp: 'append' })
+  const last = env.service.lastRestore(SESSION)
+  assert.equal(last.status, 'done')
+  assert.equal(last.retired.length, 1)
+  assert.equal(last.retired[0].messageId, oldMessage.id)
+  assert.equal(retirementsOf(env.session).length, 1)
+  assert.equal(retirementsOf(env.session)[0].data.message.source.reason, 'restore-stale')
+  assert.equal(framesOf(env.session).length, 1)
+  assert.equal(framesOf(env.session)[0].id, prepared.message.id)
+  assert.notEqual(framesOf(env.session)[0].id, oldMessage.id)
+})
+
+// ── R2c ──────────────────────────────────────────────────────────────────────
+
+test('R2c 恢复帧无法核验：未决结果不得把 deferred 误标为 done', async () => {
+  const env = await fixture()
+  const parts = partsFor(env.storyId)
+  writeFrame(env.service, env.session, parts)
+  // Simulate a frame whose stored evidence no longer matches what the session
+  // exposes once the restore plan has been accepted: reconcileContext can
+  // inspect the node but cannot verify the producer identity, so it returns
+  // that frame in `unresolved`.
+  let tamper = false
+  const proxy = {
+    id: env.session.id,
+    surface: env.session.surface,
+    snapshotEvents: () => env.session.snapshotEvents(),
+    deriveMessages: () => env.session.deriveMessages().map(message => (
+      tamper && message.source?.kind === CONTEXT_SOURCE
+        ? { ...message, source: { ...message.source, textHash: 'tampered-restore-frame' } }
+        : message
+    )),
+    append: (...args) => env.session.append(...args),
+  }
+  env.sessions.set(SESSION, proxy)
+  const agent = { session: proxy, ctx: { get: name => (name === 'roleplayLab' ? env.service : undefined) } }
+  env.service.noteAgentRestored(agent, 'resume')
+  const fresh = partsFor(env.storyId, '状态二')
+  const position = { turn: 2, step: 1 }
+  const guard = env.service.applyRestoreGuard(agent, fresh, { ...position, defer: true })
+  assert.equal(guard.ok, true)
+  assert.equal(guard.deferred, true)
+  tamper = true
+  const prepared = env.service.prepareContextView(proxy, fresh, position)
+  assert.ok(prepared.message)
+  env.service.reconcileContextView(proxy, fresh, position, prepared)
+  const last = env.service.lastRestore(SESSION)
+  assert.equal(last.status, 'deferred')
+  assert.equal(last.reason, 'restore-checked-unresolved')
+  assert.equal(last.unresolved.length, 1)
+  assert.equal(last.unresolved[0].messageId, framesOf(env.session)[0].id)
+})
+
 // ── R3 ──────────────────────────────────────────────────────────────────────
 
 test('R3 不可验证帧：整体拒绝，不退休合法帧也不清理坏帧', async () => {
