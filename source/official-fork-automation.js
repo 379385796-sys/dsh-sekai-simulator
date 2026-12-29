@@ -101,6 +101,8 @@ export function installOfficialForkAutomation(ctx, service) {
       ctx.logger?.warn?.('roleplay-lab 官方分支自动恢复未执行: %s', String(error?.message ?? error))
     }
   }
-  ctx.on('session/created', session => attempt(session.id ?? session.header?.id))
-  ctx.on('agent/created', ({ agent }) => attempt(agent.id ?? agent.session?.id))
+  // DSH dispatches these events with a carrier filter; global listeners are
+  // required for the plugin's child scope to observe native Fork creation.
+  ctx.on('session/created', session => attempt(session.id ?? session.header?.id), { global: true })
+  ctx.on('agent/created', ({ agent }) => attempt(agent.id ?? agent.session?.id), { global: true })
 }
