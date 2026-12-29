@@ -118,7 +118,10 @@ test('PHASE04-A06-R5 v1.1.3 docs mark an unreleased candidate and the frozen v1.
   assert.match(changelog, /^## v1\.1\.2 — Simulation Optimization（正式发行）$/m)
   const v3 = changelog.slice(changelog.indexOf('## v1.1.3'), changelog.indexOf('## v1.1.2 — Simulation Optimization（正式发行）'))
   assert.match(v3, /发行候选，尚未正式发行/)
-  assert.match(v3, /LEAD-TODO/)
+  // 文档定稿：不得残留占位符；候选状态、产物指针与未完成真实验证必须如实说明（不虚构验收结论）。
+  assert.doesNotMatch(v3, /LEAD-TODO|待回填|待填|待补/)
+  assert.match(v3, /local-dsh-sekai-simulator-1\.1\.3\.tgz/)
+  assert.match(v3, /包内文档不写自身 TGZ 的字节数或 SHA-256/)
   assert.ok(v3.includes('### 变更') && v3.includes('### 验证') && v3.includes('### 已知边界'))
 
   const readme = read('README.md')
